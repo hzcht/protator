@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
 	"strconv"
@@ -248,32 +249,18 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 	retries := c.cfg.Collector.FetchRetries
 	if retries > 0 && c.bucket != nil && c.bucket.Len() > 0 {
 		var viaNotes []string
-		// Probe count comes from the same config knob the serving path uses:
-		// a hardcoded 8 here meant pick_probes had no effect on via-proxy
-		// collection, no matter how it was tuned.
-		probes := c.cfg.Server.PickProbes
-		if probes < 1 {
-			probes = 1
-		}
-		skipped := 0 // unusable-schema picks passed over without burning a retry
-		picks := 0
-		for attempt := 0; attempt < retries; {
-			p, err := c.bucket.PickHealthy(ctx, probes, nil)
-			if err != nil {
-				break
-			}
-			// PickHealthy samples the whole queue and may hand back a proxy
-			// the HTTP fetch path cannot route through (socks4/vless/trojan).
-			// Skip it without burning a retry — but bound the re-picking, so
-			// a queue of unusable schemas falls through to the browser
-			// fallback instead of spinning here.
-			if !viaProxyUsable(p) {
-				skipped++
-				if picks++; picks >= retries*4 {
-					break
-				}
-				continue
-			}
+		// Filter the retry pool by schema before spending attempts: net/http
+		// cannot route through socks4/vless/trojan, and re-picking until a
+		// usable proxy appeared was a bounded lottery when most of the queue
+		// was unsupported. The snapshot is taken once, outside any network
+		// attempt, and reservoir-sampled so the head of the queue cannot
+		// dominate every fetch.
+		skipBefore := Stats.ViaProxySchemaSkipped.Load()
+		usable := c.viaProxyPool(retries * 4)
+		skipped := int(Stats.ViaProxySchemaSkipped.Load() - skipBefore)
+		for attempt := 0; attempt < retries && len(usable) > 0; {
+			p := usable[0]
+			usable = usable[1:]
 			attempt++
 			r = c.extractViaProxy(ctx, site, p)
 			if len(r.cands) > 0 {
@@ -338,6 +325,40 @@ func (c *Collector) record(site string, ok bool, found, emitted int, note string
 	}
 }
 
+// viaProxyPool picks up to limit random queue entries the HTTP fetch path can
+// actually route through. Rejected entries are charged once (batch add) to
+// ViaProxySchemaSkipped; the reservoir keeps the sample representative on a
+// large queue, and the final shuffle avoids always trying the same head.
+func (c *Collector) viaProxyPool(limit int) []*Proxy {
+	if limit <= 0 || c.bucket == nil {
+		return nil
+	}
+	snap := c.bucket.Snapshot()
+	out := make([]*Proxy, 0, limit)
+	usable, skipped := 0, 0
+	for _, p := range snap {
+		if viaProxyUsable(p) {
+			usable++
+			if len(out) < limit {
+				out = append(out, p)
+			} else if j := rand.IntN(usable); j < limit {
+				out[j] = p
+			}
+			// Once the reservoir is full we have all the candidates the
+			// retry loop can spend; scanning the rest of a million-entry
+			// queue on every failed fetch would be pure overhead.
+			if len(out) == limit {
+				break
+			}
+			continue
+		}
+		skipped++
+	}
+	Stats.ViaProxySchemaSkipped.Add(int64(skipped))
+	rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	return out
+}
+
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
 	if n := c.cfg.Collector.MaxCandidatesPerSite; n > 0 && len(cands) > n {
 		// Uniform stride instead of a plain head-slice: huge generated lists
@@ -373,6 +394,9 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 		t0 := time.Now()
 		select {
 		case out <- cands[i]:
+			if cands[i].HasCredentials() {
+				Stats.CredentialedEmitted.Add(1)
+			}
 			if d := time.Since(t0); d >= emitBlockedMin {
 				Stats.CollectorEmitBlocked.Add(1)
 				Stats.CollectorEmitWaitNS.Add(int64(d))

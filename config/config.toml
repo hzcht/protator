@@ -143,6 +143,10 @@ shutdown_timeout = "10s"
 # token, because the page can edit sites.txt and drop proxies.
 admin_listen = "127.0.0.1:9090"
 # admin_token = "change-me"
+# Mutating admin requests (sites editor, drop/revalidate, wake, shutdown) are
+# capped per client IP per minute. The token check runs first, so an
+# unauthenticated caller cannot spend somebody else's budget.
+admin_rate_per_minute = 60
 
 [socks5]
 # Local SOCKS5 front-end; tunnels to a random live proxy.
@@ -362,6 +366,8 @@ keep = 5
 #   txt  - one proxy URL per line, scheme://host:port (credentials included
 #          when the proxy has them, same lines as the admin .txt download)
 #   json - [{"url":...,"schema":...,"host":...,"port":...}, ...]
+# Optional filters: ?schema=http|https|socks4|socks5|vless|trojan narrows the
+# snapshot without re-checking anything; it composes with count and format.
 # The served list is a RANDOM SAMPLE of the proven tier (served or validated
 # within the 15-minute liveness window), rebuilt every refresh_minutes —
 # consecutive rebuilds hand out different proxies, requests between rebuilds
@@ -375,3 +381,15 @@ listen = "127.0.0.1:8899"
 refresh_minutes = 5
 # Sample size == max proxies per request.
 list_size = 1000
+
+[alerts]
+# Optional external notification for the watchdogs that already log locally:
+# dying-pool, empty queue, hour-long queue shrink and zero-yield sources.
+# Empty (the default) disables delivery entirely. The URL is redacted from
+# /api/config: put any bearer token in the URL/path, not in a log line.
+webhook_url = ""
+# Minimum interval between two alerts of the same kind (the watchdogs can
+# re-arm every minute; this keeps a stuck condition from flooding the chat).
+webhook_cooldown = "15m"
+# Per-delivery timeout; a hung endpoint must never stall the stats loop.
+webhook_timeout = "5s"

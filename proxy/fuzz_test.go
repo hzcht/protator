@@ -1,0 +1,119 @@
+package proxy
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The parsers here sit directly on arbitrary scraped text. Fuzzing pins the
+// "reject cleanly or return a usable candidate" contract: a panic is a process
+// kill in the checker, and a malformed accepted candidate wastes a full check.
+// No credential value is ever printed — only the failure shape.
+
+func FuzzParseProxyLine(f *testing.F) {
+	for _, seed := range []string{
+		"1.2.3.4:8080",
+		"http://user:pass@1.2.3.4:8080",
+		"socks5://%75ser:p%40ss@[::1]:1080",
+		"1.2.3.4:8080:user:pass",
+		"trojan://pa%23ss@1.2.3.4:443?sni=example.com#tag",
+		"vless://uuid@1.2.3.4:443?security=reality&pbk=x#tag",
+		"[::1]:1080:u:p",
+		"",
+		":",
+		"http://user@:80",
+		strings.Repeat("a", 4096) + ":80",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		p, err := ParseProxyLine(line)
+		if err != nil {
+			if p != nil {
+				t.Fatalf("ParseProxyLine returned both a proxy and an error")
+			}
+			return
+		}
+		if p == nil {
+			t.Fatal("ParseProxyLine returned neither a proxy nor an error")
+		}
+		if p.Port < 1 || p.Port > 65535 {
+			t.Fatalf("accepted out-of-range port %d", p.Port)
+		}
+		if p.Key() == "" || p.URL() == "" {
+			t.Fatal("accepted a proxy with no identity or URL")
+		}
+		if a := p.GetProxyAuth(); strings.HasPrefix(a, "://") {
+			t.Fatal("nonsense credential shape survived parsing")
+		}
+	})
+}
+
+func FuzzSplitCredentialColumns(f *testing.F) {
+	for _, seed := range []string{
+		"1.2.3.4:8080:user:pass",
+		"example.com:443:u:p%40ss",
+		"1.2.3.4:0:u:p",
+		"1.2.3.4:8080:u:",
+		"[::1]:1080:u:p",
+		"1.2.3.4:8080:u:p:extra",
+		"1.2.3.4:8080:user@host:pass",
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		host, port, auth, ok := splitCredentialColumns(s)
+		if !ok {
+			if host != "" || port != 0 || auth != "" {
+				t.Fatalf("rejected input returned partial data: %q %d %q", host, port, auth)
+			}
+			return
+		}
+		if !strings.Contains(host, ".") || port < 1 || port > 65535 {
+			t.Fatalf("accepted bad host/port: %q:%d", host, port)
+		}
+		user, pass, found := strings.Cut(auth, ":")
+		if !found || user == "" || pass == "" {
+			t.Fatal("accepted empty credential half")
+		}
+		if want := host + ":" + strconv.Itoa(port) + ":" + user + ":" + pass; want != s {
+			t.Fatalf("lossy round trip: got %q, want %q", s, want)
+		}
+	})
+}
+
+func FuzzExtractShareLinks(f *testing.F) {
+	for _, seed := range []string{
+		"trojan://pass@1.2.3.4:443?sni=example.com#tag",
+		"trojan://p%40ss%3Aword@1.2.3.4:443?type=ws#tag",
+		"trojan://@1.2.3.4:443",
+		"TROJAN://pass@1.2.3.4:443",
+		"vless://uuid@1.2.3.4:443?encryption=none&security=none#tag",
+		"vless://uuid@[::1]:443?type=grpc#tag",
+		"vless://uuid@1.2.3.4:99999",
+		"",
+		"//",
+		strings.Repeat("?", 512),
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, token string) {
+		for _, parse := range []func(string) (Candidate, bool){parseTrojanURL, parseVLESSURL} {
+			c, ok := parse(token)
+			if !ok {
+				if c != (Candidate{}) {
+					t.Fatal("rejected share link returned a candidate")
+				}
+				continue
+			}
+			if c.Port < 1 || c.Port > 65535 || c.Host == "" || !c.HasCredentials() {
+				t.Fatal("accepted share link without a valid endpoint and credential")
+			}
+			if c.key() != c.key() || c.key() == "" {
+				t.Fatal("share link produced an unstable identity")
+			}
+		}
+	})
+}

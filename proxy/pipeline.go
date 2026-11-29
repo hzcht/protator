@@ -123,6 +123,9 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 	if err != nil {
 		if pool.Add(cand) {
 			*persisted++
+			if cand.HasCredentials() {
+				Stats.CredentialedPooled.Add(1)
+			}
 			if *persisted%1000 == 0 {
 				log.Printf("checker: pool=%d candidates persisted", pool.Len())
 			}

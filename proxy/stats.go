@@ -216,6 +216,31 @@ type Registry struct {
 	CollectorSitesOK     atomic.Int64
 	CollectorSitesFailed atomic.Int64
 	CandidatesEmitted    atomic.Int64
+	// Credentialed candidates are a small but operationally distinct slice of
+	// the queue (userinfo, trojan password, vless UUID). These counters follow
+	// them from extraction through validation into the persisted pool; they
+	// count entries only — the secret itself never reaches a counter, log or
+	// admin surface.
+	CredentialedEmitted    atomic.Int64 // emitted by the collector
+	CredentialChecks       atomic.Int64 // validations started
+	CredentialChecksPassed atomic.Int64 // validations that produced a proxy
+	CredentialedPooled     atomic.Int64 // failed validations persisted to the pool
+	// FailClosedWouldReject counts picks that would have failed with
+	// serve_require_proven on while the flag was off. It turns "the strict
+	// mode would have starved requests" into a visible number before an
+	// operator turns the mode on in production.
+	FailClosedWouldReject atomic.Int64
+	// ViaProxySchemaSkipped counts queue entries filtered out of the
+	// collector's via-proxy retry pool because net/http cannot route through
+	// their schema (socks4/vless/trojan).
+	ViaProxySchemaSkipped atomic.Int64
+	// Webhook sends of alert events (best-effort notification path).
+	WebhookSends    atomic.Int64
+	WebhookFailures atomic.Int64
+	// AdminRateLimited counts mutating admin requests rejected by the per-IP
+	// limiter. A non-zero value is either an operator script going too fast or
+	// somebody poking at the kill switch.
+	AdminRateLimited atomic.Int64
 	// Progress heartbeat: site fetches completed (ok or failed), stamped even
 	// when the cycle as a whole never finishes. The collector beat follows
 	// this, not CollectorCycles — a cycle blocked in emit used to leave the
@@ -348,6 +373,15 @@ func (r *Registry) Reset() {
 	r.CollectorSitesOK.Store(0)
 	r.CollectorSitesFailed.Store(0)
 	r.CandidatesEmitted.Store(0)
+	r.CredentialedEmitted.Store(0)
+	r.CredentialChecks.Store(0)
+	r.CredentialChecksPassed.Store(0)
+	r.CredentialedPooled.Store(0)
+	r.FailClosedWouldReject.Store(0)
+	r.ViaProxySchemaSkipped.Store(0)
+	r.WebhookSends.Store(0)
+	r.WebhookFailures.Store(0)
+	r.AdminRateLimited.Store(0)
 	r.CollectorSiteDones.Store(0)
 	r.CollectorEmitBlocked.Store(0)
 	r.CollectorEmitWaitNS.Store(0)
@@ -386,90 +420,99 @@ func (r *Registry) Snapshot() map[string]int64 {
 	m := map[string]int64{
 		// requests_total stays the sum of the three fronts so every existing
 		// ratio, graph and the watchdog keep working unchanged (P47).
-		"requests_total":               httpReq + connReq + socksReq,
-		"http_requests_total":          httpReq,
-		"connect_requests_total":       connReq,
-		"socks5_sessions_total":        socksReq,
-		"dial_attempts_total":          r.DialAttempts.Load(),
-		"dial_failures_total":          r.DialFailures.Load(),
-		"dial_ok_total":                r.DialOK.Load(),
-		"tunnels_established_total":    r.TunnelsEstablished.Load(),
-		"first_byte_ok_total":          r.FirstByteOK.Load(),
-		"dial_fail_timeout_total":      r.DialTimeout.Load(),
-		"dial_fail_refused_total":      r.DialRefused.Load(),
-		"dial_fail_tls_total":          r.DialTLS.Load(),
-		"dial_fail_reset_total":        r.DialReset.Load(),
-		"dial_fail_other_total":        r.DialOther.Load(),
-		"evictions_total":              r.Evictions.Load(),
-		"evictions_dial_total":         r.EvictDial.Load(),
-		"evictions_serve_total":        r.EvictServe.Load(),
-		"served_ok_total":              r.ServedOK.Load(),
-		"serve_failures_total":         r.ServeFailures.Load(),
-		"block_pages_total":            r.BlockPages.Load(),
-		"bytes_in_total":               r.BytesIn.Load(),
-		"bytes_out_total":              r.BytesOut.Load(),
-		"pin_hits_total":               r.PinHits.Load(),
-		"pin_remaps_total":             r.PinRemaps.Load(),
-		"pin_evictions_total":          r.PinEvicts.Load(),
-		"pin_expired_total":            r.PinExpired.Load(),
-		"checks_total":                 r.Checks.Load(),
-		"checks_passed_total":          r.ChecksPassed.Load(),
-		"checks_failed_total":          r.ChecksFailed.Load(),
-		"check_fail_predial_total":     r.CheckFailPredial.Load(),
-		"check_fail_ip_total":          r.CheckFailIP.Load(),
-		"check_fail_leak_total":        r.CheckFailLeak.Load(),
-		"check_fail_e2e_total":         r.CheckFailE2E.Load(),
-		"check_fail_content_total":     r.CheckFailContent.Load(),
-		"check_fail_connect_total":     r.CheckFailConnect.Load(),
-		"check_fail_budget_total":      r.CheckFailBudget.Load(),
-		"check_tls_honest_total":       r.CheckTLSHonest.Load(),
-		"check_tls_forged_total":       r.CheckTLSForged.Load(),
-		"check_tls_inconclusive_total": r.CheckTLSInconclusive.Load(),
-		"check_duration_le_1s_total":   r.CheckDurLE1.Load(),
-		"check_duration_le_5s_total":   r.CheckDurLE5.Load(),
-		"check_duration_le_15s_total":  r.CheckDurLE15.Load(),
-		"check_duration_le_60s_total":  r.CheckDurLE60.Load(),
-		"check_duration_le_230s_total": r.CheckDurLE230.Load(),
-		"check_duration_gt_230s_total": r.CheckDurGT230.Load(),
-		"check_tcp_ns_total":           r.CheckTCPNanos.Load(),
-		"check_tcp_dials_total":        r.CheckTCPDials.Load(),
-		"check_tcp_timeouts_total":     r.CheckTCPTimeouts.Load(),
-		"collector_cycles_total":       r.CollectorCycles.Load(),
-		"collector_sites_ok_total":     r.CollectorSitesOK.Load(),
-		"collector_sites_failed_total": r.CollectorSitesFailed.Load(),
-		"candidates_emitted_total":     r.CandidatesEmitted.Load(),
-		"collector_site_dones_total":   r.CollectorSiteDones.Load(),
-		"collector_emit_blocked_total": r.CollectorEmitBlocked.Load(),
-		"collector_emit_wait_ns_total": r.CollectorEmitWaitNS.Load(),
-		"collector_zero_yield_sources": r.CollectorZeroYield.Load(),
-		"reval_passes_total":           r.RevalPasses.Load(),
-		"reval_loop_done_total":        r.RevalLoopDone.Load(),
-		"reval_checked_total":          r.RevalChecked.Load(),
-		"reval_dropped_total":          r.RevalDropped.Load(),
-		"reval_doubt_total":            r.RevalDoubt.Load(),
-		"reval_seed_skipped_total":     r.RevalSeedSkipped.Load(),
-		"forced_reval_total":           r.ForcedReval.Load(),
-		"save_failures_total":          r.SaveFailures.Load(),
-		"queue_load_failures_total":    r.QueueLoadFailures.Load(),
-		"log_rotate_failures_total":    r.LogRotateFailures.Load(),
-		"log_write_failures_total":     r.LogWriteFailures.Load(),
-		"pool_write_failures_total":    r.PoolWriteFailures.Load(),
-		"good_write_failures_total":    r.GoodWriteFailures.Load(),
-		"good_rotations_total":         r.GoodRotations.Load(),
-		"proven_write_failures_total":  r.ProvenWriteFailures.Load(),
-		"admin_auth_failures_total":    r.AdminAuthFailures.Load(),
-		"collector_wakes_total":        r.CollectorWakes.Load(),
-		"export_requests_total":        r.ExportRequests.Load(),
-		"export_proxies_served_total":  r.ExportProxiesServed.Load(),
-		"export_list_rebuilds_total":   r.ExportListRebuilds.Load(),
-		"recovered_panics_total":       r.RecoverPanics.Load(),
-		"serve_attempts_1_total":       r.ServeAttempts1.Load(),
-		"serve_attempts_2_total":       r.ServeAttempts2.Load(),
-		"serve_attempts_3_total":       r.ServeAttempts3.Load(),
-		"serve_attempts_4plus_total":   r.ServeAttempts4Plus.Load(),
-		"serve_queue_waits_total":      r.ServeQueueWaits.Load(),
-		"serve_queue_wait_ns_total":    r.ServeQueueWaitNanos.Load(),
-		"queue_shrink_warnings_total":  r.QueueShrinkWarnings.Load(),
+		"requests_total":                 httpReq + connReq + socksReq,
+		"http_requests_total":            httpReq,
+		"connect_requests_total":         connReq,
+		"socks5_sessions_total":          socksReq,
+		"dial_attempts_total":            r.DialAttempts.Load(),
+		"dial_failures_total":            r.DialFailures.Load(),
+		"dial_ok_total":                  r.DialOK.Load(),
+		"tunnels_established_total":      r.TunnelsEstablished.Load(),
+		"first_byte_ok_total":            r.FirstByteOK.Load(),
+		"dial_fail_timeout_total":        r.DialTimeout.Load(),
+		"dial_fail_refused_total":        r.DialRefused.Load(),
+		"dial_fail_tls_total":            r.DialTLS.Load(),
+		"dial_fail_reset_total":          r.DialReset.Load(),
+		"dial_fail_other_total":          r.DialOther.Load(),
+		"evictions_total":                r.Evictions.Load(),
+		"evictions_dial_total":           r.EvictDial.Load(),
+		"evictions_serve_total":          r.EvictServe.Load(),
+		"served_ok_total":                r.ServedOK.Load(),
+		"serve_failures_total":           r.ServeFailures.Load(),
+		"block_pages_total":              r.BlockPages.Load(),
+		"bytes_in_total":                 r.BytesIn.Load(),
+		"bytes_out_total":                r.BytesOut.Load(),
+		"pin_hits_total":                 r.PinHits.Load(),
+		"pin_remaps_total":               r.PinRemaps.Load(),
+		"pin_evictions_total":            r.PinEvicts.Load(),
+		"pin_expired_total":              r.PinExpired.Load(),
+		"checks_total":                   r.Checks.Load(),
+		"checks_passed_total":            r.ChecksPassed.Load(),
+		"checks_failed_total":            r.ChecksFailed.Load(),
+		"check_fail_predial_total":       r.CheckFailPredial.Load(),
+		"check_fail_ip_total":            r.CheckFailIP.Load(),
+		"check_fail_leak_total":          r.CheckFailLeak.Load(),
+		"check_fail_e2e_total":           r.CheckFailE2E.Load(),
+		"check_fail_content_total":       r.CheckFailContent.Load(),
+		"check_fail_connect_total":       r.CheckFailConnect.Load(),
+		"check_fail_budget_total":        r.CheckFailBudget.Load(),
+		"check_tls_honest_total":         r.CheckTLSHonest.Load(),
+		"check_tls_forged_total":         r.CheckTLSForged.Load(),
+		"check_tls_inconclusive_total":   r.CheckTLSInconclusive.Load(),
+		"check_duration_le_1s_total":     r.CheckDurLE1.Load(),
+		"check_duration_le_5s_total":     r.CheckDurLE5.Load(),
+		"check_duration_le_15s_total":    r.CheckDurLE15.Load(),
+		"check_duration_le_60s_total":    r.CheckDurLE60.Load(),
+		"check_duration_le_230s_total":   r.CheckDurLE230.Load(),
+		"check_duration_gt_230s_total":   r.CheckDurGT230.Load(),
+		"check_tcp_ns_total":             r.CheckTCPNanos.Load(),
+		"check_tcp_dials_total":          r.CheckTCPDials.Load(),
+		"check_tcp_timeouts_total":       r.CheckTCPTimeouts.Load(),
+		"collector_cycles_total":         r.CollectorCycles.Load(),
+		"collector_sites_ok_total":       r.CollectorSitesOK.Load(),
+		"collector_sites_failed_total":   r.CollectorSitesFailed.Load(),
+		"candidates_emitted_total":       r.CandidatesEmitted.Load(),
+		"collector_site_dones_total":     r.CollectorSiteDones.Load(),
+		"credentialed_emitted_total":     r.CredentialedEmitted.Load(),
+		"credential_checks_total":        r.CredentialChecks.Load(),
+		"credential_checks_passed_total": r.CredentialChecksPassed.Load(),
+		"credentialed_pooled_total":      r.CredentialedPooled.Load(),
+		"fail_closed_would_reject_total": r.FailClosedWouldReject.Load(),
+		"via_proxy_schema_skipped_total": r.ViaProxySchemaSkipped.Load(),
+		"webhook_sends_total":            r.WebhookSends.Load(),
+		"webhook_failures_total":         r.WebhookFailures.Load(),
+		"admin_rate_limited_total":       r.AdminRateLimited.Load(),
+		"collector_emit_blocked_total":   r.CollectorEmitBlocked.Load(),
+		"collector_emit_wait_ns_total":   r.CollectorEmitWaitNS.Load(),
+		"collector_zero_yield_sources":   r.CollectorZeroYield.Load(),
+		"reval_passes_total":             r.RevalPasses.Load(),
+		"reval_loop_done_total":          r.RevalLoopDone.Load(),
+		"reval_checked_total":            r.RevalChecked.Load(),
+		"reval_dropped_total":            r.RevalDropped.Load(),
+		"reval_doubt_total":              r.RevalDoubt.Load(),
+		"reval_seed_skipped_total":       r.RevalSeedSkipped.Load(),
+		"forced_reval_total":             r.ForcedReval.Load(),
+		"save_failures_total":            r.SaveFailures.Load(),
+		"queue_load_failures_total":      r.QueueLoadFailures.Load(),
+		"log_rotate_failures_total":      r.LogRotateFailures.Load(),
+		"log_write_failures_total":       r.LogWriteFailures.Load(),
+		"pool_write_failures_total":      r.PoolWriteFailures.Load(),
+		"good_write_failures_total":      r.GoodWriteFailures.Load(),
+		"good_rotations_total":           r.GoodRotations.Load(),
+		"proven_write_failures_total":    r.ProvenWriteFailures.Load(),
+		"admin_auth_failures_total":      r.AdminAuthFailures.Load(),
+		"collector_wakes_total":          r.CollectorWakes.Load(),
+		"export_requests_total":          r.ExportRequests.Load(),
+		"export_proxies_served_total":    r.ExportProxiesServed.Load(),
+		"export_list_rebuilds_total":     r.ExportListRebuilds.Load(),
+		"recovered_panics_total":         r.RecoverPanics.Load(),
+		"serve_attempts_1_total":         r.ServeAttempts1.Load(),
+		"serve_attempts_2_total":         r.ServeAttempts2.Load(),
+		"serve_attempts_3_total":         r.ServeAttempts3.Load(),
+		"serve_attempts_4plus_total":     r.ServeAttempts4Plus.Load(),
+		"serve_queue_waits_total":        r.ServeQueueWaits.Load(),
+		"serve_queue_wait_ns_total":      r.ServeQueueWaitNanos.Load(),
+		"queue_shrink_warnings_total":    r.QueueShrinkWarnings.Load(),
 	}
 	r.ServeDial.snapshot(m, "serve_dial")
 	r.ServeTTFB.snapshot(m, "serve_ttfb")

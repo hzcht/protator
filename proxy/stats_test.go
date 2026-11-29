@@ -87,3 +87,42 @@ func TestRegistryServeFunnelSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// New visibility counters are a /api/metrics contract just like the serve
+// funnel: every one must survive Snapshot and Reset.
+func TestRegistrySignalSnapshot(t *testing.T) {
+	var r Registry
+	r.CredentialedEmitted.Add(2)
+	r.CredentialChecks.Add(3)
+	r.CredentialChecksPassed.Add(1)
+	r.CredentialedPooled.Add(4)
+	r.FailClosedWouldReject.Add(5)
+	r.ViaProxySchemaSkipped.Add(6)
+	r.WebhookSends.Add(7)
+	r.WebhookFailures.Add(8)
+	r.AdminRateLimited.Add(9)
+	want := map[string]int64{
+		"credentialed_emitted_total":     2,
+		"credential_checks_total":        3,
+		"credential_checks_passed_total": 1,
+		"credentialed_pooled_total":      4,
+		"fail_closed_would_reject_total": 5,
+		"via_proxy_schema_skipped_total": 6,
+		"webhook_sends_total":            7,
+		"webhook_failures_total":         8,
+		"admin_rate_limited_total":       9,
+	}
+	got := r.Snapshot()
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %d, want %d", k, got[k], v)
+		}
+	}
+	r.Reset()
+	got = r.Snapshot()
+	for k := range want {
+		if got[k] != 0 {
+			t.Errorf("%s = %d after Reset, want 0", k, got[k])
+		}
+	}
+}

@@ -67,6 +67,7 @@ func saveLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, beat
 // served rate is flat is dying, and that is visible only in the rates.
 func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, candidates chan<- proxy.Candidate, wakeCollector chan<- struct{}) {
 	defer proxy.RecoverPanic("stats loop")
+	notifier := newWebhookNotifier(cfg)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	empty := false
@@ -108,7 +109,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 				// is leaking entries between validation and admission;
 				// reval_dropped climbing means revalidation is simply eating
 				// faster than the collector feeds it.
-				log.Printf("queue: shrunk %.0f%% in the last hour (live %d -> %d; checks_passed +%d, reval_dropped +%d, hot=%d, proven=%d) - intake is not keeping up",
+				alertf(notifier, "queue_shrink", "warning", "queue: shrunk %.0f%% in the last hour (live %d -> %d; checks_passed +%d, reval_dropped +%d, hot=%d, proven=%d) - intake is not keeping up",
 					float64(before.live-sample.live)*100/float64(before.live),
 					before.live, sample.live,
 					sample.checksPassed-before.checksPassed,
@@ -135,7 +136,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 					if n > len(sample) {
 						more = " (+more)"
 					}
-					log.Printf("collector: %d sources with %d+ cycles and zero candidates (not cooling): %s%s",
+					alertf(notifier, "zero_yield", "warning", "collector: %d sources with %d+ cycles and zero candidates (not cooling): %s%s",
 						n, cycles, strings.Join(sample, " "), more)
 					lastZeroYieldLog = time.Now()
 				}
@@ -153,7 +154,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 				badMinutes = 0
 			}
 			if badMinutes >= 2 {
-				log.Printf("queue: CRITICAL dial failures %.0f%% of requests for 2+ minutes - pool is dying; waking collector",
+				alertf(notifier, "dial_failures", "critical", "queue: CRITICAL dial failures %.0f%% of requests for 2+ minutes - pool is dying; waking collector",
 					100*fail/req)
 				select {
 				case wakeCollector <- struct{}{}:
@@ -164,7 +165,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			}
 			if live == 0 {
 				if empty {
-					log.Printf("queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
+					alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
 					select {
 					case wakeCollector <- struct{}{}:
 						proxy.Stats.CollectorWakes.Add(1)

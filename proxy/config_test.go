@@ -1,6 +1,10 @@
 package proxy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // The export defaults are filled unconditionally (the service is opt-in via
 // enabled, but a later enabled=true must not boot with zero/empty knobs), and
@@ -25,5 +29,35 @@ func TestExportDefaults(t *testing.T) {
 	}
 	if c2.Export.Listen != "0.0.0.0:9" || c2.Export.RefreshMinutes != 30 || c2.Export.ListSize != 2000 {
 		t.Fatalf("explicit export values were overwritten: %+v", c2.Export)
+	}
+}
+
+// The webhook is opt-in, but its knobs must be usable as soon as a URL is
+// set. A bad URL fails loudly (and without echoing the token it may carry).
+func TestAlertsDefaultsAndValidation(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c.Alerts.WebhookCooldown.Duration != 15*time.Minute || c.Alerts.WebhookTimeout.Duration != 5*time.Second {
+		t.Fatalf("alert defaults wrong: %+v", c.Alerts)
+	}
+	c.Alerts.WebhookURL = "https://chat.example/hook?token=supersecret"
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults with URL: %v", err)
+	}
+	if c.Alerts.WebhookURL != "https://chat.example/hook?token=supersecret" {
+		t.Fatalf("explicit webhook URL was overwritten: %q", c.Alerts.WebhookURL)
+	}
+
+	for _, bad := range []string{"ftp://chat.example/hook", "http://", "://nope"} {
+		c.Alerts.WebhookURL = bad
+		err := c.fillDefaults()
+		if err == nil {
+			t.Fatalf("bad webhook URL %q was accepted", bad)
+		}
+		if strings.Contains(err.Error(), "supersecret") {
+			t.Fatalf("error leaked a configured secret: %v", err)
+		}
 	}
 }

@@ -629,6 +629,13 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 		// lock — which is what keeps a pick off the string map lookup that
 		// measured half its cost.
 		now := nowNanos()
+		// Shadow measurement: strict mode would have no tier to serve from.
+		// A non-empty proven snapshot that is entirely in `skip` can also
+		// fail closed, but counting only the two-tier-empty case keeps this
+		// cheap and precise about the common starvation mode.
+		if !b.requireProven && len(proven) == 0 && !b.hotHasFreshLocked(now) {
+			Stats.FailClosedWouldReject.Add(1)
+		}
 		// Fail closed before touching the bulk: with requireProven on, the
 		// unverified queue is not a fallback tier, so a request with no
 		// proven entry to serve it fails instead of going out through one.

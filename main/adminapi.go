@@ -42,8 +42,12 @@ type admin struct {
 
 	// tlsConfigured records whether the mixed listener has a certificate. The
 	// WebSocket frame carries no TLS state, so the live updates report the
-	// listener's.
+	// listener's. certNotAfter is the leaf expiry of that same certificate:
+	// /health reports the remaining days so a rotation is not a surprise on
+	// the day clients start getting TLS errors.
 	tlsConfigured bool
+	certNotAfter  time.Time
+	certKnown     bool
 	// ctx is the process lifetime context: the forced-revalidation action
 	// spawns work that must outlive the HTTP request that asked for it.
 	ctx     context.Context
@@ -58,6 +62,11 @@ type admin struct {
 	// stop.ps1 stops the daemon on Windows: Stop-Process is TerminateProcess
 	// and would skip every defer in main. nil in tests.
 	procCancel func()
+
+	// rateLimiter bounds mutating requests per client IP. Created lazily from
+	// server.admin_rate_per_minute so tests that build an admin literal keep
+	// working without a config.
+	rateLimiter *ipRateLimiter
 
 	// sitesMu serializes the editor's read-modify-write. Two POSTs racing on
 	// the same file would both read the old list and the second save would

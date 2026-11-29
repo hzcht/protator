@@ -494,10 +494,9 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 	})
 
 	t.Run("unusable-schema picks do not burn retries", func(t *testing.T) {
-		// A queue of only trojan proxies: every PickHealthy result is unusable
-		// for the HTTP fetch path. The retry loop must re-pick (bounded)
-		// instead of burning retry slots on guaranteed rejections, never
-		// charge a fault, and summarize the skips in one aggregated note.
+		// A queue of only trojan proxies: none can carry an HTTP fetch. The
+		// retry pool must be filtered before any attempt, never charge a
+		// fault, and summarize the filtered entries in one aggregated note.
 		b := NewBucket(16)
 		var trojans []*Proxy
 		for i := 0; i < 3; i++ {
@@ -528,7 +527,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 			t.Fatalf("unusable-schema proxies must not be evicted, len=%d", b.Len())
 		}
 		got := logs.String()
-		if !strings.Contains(got, "skipped 8 unusable-schema picks") {
+		if !strings.Contains(got, "skipped 3 unusable-schema picks") {
 			t.Fatalf("log must aggregate the skipped picks: %q", got)
 		}
 		if strings.Contains(got, "via-proxy unsupported") {

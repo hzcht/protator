@@ -249,10 +249,11 @@ For `schema="vless"` the checker:
 | Storage | `proxy/store.go` + `proxy/provenidx.go` | `LoadSites` (BOM strip, normalize, dedup), `SiteList` (`LoadSiteList`/`Add`/`Remove`/`Render`/`SaveSiteList` with `.bak` for the admin editor), `ReadQueue`, `LoadRegexLines`, `AppendGood`, and the one atomic writer `writeFileAtomicTo` (temp + fsync + rename, pattern swept by `SweepOrphanTMP`) that `SaveBucketAtomic`, the sites/pool saves and the debug-proxies file all go through. `provenidx.go` saves and restores the warm tier (`storage.proven_file`): the queue stores URLs only, so proof of life, latency EMA, source and geo would otherwise die with the process. |
 | Candidate Pool | `proxy/pool.go` | Persisted failed candidates with source attribution (`addr\t<source-url>`). Rotating re-probe (`Batch`), `Good()` marks validated entries. Caps at `max_candidates`: the oldest line is evicted to make room (never a newly discovered one), the file is trimmed to the tail on load and periodically compacted so it cannot outgrow the cap. |
 | SOCKS5 front | `proxy/socks5_server.go` | Minimal RFC 1928 server, tunnels each session via `ForwardDialer`, idle-deadline relay. Volume-aware verdict (`relayCount`). |
-| TLS | `proxy/tlsutil.go` | Load cert/key from disk or generate ephemeral self-signed. |
+| TLS | `proxy/tlsutil.go` | Load cert/key from disk or generate ephemeral self-signed; `CertNotAfter` also feeds `/health`'s certificate view. |
 | Browser fallback | `proxy/browser.go` | Lazy headless Chromium via playwright (off by default). |
-| Admin | `main/admin.go`, `main/adminapi.go`, `main/admin_sources.go`, `main/adminproxies.go`, `main/adminhealth.go`, `main/adminlive.go`, `main/adminws.go`, `main/adminassets.go` (embed of `adminweb/`) | `mixedListener` (0x16 sniffing, one port for HTTP and HTTPS), `routes`, source/live/site handlers, embedded page, WebSocket `/ws`. |
-| List service | `main/export.go` | Read-only distribution channel (opt-in via `[export]`): `GET /?count=N&format=txt\|json` hands out a random sample of the proven tier, rebuilt every `export.refresh_minutes`. Loopback default; no token, no editing. |
+| Admin | `main/admin.go`, `main/adminapi.go`, `main/admin_sources.go`, `main/adminproxies.go`, `main/adminhealth.go`, `main/adminlive.go`, `main/adminws.go`, `main/adminassets.go` (embed of `adminweb/`), `main/adminrate.go` | `mixedListener` (0x16 sniffing, one port for HTTP and HTTPS), `routes`, source/live/site handlers, embedded page, WebSocket `/ws`; mutating routes are token-first, then per-IP rate-limited and body-capped. |
+| Alerts | `main/alerts.go` | Optional `[alerts]` webhook: the four stats-loop watchdogs POST a per-kind-cooldown JSON event; sends/failures are `proxy.Stats` counters, never a log of the URL. |
+| List service | `main/export.go` | Read-only distribution channel (opt-in via `[export]`): `GET /?count=N&format=txt\|json&schema=…` hands out a random proven-tier sample, rebuilt every `export.refresh_minutes`. Loopback default; no token, no editing. |
 | Logging | `main/logfiles.go`, `main/logging.go` | Per-category rotating sinks + `noiseWriter` (drops stdlib TLS-handshake noise, coalesces the goproxy dial-warn flood). `fileLogSink` backstop drops TLS handshake noise. |
 | Config | `proxy/config.go` | TOML structs + `fillDefaults` + `LoadTests`. |
 
@@ -326,13 +327,17 @@ bind logs a loud warning, because the page can edit `sites.txt` and drop
 proxies. Token or not, mutating methods also pass `requireSameOrigin`: a
 cross-site `Sec-Fetch-Site`/`Origin` is rejected, which closes the drive-by
 cross-site POST and DNS-rebinding holes the token cannot cover when it is
-unset; curl and scripts send neither header and pass.
+unset; curl and scripts send neither header and pass. Mutating methods also
+pass `limitMutating`: a 64 KiB `MaxBytesReader` and a per-IP fixed-window budget
+(`server.admin_rate_per_minute`, default 60, 429 after the limit). The client IP
+comes from `RemoteAddr` only — `X-Forwarded-For` is trivially spoofable and is
+deliberately ignored.
 
 | Route | Purpose |
 |-------|---------|
 | `GET /` | Page with five tabs: live proxies (+ retest/drop), per-source stats (+ cooldown reset), 24h history graphs, `sites.txt` editor, logs tail. Header: `Collect now`, `Shutdown` and metric tiles. |
 | `GET /static/admin.css`, `/static/admin.js` | Embedded page assets. Public by design: the browser cannot attach a token to a subresource, and they carry no live data. |
-| `GET /health` | Counters + loop heartbeats (last collector cycle / revalidation pass / queue save / list-service rebuild) + gauges (queue, proven, pool, channel depth, goroutines, WS clients) as JSON. |
+| `GET /health` | Counters + loop heartbeats (last collector cycle / revalidation pass / queue save / list-service rebuild) + gauges (queue, proven, pool, channel depth, goroutines, WS clients) + admin TLS `certificate` view (`days_left`, `expiring_soon`, `expired`) as JSON. |
 | `GET /ready` | 200 while the queue has **proven** proxies (`Bucket.ProvenCount`), 503 otherwise. Never on `Len()`: an unverified queue must not report healthy. |
 | `GET /api/sources` | One row per tracked source: alive, yield %, emitted, found, cycles, fails, cooldown, last note. |
 | `GET /api/proxies?scope=…` | `hot` (curated tail), `served` (carried real traffic), `checked` (validated recently), `all` (whole queue). `&format=text|csv|jsonl`, `&country=US`, `&asn=AS12345`. |
@@ -360,7 +365,7 @@ never been proven. `Bucket.LiveList` implements the same scopes for code.
 | Loop | File | Interval | Purpose |
 |------|------|----------|---------|
 | `saveLoop` | `main/loops.go` | `storage.save_interval` (1m) | Atomic rewrite of `proxy.lst`, only while the queue is dirty (the dirty flag is set by `Add`/`Remove`). |
-| `statsLoop` | `main/loops.go` | 1 min | Log the queue counts **and** the per-second rates (serve, dial-fail, eviction, checks) from `proxy.Stats`. After 2 empty minutes → emergency collector wake. Also watches the queue **trend**: a 25% drop against the size an hour ago (base ≥200) logs one line an hour and bumps `queue_shrink_warnings_total` — the empty-queue alarm only fires at zero, which is far too late. |
+| `statsLoop` | `main/loops.go` | 1 min | Log the queue counts **and** the per-second rates (serve, dial-fail, eviction, checks) from `proxy.Stats`. After 2 empty minutes → emergency collector wake. Also watches the queue **trend**: a 25% drop against the size an hour ago (base ≥200) logs one line an hour and bumps `queue_shrink_warnings_total` — the empty-queue alarm only fires at zero, which is far too late. All four watchdog events are also sent through `main/alerts.go` when `[alerts].webhook_url` is set. |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Emit up to `collector.pool_retry_batch` candidates (1000 in the shipped config) from the pool, non-blocking, with an adaptive room check. |
 | `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Stale-first revalidation of bucket, capped at `revalidate_max_per_pass` (30k). Skips recently-served (`revalidate_fresh_servers`). |
 | `statsRecorder` (admin) | `main/adminapi.go` | 1 min | Ring buffer of 1440 samples (queue counts + rates) for `/api/stats/history`, the 24h graph and the WebSocket state message. |
@@ -476,6 +481,7 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `serve_pin_by` | `conn` | Stickiness key: `conn` = client TCP connection, `client` = client host (one exit IP per machine across parallel browser connections) |
 | `serve_pin_ttl` / `serve_pin_max` | `10m` / 100000 | Pin idle TTL and table cap |
 | `admin_listen` | `127.0.0.1:9090` | Admin UI (empty = disabled) |
+| `admin_rate_per_minute` | 60 | Per-IP fixed-window budget for mutating admin routes (429 + `Retry-After` when exceeded; token check runs first) |
 
 ### `[checker]`
 | Key | Default | Description |
@@ -524,6 +530,13 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `revalidate_seed_rate` | 200/s | Startup re-seed drain rate into the checker (`RevalidateSeeded`); a full channel for one interval skips the seed (`reval_seed_skipped_total`) |
 | `revalidate_seed_max` | 5000 | Cap on seeded proxies re-checked at startup |
 
+### `[alerts]`
+| Key | Default | Description |
+|-----|---------|-------------|
+| `webhook_url` | "" | Optional http(s) endpoint for watchdog events; empty = log-only. Redacted in `/api/config` and never logged (it may carry a token). |
+| `webhook_cooldown` | 15m | Minimum interval **per event kind**, so one incident does not flood the receiver. |
+| `webhook_timeout` | 5s | HTTP client timeout for a single POST. |
+
 ### `[export]`
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -531,6 +544,11 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `listen` | `127.0.0.1:8899` | Read-only list endpoint; non-loopback is allowed but shouted about at startup |
 | `refresh_minutes` | 5 | Rebuild the served list every n minutes |
 | `list_size` | 1000 | Sample size == max proxies per request |
+
+`GET /?schema=http|https|socks4|socks5|vless|trojan` filters the snapshot before
+`count` is applied; unknown values get 400. Filters compose with `format`, and
+the served list stays a stale-by-design random sample (no country/latency
+filtering — that is the admin's job).
 
 ## 12. Files on disk (do not delete)
 

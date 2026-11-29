@@ -22,6 +22,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./... -race -count=1
+      # CONNECT, SOCKS5 and the two hot pools are where shared state and
+      # deadlines actually race. A second pass catches flakes that only show
+      # up when a test runs after another one in the same process.
+      - name: race-sensitive paths, twice
+        run: go test ./... -race -count=2 -run '(TestServeConnect|TestFrontTunnelsConnect|TestSocks5|TestSOCKS5|TestSocksSettle|TestCandidatePool|TestPinPool|TestProxyTransport|TestDialTrojan|TestDialVLESS)'
 
   # Mirror of the local gate commands (docs/DEVELOPER.md) on the platform the
   # project actually develops on. bash keeps the three commands identical to
@@ -39,6 +44,9 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
       - run: go vet ./...
+      # The local box cannot run -race (no cgo), but a plain repeat still
+      # catches Windows-only path/network failures the Linux job cannot see.
+      - run: go test ./... -count=1
       # Name the offenders instead of failing on a bare `test -z`: this gate
       # once failed for months with no visible reason (CRLF checkout, see
       # .gitattributes) because the list was swallowed by the -z test.

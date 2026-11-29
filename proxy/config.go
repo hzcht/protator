@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -145,6 +146,10 @@ type ServerConfig struct {
 	// not a refusal — firewalled deployments are legitimate.
 	AdminListen string `toml:"admin_listen"`
 	AdminToken  string `toml:"admin_token"`
+	// AdminRatePerMinute caps mutating admin requests per client IP. It is a
+	// guard against a runaway operator script or a brute-force kill switch,
+	// not an authentication substitute; the token, when set, is checked first.
+	AdminRatePerMinute int `toml:"admin_rate_per_minute"`
 }
 
 // Socks5Config controls the local SOCKS5 forward proxy.
@@ -350,6 +355,23 @@ type LoggingConfig struct {
 	Keep     int   `toml:"keep"`
 }
 
+// AlertsConfig configures optional external notification of the watchdog
+// events that are already logged locally. Nothing is sent unless webhook_url
+// is set; the notifier never carries proxy credentials or URLs.
+type AlertsConfig struct {
+	// WebhookURL receives POST requests with a small JSON alert object. It is
+	// redacted from /api/config because operators commonly embed a token in
+	// the path or query string.
+	WebhookURL string `toml:"webhook_url"`
+	// WebhookCooldown is the minimum interval between two alerts of the same
+	// kind. Without it a two-minute watchdog that has already woken the
+	// collector would keep posting every minute until the condition clears.
+	WebhookCooldown Duration `toml:"webhook_cooldown"`
+	// WebhookTimeout bounds one delivery attempt. A hung alert endpoint must
+	// never stall the stats loop that owns it.
+	WebhookTimeout Duration `toml:"webhook_timeout"`
+}
+
 // Config is the root application configuration.
 type Config struct {
 	Server    ServerConfig    `toml:"server"`
@@ -359,6 +381,7 @@ type Config struct {
 	Collector CollectorConfig `toml:"collector"`
 	Storage   StorageConfig   `toml:"storage"`
 	Logging   LoggingConfig   `toml:"logging"`
+	Alerts    AlertsConfig    `toml:"alerts"`
 
 	// path is where this config was loaded from. It is not a config field: it
 	// is the answer to "which file is this instance running", which the admin
@@ -432,6 +455,9 @@ func (s ServerConfig) PinKey(remoteAddr string) string {
 
 // fillDefaults applies sane defaults for missing fields and validates values.
 func (c *Config) fillDefaults() error {
+	if c.Server.AdminRatePerMinute <= 0 {
+		c.Server.AdminRatePerMinute = 60
+	}
 	if c.Server.Listen == "" {
 		c.Server.Listen = "0.0.0.0:8888"
 	}
@@ -560,6 +586,24 @@ func (c *Config) fillDefaults() error {
 	}
 	if c.Export.ListSize <= 0 {
 		c.Export.ListSize = 1000
+	}
+
+	// Alerts are opt-in: an empty URL leaves the notifier inert, but the
+	// knobs are filled so a later enabled=true cannot boot with zero values.
+	if c.Alerts.WebhookCooldown.Duration <= 0 {
+		c.Alerts.WebhookCooldown = Duration{15 * time.Minute}
+	}
+	if c.Alerts.WebhookTimeout.Duration <= 0 {
+		c.Alerts.WebhookTimeout = Duration{5 * time.Second}
+	}
+	if c.Alerts.WebhookURL != "" {
+		u, err := url.Parse(c.Alerts.WebhookURL)
+		// An operator typo here used to turn into a silently dead notifier.
+		// Fail the config check loudly instead: alerts are the last line of
+		// visibility when the pool is dying.
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("alerts.webhook_url must be an absolute http(s) URL")
+		}
 	}
 
 	if len(c.Checker.SelfIPURLs) == 0 {

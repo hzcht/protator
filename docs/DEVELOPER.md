@@ -40,14 +40,16 @@ protator/
 │   ├── doc.go              # Package documentation
 │   ├── servers.go          # HTTP/HTTPS/SOCKS5 listeners
 │   ├── export.go           # List distribution service: GET /?count=N&format=txt|json, proven sample
-│   ├── loops.go            # Wiring + housekeeping loops (save, stats)
+│   ├── loops.go            # Wiring + housekeeping loops (save, stats, watchdogs)
+│   ├── alerts.go           # Optional watchdog webhook (per-kind cooldown, counted)
 │   ├── workers.go          # checkerWorkers: validation pool + supervisor
 │   ├── beats.go            # Subsystem heartbeats (last cycle/pass/save) + exposure warning
 │   ├── admin.go            # Admin listener (mixed HTTP/HTTPS) + routes
 │   ├── adminapi.go         # Shared admin struct + stats ring + wake/shutdown + JSON helpers
 │   ├── admin_sources.go    # /api/sources rows, cooldown reset, /api/sites editor
 │   ├── adminproxies.go     # /api/proxies list+exports, revalidate, drop
-│   ├── adminhealth.go      # /health, /ready, /api/metrics, /api/logs, /api/config, token
+│   ├── adminhealth.go      # /health, /ready, /api/metrics, /api/logs, /api/config, token, cert view
+│   ├── adminrate.go        # Per-IP admin rate limit + body cap on mutating routes
 │   ├── adminlive.go        # liveRow, live page, delta, CSV/text exporters
 │   ├── adminws.go          # wsHub: WebSocket connections, diff, coalesced notifier
 │   ├── adminassets.go      # //go:embed of adminweb/{index.html,admin.css,admin.js}
@@ -87,7 +89,8 @@ protator/
 │   ├── stats.go            # Process-wide counter registry (proxy.Stats)
 │   ├── guard.go            # RecoverPanic / GuardedSend (panic -> log + counter)
 │   ├── config.go           # TOML config structs + fillDefaults
-│   ├── store.go            # File I/O (sites, queue, regex) + writeFileAtomicTo
+│   ├── store.go            # File readers (sites, queue, regex) + line helpers
+│   ├── store_write.go      # Atomic writers: sites, queue, good-file rotation, temp sweep
 │   ├── socks5_server.go    # RFC 1928 SOCKS5 front-end
 │   ├── tlsutil.go          # Cert loading / self-signed generation
 │   ├── browser.go          # Playwright headless fallback
@@ -162,6 +165,8 @@ go test ./main/ -run TestAdmin -v
 - Use `t.TempDir()` for all file I/O
 - No network access in unit tests (use in-test CONNECT proxy from `proxy/pipeline_test.go`)
 - Loop contracts are pinned by dedicated test files (`proxy/revalidate_test.go`, `proxy/poolloop_test.go`, `proxy/collector_test.go`, `proxy/bucket_wait_test.go`, the admin WS token gate in `main/admin_test.go`) — extend the matching file instead of inventing a parallel one
+- Parser fuzz targets live in `proxy/fuzz_test.go` (proxy lines, credential columns, share links); a new hostile-seed corpus belongs there, never in a log message with a credential value
+- `main/adminrate_test.go` covers the real limiter; `newTestAdminBucket` deliberately raises the per-minute budget so the 700-line admin suite does not trip it
 - `go test -race` does not build on the Windows box itself (no gcc/cgo) — run it through WSL, see "Race detector via WSL" below
 
 ### Race detector via WSL
@@ -198,9 +203,12 @@ every push to master and every PR:
   automatically on every change; the WSL workflow above is for local
   iterations only.
 - **windows** — the local gate verbatim: `go build ./...`, `go vet ./...`,
-  `gofmt -l main proxy util` (must stay silent). The gofmt step prints the
-  offending files instead of failing on a bare `test -z` — it failed for months
-  without a readable reason before that change.
+  `gofmt -l main proxy util` (must stay silent), plus `go test ./... -count=1`.
+  The gofmt step prints the offending files instead of failing on a bare
+  `test -z` — it failed for months without a readable reason before that change.
+- Ubuntu additionally re-runs the CONNECT/SOCKS5/pool/transport tests with
+  `-count=2` under `-race`; flaky tunnels and pool eviction rarely repeat on a
+  single pass.
 
 Checkout EOL is pinned by `.gitattributes` (`* text=auto eol=lf`). Without it
 the windows-latest runner inherits `core.autocrlf=true`, writes every file as

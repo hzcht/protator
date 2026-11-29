@@ -19,7 +19,7 @@ On start you will see `all listeners ready: http=... https=... socks5=... (queue
 | HTTPS    | `0.0.0.0:8443` | TLS front-end; self-signed cert auto-generated unless `tls_cert_file`/`tls_key_file` are set |
 | SOCKS5   | `0.0.0.0:1080` | RFC 1928 CONNECT only, no auth                   |
 | Admin    | `127.0.0.1:9090`| UI + `/health` + `/ready` + JSON API + WebSocket `/ws`. One port answers both HTTP and HTTPS. Optional `server.admin_token`; without it the page is open, so keep the bind loopback. |
-| List svc | `127.0.0.1:8899`| Read-only distribution channel (`[export]`, on in the shipped config): `GET /?count=N&format=txt\|json` returns live (proven) proxies with protocol and port; the served list is a random sample rebuilt every `export.refresh_minutes`. |
+| List svc | `127.0.0.1:8899`| Read-only distribution channel (`[export]`, on in the shipped config): `GET /?count=N&format=txt\|json&schema=socks5` returns proven proxies with protocol and port; the served list is a random sample rebuilt every `export.refresh_minutes`. |
 
 Point any scraper at one of the first three as its proxy. Every request gets a different upstream proxy; dead ones are retried transparently and evicted.
 
@@ -28,6 +28,7 @@ Consumers who want the proxy list itself (not a proxy to route through) use the 
 ```sh
 curl "http://127.0.0.1:8899/?count=50"                # txt: scheme://host:port per line
 curl "http://127.0.0.1:8899/?count=50&format=json"    # json: [{"url","schema","host","port"}, ...]
+curl "http://127.0.0.1:8899/?schema=socks5&count=10"  # optional schema filter (http/https/socks4/socks5/vless/trojan)
 ```
 
 ## Admin page
@@ -56,7 +57,9 @@ tier `/ready` actually tests) rather than `live`.
 - **VLESS in candidate pool** — source attribution preserved via `addr\t<source-url>` suffix in `candidates.lst`.
 - **SOCKS verdict by volume** — only sessions with downstream bytes earn `MarkServeOK`; client→silence is charged; nobody-spoke is neutral.
 - **Supervised pipeline** — the validation workers run under a supervisor that restarts any that exit, every bare goroutine recovers panics into counters, and no listener calls `log.Fatalf` after bind (an accept failure no longer costs the unsaved queue).
-- **Telemetry everywhere** — `proxy/stats.go` counters for serving (requests, dial failures, evictions, block pages, bytes), checker throughput, collector cycles and revalidation, exposed on `/api/metrics` (JSON or Prometheus text) and as rates on the 1-minute `queue:` log line.
+- **Telemetry everywhere** — `proxy/stats.go` counters for serving (requests, dial failures, evictions, block pages, bytes), checker throughput, collector cycles and revalidation, credentialed-candidate funnel, fail-closed shadow rejects, webhook sends/failures and admin 429s, exposed on `/api/metrics` (JSON or Prometheus text) and as rates on the 1-minute `queue:` log line.
+- **Watchdog webhooks** — `[alerts].webhook_url` turns the four queue/dial watchdogs into JSON POSTs with a per-kind cooldown; the URL is redacted in `/api/config` and never logged.
+- **Hardened admin mutations** — token first, then a per-IP rate limit (`server.admin_rate_per_minute`, default 60) and a 64 KiB body cap; `/health` also reports admin TLS certificate expiry.
 - **Operator actions in the page** — retest selected proxies, clear a source's cooldown, force a collector cycle, and read the per-category log tail without SSH.
 
 ## How it works (short)

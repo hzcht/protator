@@ -275,6 +275,20 @@ type Candidate struct {
 	ProxyAuth string
 }
 
+// HasCredentials reports whether the candidate carries credential material
+// (plain userinfo, trojan password, vless UUID). Telemetry only: it never
+// renders, decodes or logs the value.
+func (c Candidate) HasCredentials() bool {
+	switch c.Schema {
+	case "vless":
+		return c.VLESSUUID != ""
+	case "trojan":
+		return c.TrojanPassword != ""
+	default:
+		return c.ProxyAuth != ""
+	}
+}
+
 func (c Candidate) key() string {
 	base := fmt.Sprintf("%s:%d", c.Host, c.Port)
 	// Credentialed protocols: the same host:port with a different password

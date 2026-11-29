@@ -233,6 +233,12 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	defer func() {
 		recordCheckDuration(time.Since(start))
 		recordCheckFail(err)
+		if cand.HasCredentials() {
+			Stats.CredentialChecks.Add(1)
+			if err == nil {
+				Stats.CredentialChecksPassed.Add(1)
+			}
+		}
 	}()
 	Stats.Checks.Add(1)
 	if cand.Port < 1 || cand.Port > 65535 {

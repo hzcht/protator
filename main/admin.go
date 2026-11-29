@@ -122,6 +122,10 @@ func newAdminServer(a *admin, logNoise *log.Logger) *http.Server {
 // subresource, so gating them would break the page exactly when the token is
 // set. The token prompt lives in that JS.
 //
+// Mutating methods pass limitMutating after the token check: a fixed per-IP
+// budget (server.admin_rate_per_minute) and a 64 KiB request body cap. Reads
+// keep polling without consuming the budget.
+//
 // When no token is configured (the default), mutating methods additionally
 // pass requireSameOrigin: a simple cross-site POST (no preflight, no cookies
 // needed) can hit every state-changing endpoint from any page the operator
@@ -137,13 +141,13 @@ func (a *admin) routes() http.Handler {
 	mux.HandleFunc("/api/logs", a.requireAdminToken(a.handleLogs))
 	mux.HandleFunc("/api/config", a.requireAdminToken(a.handleConfig))
 	mux.HandleFunc("/api/sources", a.requireAdminToken(a.handleSources))
-	mux.HandleFunc("/api/sources/cooldown", a.requireAdminToken(a.handleSourceResetCooldown))
-	mux.HandleFunc("/api/collector/wake", a.requireAdminToken(a.handleCollectorWake))
-	mux.HandleFunc("/api/shutdown", a.requireAdminToken(a.handleShutdown))
-	mux.HandleFunc("/api/sites", a.requireAdminToken(a.handleSites))
+	mux.HandleFunc("/api/sources/cooldown", a.requireAdminToken(a.limitMutating(a.handleSourceResetCooldown)))
+	mux.HandleFunc("/api/collector/wake", a.requireAdminToken(a.limitMutating(a.handleCollectorWake)))
+	mux.HandleFunc("/api/shutdown", a.requireAdminToken(a.limitMutating(a.handleShutdown)))
+	mux.HandleFunc("/api/sites", a.requireAdminToken(a.limitMutating(a.handleSites)))
 	mux.HandleFunc("/api/proxies", a.requireAdminToken(a.handleProxies))
-	mux.HandleFunc("/api/proxies/revalidate", a.requireAdminToken(a.handleProxiesRevalidate))
-	mux.HandleFunc("/api/proxies/drop", a.requireAdminToken(a.handleProxiesDrop))
+	mux.HandleFunc("/api/proxies/revalidate", a.requireAdminToken(a.limitMutating(a.handleProxiesRevalidate)))
+	mux.HandleFunc("/api/proxies/drop", a.requireAdminToken(a.limitMutating(a.handleProxiesDrop)))
 	mux.HandleFunc("/api/stats/history", a.requireAdminToken(a.handleStatsHistory))
 	// The WebSocket carries the same live inventory as /api/proxies, so it
 	// goes through the same gate. The check runs on the HTTP upgrade request
@@ -232,10 +236,13 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 
 	cert, err := proxy.LoadOrCreateTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
 	var tlsConfig *tls.Config
+	var certNotAfter time.Time
+	certKnown := false
 	if err != nil {
 		// A broken cert pair must not cost the operator the metrics endpoint.
 		log.Printf("admin: TLS unavailable (%v); serving plain HTTP only", err)
 	} else {
+		certNotAfter, certKnown = proxy.CertNotAfter(cert)
 		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	}
 
@@ -244,6 +251,8 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 		debug: debug, sink: sink, beats: beats, workers: workers, wakeCollector: wake,
 		candidates: candidates, ctx: ctx, started: time.Now(), cfgPath: cfg.Path(),
 		tlsConfigured: tlsConfig != nil,
+		certNotAfter:  certNotAfter,
+		certKnown:     certKnown,
 		ws:            newWSHub(),
 		procCancel:    procCancel,
 	}

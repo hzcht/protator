@@ -27,6 +27,7 @@ func (a *admin) healthView(tls bool) map[string]interface{} {
 		"queue_proven":    a.bucket.ProvenCount(),
 		"pool_candidates": a.pool.Len(),
 		"tls":             tls,
+		"certificate":     a.certView(),
 		"ws_clients":      a.ws.count(),
 		"goroutines":      runtime.NumGoroutine(),
 	}
@@ -53,6 +54,27 @@ func (a *admin) healthView(tls bool) map[string]interface{} {
 		m[k] = counters[k]
 	}
 	return m
+}
+
+// certView exposes the leaf expiry of the listener's certificate. The startup
+// warning only fires once; a supervisor or a dashboard polling /health needs
+// the remaining days to catch a certificate that is about to expire days after
+// deployment. Self-signed certs generated at startup count as configured too:
+// they expire, and the same warning applies.
+func (a *admin) certView() map[string]interface{} {
+	view := map[string]interface{}{
+		"configured": a.tlsConfigured,
+		"known":      a.certKnown,
+	}
+	if !a.certKnown {
+		return view
+	}
+	left := time.Until(a.certNotAfter)
+	view["not_after"] = a.certNotAfter.UTC().Format(time.RFC3339)
+	view["days_left"] = int64(left / (24 * time.Hour))
+	view["expiring_soon"] = left > 0 && left < proxy.CertWarnDays
+	view["expired"] = left <= 0
+	return view
 }
 
 func (a *admin) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +294,8 @@ func redactedConfig(cfg *proxy.Config) map[string]interface{} {
 // isSecretField names the fields whose values must never be rendered. Matched
 // by substring so a future token/password field is redacted by default.
 func isSecretField(name string) bool {
-	for _, needle := range []string{"token", "password", "secret", "key_file"} {
+	// webhook_url often embeds a chat-service token in its path or query.
+	for _, needle := range []string{"token", "password", "secret", "key_file", "webhook_url"} {
 		if strings.Contains(name, needle) {
 			return true
 		}

@@ -123,6 +123,17 @@ func (s *exportService) rebuild() {
 	log.Printf("export: list rebuilt: %d sampled of %d proven (window %s)", len(proven), total, liveWindow)
 }
 
+// validExportSchema accepts the same schemes the checker knows. The list is a
+// filter over the snapshot, not a re-check: asking for socks5 does not turn an
+// http entry into a socks5 one.
+func validExportSchema(s string) bool {
+	switch s {
+	case "http", "https", "socks4", "socks5", "vless", "trojan":
+		return true
+	}
+	return false
+}
+
 // exportEntry is the json row of the list: the identity four of liveRow, and
 // nothing else. The distribution channel is an external contract — country,
 // latency and counters are the admin page's business; url is here because a
@@ -168,6 +179,11 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "format must be txt or json", http.StatusBadRequest)
 		return
 	}
+	schema := q.Get("schema")
+	if schema != "" && !validExportSchema(schema) {
+		http.Error(w, "schema must be http, https, socks4, socks5, vless or trojan", http.StatusBadRequest)
+		return
+	}
 
 	snap := s.snap.Load()
 	if snap == nil {
@@ -175,6 +191,18 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := snap.list
+	// Filtering is a read-only view of the snapshot, so it cannot change what
+	// other consumers in the same refresh window see. Unknown or empty filters
+	// are rejected above rather than silently returning nothing.
+	if schema != "" {
+		filtered := make([]*proxy.Proxy, 0, len(rows))
+		for _, p := range rows {
+			if p.Schema == schema {
+				filtered = append(filtered, p)
+			}
+		}
+		rows = filtered
+	}
 	if count < len(rows) {
 		rows = rows[:count]
 	}

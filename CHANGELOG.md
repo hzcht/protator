@@ -10,6 +10,40 @@ nobody can find.
 
 ### Added
 
+- **The review backlog is closed.** Credentialed-candidate funnel counters
+  (`credentialed_emitted_total`, `credential_checks_total`,
+  `credential_checks_passed_total`, `credentialed_pooled_total`) follow a
+  credential from extraction through check and pool without ever rendering a
+  secret; a shadow `fail_closed_would_reject_total` counts lenient picks that
+  would have failed with `serve_require_proven = true` (no serving behaviour
+  changed, `/ready` is still proven-only); `via_proxy_schema_skipped_total`
+  counts unusable schemas filtered out **before** a collector retry is spent.
+- **Watchdog webhooks (`[alerts]`).** `webhook_url`, `webhook_cooldown` (15m)
+  and `webhook_timeout` (5s) turn the four stats-loop watchdogs into JSON POSTs
+  with a per-kind cooldown. The URL is redacted in `/api/config` and never
+  logged; `webhook_sends_total` / `webhook_failures_total` expose delivery.
+- **Admin mutations are rate-limited.** `server.admin_rate_per_minute` (60)
+  applies to POST/PUT/PATCH/DELETE after the token check, uses `RemoteAddr`
+  only (spoofable `X-Forwarded-For` ignored), caps bodies at 64 KiB, and counts
+  rejections in `admin_rate_limited_total` with a 429 + `Retry-After`.
+- **Export schema filter.** `GET /?schema=socks5` (also http/https/socks4/vless/
+  trojan) filters the snapshot before `count`; unknown values get 400. The
+  served list remains a stale-by-design random sample and credentials still
+  ride `Proxy.URL()`.
+- **Certificate visibility.** `/health` now reports the admin TLS certificate
+  (`not_after`, `days_left`, `expiring_soon`, `expired`) from the existing
+  `proxy.CertNotAfter` helper; HTTPS-front expiry was already logged at startup.
+  No hot reload — replace the key pair and restart.
+- **Parser fuzz targets.** `proxy/fuzz_test.go` seeds `ParseProxyLine`,
+  `splitCredentialColumns` and the trojan/vless share-link parsers with hostile
+  inputs; invariants reject cleanly or return a usable endpoint and stable key.
+- **CI coverage.** Ubuntu re-runs the CONNECT/SOCKS5/pool/transport tests with
+  `-count=2 -race`; Windows now also runs `go test ./... -count=1`.
+- **Audit log hygiene.** `problems.md` keeps the invariants, verified-not-bugs
+  and the last three passes; the full 31-pass history (including both sections
+  numbered 23) is in `problems-archive.md`. `proxy/store.go` split into readers
+  and `proxy/store_write.go` atomic writers.
+
 - **Where a validation died is now a counter.** Every failed `Checker.Check`
   charges exactly one `check_fail_<stage>_total` (predial / ip / leak / e2e /
   content / connect / budget) and every fresh check one

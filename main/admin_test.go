@@ -41,6 +41,10 @@ func newTestAdminBucket(t *testing.T, max int) (*admin, *proxy.Bucket, string) {
 	t.Cleanup(func() { pool.Close() })
 	cfg.Collector.SiteMaxFails = 2
 	cfg.Collector.SiteCooldown = proxy.Duration{Duration: 10 * time.Minute}
+	// These tests share one httptest peer address across dozens of mutating
+	// calls; the production default would (correctly) throttle them. The
+	// limiter itself is covered in adminrate_test.go.
+	cfg.Server.AdminRatePerMinute = 100000
 	a := &admin{cfg: cfg, bucket: bucket, pool: pool, started: time.Now(), ws: newWSHub(), cfgPath: "config/config.toml"}
 	return a, bucket, cfg.Collector.SitesFile
 }
