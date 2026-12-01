@@ -18,6 +18,7 @@ always run first:
 | spys.one JS ports | `document.write(":"+(a^b)+...)` decoded without a browser |
 | whole-body base64 | padded or unpadded; see below |
 | `trojan://` / `vless://` share links | `proxy/extract_share.go`; raw TCP only, credentials carried end to end |
+| `ss://` share links | `proxy/shadowsocks.go`; SIP002 and legacy forms, AEAD 2017/2022 TCP only |
 
 The bare credential form is deliberately best-effort. Its userinfo class has no
 leading boundary and permits hyphens, so a token glued to prose
@@ -99,7 +100,7 @@ Restrictions the tests pin, so nobody "generalizes" them wrongly:
   variable-length head, and that cannot be proven equivalent to FindAll
   (overlapping matches can carry different quads and race the leftmost
   policy either way) — the credentialed and spys shapes therefore stay on
-  the full-body pass (problems.md §21).
+  the full-body pass (problems-archive.md §21).
 - Keystones in front of the quad are restricted to `\b` (emulated by a
   one-byte precheck the window slice cannot perform). `\A`, `^`, `$` read
   the whole-string position; a window slice would lie about them, and such
@@ -165,18 +166,18 @@ These look like limitations and are not:
   `proxy/auth_test.go`). Further orderings have no measured source yet, and
   guessing them from arbitrary page text invites false positives. Socks4 auth
   is missing *on protocol grounds* — the protocol has none.
-- **`ss://`** — no dial path exists. **`vmess://`** — needs a VMess AEAD
-  transport, a crypto feature, not regexps. Neither carries a pattern in
-  `regexp.txt`: every match would burn a full multi-protocol check on a
-  candidate that can never validate.
+- **`vmess://`** — needs a VMess AEAD transport, a crypto feature, not regexps.
+  It carries no pattern in `regexp.txt`: every match would burn a full
+  multi-protocol check on a candidate that can never validate.
 
-Both trojan and VLESS share links have already crossed the line the other way:
-each used to be "missing on purpose" for exactly these reasons, then got wired
-end to end (`parseTrojanURL`/`parseVLESSURL` in `proxy/extract_share.go`,
-credentials through Candidate → Proxy → dial → pool, invalid transports such
-as `type=ws`/`grpc` rejected at extraction). `ss://` in fairness has no
-transport between "RE2 pattern" and "a dialable protocol" — that is why it
-stays out, and what any future protocol must bring with it.
+Trojan, VLESS and Shadowsocks share links have all crossed the line the other
+way: each used to be "missing on purpose" for exactly these reasons, then got
+wired end to end (`parseTrojanURL`/`parseVLESSURL` in
+`proxy/extract_share.go`, `parseSSURL` in `proxy/shadowsocks.go`, credentials
+through Candidate → Proxy → dial → pool). Invalid transports such as
+`type=ws`/`grpc` are rejected at extraction; for `ss://` the rejected set is
+`rc4-md5`, stream ciphers, any non-empty `plugin=` query and unknown methods.
+That rejection list is the transport a future protocol must bring with it.
 
 ## Where each pattern shape comes from
 

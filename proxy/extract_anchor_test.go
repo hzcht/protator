@@ -344,7 +344,7 @@ func FuzzAnchoredMatchesFindAll(f *testing.F) {
 // is sparse in quads but has no '>' past them every token gets the whole rest
 // of the body as its window: T*N engine scans instead of the single N scan the
 // legacy pass costs. That is what froze a production collector for ~10 h
-// (problems.md). The anchored path must cap its total window at one body and
+// (problems-archive.md §30.1). The anchored path must cap its total window at one body and
 // hand the pattern to the legacy pass, returning the same matches.
 func TestFindAtQuadTokensBoundsTotalWindow(t *testing.T) {
 	const (

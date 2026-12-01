@@ -10,6 +10,17 @@ nobody can find.
 
 ### Added
 
+- **Shadowsocks support.** `ss://` share links are parsed, validated, served
+  and persisted end to end. Both the 2017 AEAD methods (`aes-128-gcm`,
+  `aes-256-gcm`, `chacha20-ietf-poly1305`) and SIP022
+  (`2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`,
+  `2022-blake3-chacha20-poly1305`) run over the existing TCP dial path
+  (`proxy/shadowsocks.go`). SIP002 and legacy whole-URL base64 forms are
+  accepted; `rc4-md5`, stream ciphers, non-empty `plugin=` queries and unknown
+  methods are rejected at extraction instead of burning checks. Method and
+  password join the proxy identity, so different keys on one host:port are
+  distinct entries. The export filter accepts `schema=ss`; tests pin both
+  stream formats against a local server.
 - **The review backlog is closed.** Credentialed-candidate funnel counters
   (`credentialed_emitted_total`, `credential_checks_total`,
   `credential_checks_passed_total`, `credentialed_pooled_total`) follow a
@@ -27,7 +38,7 @@ nobody can find.
   only (spoofable `X-Forwarded-For` ignored), caps bodies at 64 KiB, and counts
   rejections in `admin_rate_limited_total` with a 429 + `Retry-After`.
 - **Export schema filter.** `GET /?schema=socks5` (also http/https/socks4/vless/
-  trojan) filters the snapshot before `count`; unknown values get 400. The
+  trojan/ss) filters the snapshot before `count`; unknown values get 400. The
   served list remains a stale-by-design random sample and credentials still
   ride `Proxy.URL()`.
 - **Certificate visibility.** `/health` now reports the admin TLS certificate
@@ -39,10 +50,12 @@ nobody can find.
   inputs; invariants reject cleanly or return a usable endpoint and stable key.
 - **CI coverage.** Ubuntu re-runs the CONNECT/SOCKS5/pool/transport tests with
   `-count=2 -race`; Windows now also runs `go test ./... -count=1`.
-- **Audit log hygiene.** `problems.md` keeps the invariants, verified-not-bugs
-  and the last three passes; the full 31-pass history (including both sections
-  numbered 23) is in `problems-archive.md`. `proxy/store.go` split into readers
-  and `proxy/store_write.go` atomic writers.
+- **Audit log hygiene.** `problems.md` now carries only §0 (verification),
+  §3 (invariants), §8 (verified-not-bugs) and a live §32 status ledger; the
+  full 0–31 history (including both sections numbered 23) is in
+  `problems-archive.md`. Closed findings stay closed unless new evidence
+  appears. `proxy/store.go` split into readers and
+  `proxy/store_write.go` atomic writers.
 
 - **Where a validation died is now a counter.** Every failed `Checker.Check`
   charges exactly one `check_fail_<stage>_total` (predial / ip / leak / e2e /
@@ -254,6 +267,11 @@ nobody can find.
 
 ### Fixed
 
+- **The binary warns when it starts in a subdirectory of a git checkout.**
+  `warnNestedLayout` catches the old `main/` duplicate layout before the
+  relative `config/`/`data/` paths resolve there. The stale duplicate itself
+  (`main/{main.exe,config,data,instance_*.log}`) was archived under
+  `.opencode/backup/main-stale-2026-11-30/`.
 - **CI's `build-windows` job was red from its first run and looked like a code
   failure.** It failed on the gofmt gate alone — `go build` and `go vet` passed
   — because a Windows checkout inherits `core.autocrlf=true`, every file
@@ -267,7 +285,7 @@ nobody can find.
   leaves (same CN, issuer `O="None, LLC"`) it reported `success 0/60` while the
   app counted the same window as `served_ok +60`, `serve_failures +0`. All
   three fronts now pass `-k`, with the reason in a comment; the tunnel itself
-  was always byte-clean (`-k` is 10/10, §30.7 in `problems.md`).
+  was always byte-clean (`-k` is 10/10, §30.7 in `problems-archive.md`).
 - **The collector could freeze for hours inside the extractor (P0).**
   `findAtQuadTokens` probes the regex once per IPv4 token inside a window its
   tail plan computes; a class-run tail (`[^>]*`, `\s*`) is charged nothing at
@@ -302,6 +320,13 @@ nobody can find.
 
 ### Performance
 
+- **Admin live-table deltas no longer query the DOM per row.** `admin.js`
+  keeps a `url → <tr>` Map and renders a full page through one
+  `DocumentFragment`, so a 1000-row delta/state costs a Map lookup and one
+  reflow instead of `O(N×M)` selector scans and 1000 appends.
+- **CONNECT replies are parsed in one pass.** `readCONNECTResponse` resumes
+  the header search three bytes back instead of rescanning the accumulated
+  buffer after every read; a fragmented reply is now linear in its length.
 - **Extraction on the 130 KB fixture: 241 ms → ~130 ms (1.0 MB/s); a
   quad-less junk page 165 ms → 2.65 ms.** After the gates, patterns that open
   with the IPv4 quad (`reBareV4` and the IP-leading site patterns) are probed
@@ -310,7 +335,7 @@ nobody can find.
   (identical matches, spans, order) is pinned body-by-body by
   `TestSiteAnchoredPathMatchesFindAll`; the machinery and its deliberately
   refused generalizations (mid-pattern quads) live in `extract_anchor.go`
-  and problems.md §21. Case-folded literals reserve four UTF-8 bytes per rune,
+  and problems-archive.md §21. Case-folded literals reserve four UTF-8 bytes per rune,
   a probe plan is capped by its **total** window (not per step), and
   `FuzzAnchoredMatchesFindAll` adds arbitrary-body equivalence coverage.
 
@@ -327,7 +352,7 @@ nobody can find.
   that vanished with no `stop.ps1` line and nothing in `instance_err.log`);
   `main/OPS.md` gains §5.6 «`collector_stale: true`, а `queue_live` не
   падает» with the pprof recipe, and the same launch warning next to the
-  start command. `problems.md` §30 has the measurements behind all of it.
+  start command. `problems-archive.md` §30 has the measurements behind all of it.
 - **Docs re-synced against the code** (post-release passes; everything
   below was verified against the source, not proofread):
   - **ARCHITECTURE** — the admin security paragraph now says what the code
@@ -416,7 +441,7 @@ nobody can find.
 ### Documentation
 
 - Docs re-synced against HEAD after the audit/optimization passes
-  (`problems.md` §12–§15). Everything below was verified against the code,
+  (`problems-archive.md` §12–§15). Everything below was verified against the code,
   not proofread:
   - **AGENTS.md**: working-directory gotcha told the truth (`-config` defaults
     to `config/config.toml`; the old "fails to load config from root" claim was
@@ -678,7 +703,7 @@ nobody can find.
 Measured on the standing benchmark suite (`data/perf/bench_baseline.txt` →
 `data/perf/bench_after.txt`, same box, same flags), one CPU profile per path.
 The production-scale reading and what is still on the table are in
-`problems.md` §14.
+`problems-archive.md` §14.
 
 - **A pick is 3–4× cheaper.** `rankPick` no longer hashes the proxy's URL into
   the index map for every probe: `b.proxies` and `b.hot` are already
@@ -715,7 +740,7 @@ The production-scale reading and what is still on the table are in
   Same-session A/B at 70k, `-benchtime 1s`: scan-under-lock 649µs/103 KB →
   775µs/103 KB — the ~20% rebuild CPU is the deliberate price; a scratchless
   first cut (fresh allocation per rebuild: 1062µs/669 KB) was rejected on
-  its own numbers. `problems.md` §18 carries the decision trail, §12 the
+  its own numbers. `problems-archive.md` §18 carries the decision trail, §12 the
   corrected cliff entry. New `BenchmarkFreshPoolRebuild` (the cached pick
   path is unchanged: 2084ns/0 allocs at 70k).
 

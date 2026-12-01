@@ -250,7 +250,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 	if retries > 0 && c.bucket != nil && c.bucket.Len() > 0 {
 		var viaNotes []string
 		// Filter the retry pool by schema before spending attempts: net/http
-		// cannot route through socks4/vless/trojan, and re-picking until a
+		// cannot route through socks4/vless/trojan/ss, and re-picking until a
 		// usable proxy appeared was a bounded lottery when most of the queue
 		// was unsupported. The snapshot is taken once, outside any network
 		// attempt, and reservoir-sampled so the head of the queue cannot

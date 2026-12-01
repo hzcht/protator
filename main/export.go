@@ -128,7 +128,7 @@ func (s *exportService) rebuild() {
 // http entry into a socks5 one.
 func validExportSchema(s string) bool {
 	switch s {
-	case "http", "https", "socks4", "socks5", "vless", "trojan":
+	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss":
 		return true
 	}
 	return false
@@ -181,7 +181,7 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	schema := q.Get("schema")
 	if schema != "" && !validExportSchema(schema) {
-		http.Error(w, "schema must be http, https, socks4, socks5, vless or trojan", http.StatusBadRequest)
+		http.Error(w, "schema must be http, https, socks4, socks5, vless, trojan or ss", http.StatusBadRequest)
 		return
 	}
 

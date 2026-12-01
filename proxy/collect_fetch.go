@@ -221,7 +221,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 
 // viaProxyUsable reports whether the HTTP fetch path can route through p:
 // net/http's Transport.ProxyURL understands http/https/socks5/socks5h only.
-// A socks4/vless/trojan proxy is a valid pipeline citizen (the checker and
+// A socks4/vless/trojan/ss proxy is a valid pipeline citizen (the checker and
 // the serving dialer swap dialers for them) but cannot be used here.
 func viaProxyUsable(p *Proxy) bool {
 	switch p.Schema {
@@ -237,8 +237,8 @@ func viaProxyUsable(p *Proxy) bool {
 // proxy as at fault (proxyFault), while target-side blocks *(a tiny 200
 // lander, a 403/404/429, a 5xx) leave the proxy's health untouched.
 func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) fetchResult {
-	// A socks4/vless/trojan proxy fails instantly with "unsupported protocol
-	// scheme" — and that used to be charged as a proxy fault, so the
+	// A socks4/vless/trojan/ss proxy fails instantly with "unsupported protocol
+	// scheme" - and that used to be charged as a proxy fault, so the
 	// collector silently evicted healthy non-http proxies on every
 	// via-proxy attempt.
 	if !viaProxyUsable(p) {

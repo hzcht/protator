@@ -41,6 +41,9 @@ type ProxyMeta struct {
 	trojanSNI   atomic.Pointer[string]
 	trojanNoTLS atomic.Pointer[bool] // security=none: plaintext, no TLS
 
+	ssMethod   atomic.Pointer[string]
+	ssPassword atomic.Pointer[string]
+
 	// proxyAuth carries the raw userinfo ("user:pass", still percent-encoded)
 	// of a plain proxy (http/https/socks5): same lossless-round-trip contract
 	// as trojanPassword. Empty = no credentials. socks4 keeps none (the
@@ -151,6 +154,22 @@ func (p *ProxyMeta) TrojanNoTLS() bool {
 	return false
 }
 
+// SSMethod returns the Shadowsocks cipher method, or "".
+func (p *ProxyMeta) SSMethod() string {
+	if s := p.ssMethod.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
+// SSPassword returns the Shadowsocks password (legacy) or base64 PSK (2022).
+func (p *ProxyMeta) SSPassword() string {
+	if s := p.ssPassword.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
 func (p *ProxyMeta) set(country, asn string) {
 	// Publish empty values too, so a reader never sees the pre-set state of a
 	// field that was explicitly cleared.
@@ -175,6 +194,11 @@ func (p *ProxyMeta) setTrojan(password, sni string, noTLS bool) {
 	p.trojanPassword.Store(ptrTo(password))
 	p.trojanSNI.Store(ptrTo(sni))
 	p.trojanNoTLS.Store(ptrToBool(noTLS))
+}
+
+func (p *ProxyMeta) setSS(method, password string) {
+	p.ssMethod.Store(ptrTo(method))
+	p.ssPassword.Store(ptrTo(password))
 }
 
 func (p *ProxyMeta) setProxyAuth(raw string) {
@@ -299,6 +323,28 @@ func (p *Proxy) SetTrojan(password, sni string, noTLS bool) {
 	p.meta.setTrojan(password, sni, noTLS)
 }
 
+// GetSSMethod returns the Shadowsocks cipher method, or "".
+func (p *Proxy) GetSSMethod() string {
+	if p.meta == nil {
+		return ""
+	}
+	return p.meta.SSMethod()
+}
+
+// GetSSPassword returns the Shadowsocks password or 2022 PSK, or "".
+func (p *Proxy) GetSSPassword() string {
+	if p.meta == nil {
+		return ""
+	}
+	return p.meta.SSPassword()
+}
+
+// SetSS sets Shadowsocks fields. Must run before keyCache is built.
+func (p *Proxy) SetSS(method, password string) {
+	p.ensureMeta()
+	p.meta.setSS(method, password)
+}
+
 // GetProxyAuth returns the raw userinfo ("user:pass", still percent-encoded)
 // of a plain http/https/socks5 proxy, or "".
 func (p *Proxy) GetProxyAuth() string {
@@ -380,6 +426,9 @@ func (p *Proxy) IsVLESS() bool { return p.Schema == "vless" }
 
 // IsTrojan reports whether the proxy uses the Trojan protocol.
 func (p *Proxy) IsTrojan() bool { return p.Schema == "trojan" }
+
+// IsSS reports whether the proxy uses Shadowsocks (legacy AEAD or 2022).
+func (p *Proxy) IsSS() bool { return p.Schema == "ss" }
 
 func buildVLESSQuery(p *Proxy) string {
 	var params []string

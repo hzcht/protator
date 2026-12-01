@@ -19,6 +19,7 @@ func FuzzParseProxyLine(f *testing.F) {
 		"1.2.3.4:8080:user:pass",
 		"trojan://pa%23ss@1.2.3.4:443?sni=example.com#tag",
 		"vless://uuid@1.2.3.4:443?security=reality&pbk=x#tag",
+		"ss://YWVzLTI1Ni1nY206c2VjcmV0@1.2.3.4:8388#tag",
 		"[::1]:1080:u:p",
 		"",
 		":",
@@ -93,6 +94,8 @@ func FuzzExtractShareLinks(f *testing.F) {
 		"vless://uuid@1.2.3.4:443?encryption=none&security=none#tag",
 		"vless://uuid@[::1]:443?type=grpc#tag",
 		"vless://uuid@1.2.3.4:99999",
+		"ss://YWVzLTI1Ni1nY206c2VjcmV0@1.2.3.4:8388#tag",
+		"ss://MjAyMi1ibGFrZTMtYWVzLTI1Ni1nY206QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9@[::1]:8388",
 		"",
 		"//",
 		strings.Repeat("?", 512),
@@ -100,7 +103,7 @@ func FuzzExtractShareLinks(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, token string) {
-		for _, parse := range []func(string) (Candidate, bool){parseTrojanURL, parseVLESSURL} {
+		for _, parse := range []func(string) (Candidate, bool){parseTrojanURL, parseVLESSURL, parseSSURL} {
 			c, ok := parse(token)
 			if !ok {
 				if c != (Candidate{}) {

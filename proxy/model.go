@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 // and from the checker (every validation), so weighted selection stays cheap
 // on the hot path.
 type Proxy struct {
-	Schema string `json:"schema"` // http, https, socks4, socks5, vless, trojan
+	Schema string `json:"schema"` // http, https, socks4, socks5, vless, trojan, ss
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
 
@@ -270,6 +271,11 @@ type Candidate struct {
 	TrojanSNI      string
 	TrojanNoTLS    bool
 
+	// Shadowsocks-specific fields (when schema == "ss"): the method and the
+	// password (legacy) or base64 PSK (2022), both in decoded URL form.
+	SSMethod   string
+	SSPassword string
+
 	// Plain-proxy credentials (http/https/socks5), raw as they appeared in
 	// the URL ("user:pass", still percent-encoded). Empty = none.
 	ProxyAuth string
@@ -284,6 +290,8 @@ func (c Candidate) HasCredentials() bool {
 		return c.VLESSUUID != ""
 	case "trojan":
 		return c.TrojanPassword != ""
+	case "ss":
+		return c.SSMethod != "" && c.SSPassword != ""
 	default:
 		return c.ProxyAuth != ""
 	}
@@ -303,6 +311,10 @@ func (c Candidate) key() string {
 	case "trojan":
 		if c.TrojanPassword != "" {
 			return "trojan:" + c.TrojanPassword + "@" + base
+		}
+	case "ss":
+		if c.SSMethod != "" && c.SSPassword != "" {
+			return "ss:" + c.SSMethod + ":" + c.SSPassword + "@" + base
 		}
 	default:
 		if c.ProxyAuth != "" {
@@ -331,6 +343,9 @@ func (p *Proxy) URL() string {
 	if s == "trojan" && p.GetTrojanPassword() != "" {
 		return fmt.Sprintf("trojan://%s@%s", p.GetTrojanPassword(), p.Addr()) + buildTrojanQuery(p)
 	}
+	if s == "ss" && p.GetSSMethod() != "" {
+		return "ss://" + ssUserinfo(p.GetSSMethod(), p.GetSSPassword()) + "@" + p.Addr()
+	}
 	if a := p.GetProxyAuth(); a != "" {
 		return fmt.Sprintf("%s://%s@%s", s, a, p.Addr())
 	}
@@ -357,6 +372,10 @@ func (p *Proxy) URLLen() int {
 	}
 	if s == "trojan" && p.GetTrojanPassword() != "" {
 		return len("trojan://") + len(p.GetTrojanPassword()) + 1 + addr + len(buildTrojanQuery(p))
+	}
+	if s == "ss" && p.GetSSMethod() != "" {
+		n := len(p.GetSSMethod()) + 1 + len(p.GetSSPassword())
+		return len("ss://") + base64.RawURLEncoding.EncodedLen(n) + 1 + addr
 	}
 	if a := p.GetProxyAuth(); a != "" {
 		return len(s) + 3 + len(a) + 1 + addr // "://" + "user:pass@"
@@ -406,6 +425,12 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 		buf = append(buf, '@')
 		buf = p.appendAddr(buf)
 		return append(buf, buildTrojanQuery(p)...)
+	}
+	if s == "ss" && p.GetSSMethod() != "" {
+		buf = append(buf, "ss://"...)
+		buf = append(buf, ssUserinfo(p.GetSSMethod(), p.GetSSPassword())...)
+		buf = append(buf, '@')
+		return p.appendAddr(buf)
 	}
 	buf = append(buf, s...)
 	buf = append(buf, "://"...)
@@ -472,6 +497,16 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			return nil, fmt.Errorf("unknown scheme %q", schema)
 		}
 		rest = s[i+3:]
+	}
+	if schema == "ss" {
+		c, ok := parseSSURL(s)
+		if !ok {
+			return nil, fmt.Errorf("bad shadowsocks URL")
+		}
+		p := &Proxy{Schema: "ss", Host: c.Host, Port: c.Port, meta: &ProxyMeta{}}
+		p.SetSS(c.SSMethod, c.SSPassword)
+		p.keyCache = p.URL()
+		return p, nil
 	}
 	// Handle VLESS URL parameters (uuid, flow, sni, pbk, sid, spider)
 	vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider := "", "", "", "", "", ""
@@ -617,6 +652,8 @@ func candidateFromProxy(p *Proxy, source string) Candidate {
 		TrojanPassword: p.GetTrojanPassword(),
 		TrojanSNI:      p.GetTrojanSNI(),
 		TrojanNoTLS:    p.GetTrojanNoTLS(),
+		SSMethod:       p.GetSSMethod(),
+		SSPassword:     p.GetSSPassword(),
 		ProxyAuth:      p.GetProxyAuth(),
 	}
 }

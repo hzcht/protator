@@ -215,6 +215,9 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	if schema == "vless" {
 		p.SetVLESS(cand.VLESSUUID, cand.VLESSFlow, cand.VLESSSNI, cand.VLESSPbk, cand.VLESSSid, cand.VLESSSpider, cand.VLESSNoTLS)
 	}
+	if schema == "ss" {
+		p.SetSS(cand.SSMethod, cand.SSPassword)
+	}
 	if cand.ProxyAuth != "" && schema != "socks4" {
 		p.SetProxyAuth(cand.ProxyAuth)
 	}

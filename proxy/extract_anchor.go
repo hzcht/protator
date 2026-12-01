@@ -35,7 +35,7 @@ import (
 // head, and head lengths differ per real match: two overlapping matches can
 // then carry different quads and win the leftmost race in different orders.
 // That cannot be shown equivalent to FindAll, so those passes keep the legacy
-// full-body run (problems.md §21, "deliberately not done"). The zero-width
+// full-body run (problems-archive.md §21, "deliberately not done"). The zero-width
 // keystones allowed in front of the quad are likewise restricted to `\b`,
 // whose slice-relative meaning is reproduced exactly by a one-byte precheck;
 // `\A`, `^`, `$` read the whole-string position and a window slice would lie

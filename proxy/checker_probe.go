@@ -409,6 +409,13 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 			return dialTrojan(p, to, ctx, network, addr)
 		}
 	}
+	if p.IsSS() {
+		tr.Proxy = nil
+		to := c.cfg.Checker.ConnectT.Duration
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialShadowsocks(p, to, ctx, network, addr)
+		}
+	}
 
 	// Store in cache with eviction when full. LoadOrStore, like the
 	// collector's twin: two workers checking the same proxy concurrently both

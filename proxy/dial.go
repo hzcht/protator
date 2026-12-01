@@ -31,7 +31,7 @@ func isSocks(schema string) bool {
 }
 
 // dialProxy opens a TCP connection to addr tunnelling through proxy p.
-// Works for http/https (CONNECT), socks4/socks5, vless and trojan.
+// Works for http/https (CONNECT), socks4/socks5, vless, trojan and shadowsocks.
 func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
 	switch p.Schema {
 	case "socks4", "socks5":
@@ -40,6 +40,8 @@ func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 		return dialVLESS(p, timeout, ctx, network, addr)
 	case "trojan":
 		return dialTrojan(p, timeout, ctx, network, addr)
+	case "ss":
+		return dialShadowsocks(p, timeout, ctx, network, addr)
 	default: // http, https
 		return connectHTTPProxy(p, timeout, ctx, network, addr)
 	}
@@ -100,13 +102,23 @@ func readCONNECTResponse(conn net.Conn) (int, error) {
 	const bufSize = 512
 	buf := make([]byte, bufSize)
 	var resp []byte
+	// scanned is the prefix of resp already searched for the header
+	// terminator. The next search starts three bytes back so a terminator
+	// split across two reads is still found; rescanning the whole buffer
+	// after every Read made a fragmented reply quadratic.
+	scanned := 0
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {
 			resp = append(resp, buf[:n]...)
-			if containsCRLFCRLF(resp) {
+			from := scanned - 3
+			if from < 0 {
+				from = 0
+			}
+			if bytes.Index(resp[from:], []byte("\r\n\r\n")) >= 0 {
 				break
 			}
+			scanned = len(resp)
 		}
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
@@ -122,10 +134,6 @@ func readCONNECTResponse(conn net.Conn) (int, error) {
 		}
 	}
 	return parseHTTPStatus(resp)
-}
-
-func containsCRLFCRLF(b []byte) bool {
-	return bytes.Index(b, []byte("\r\n\r\n")) >= 0
 }
 
 func parseHTTPStatus(b []byte) (int, error) {

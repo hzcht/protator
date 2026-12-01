@@ -1,6 +1,9 @@
 package proxy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // shippedRegexLines loads the shipped config/regexp.txt — the one file every
 // extractor/regex test has to agree on. Keeping the path here means a move of
@@ -27,4 +30,11 @@ func liveExtractor(tb testing.TB) *Extractor {
 		tb.Fatalf("NewExtractor: %v", err)
 	}
 	return e
+}
+
+// containsCRLFCRLF reports whether b holds the end of an HTTP header block.
+// The test proxies use it to find the end of the client's CONNECT request;
+// readCONNECTResponse itself scans incrementally and no longer needs it.
+func containsCRLFCRLF(b []byte) bool {
+	return strings.Contains(string(b), "\r\n\r\n")
 }

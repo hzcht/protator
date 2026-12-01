@@ -22,6 +22,37 @@ import (
 // working-tree builds report it too until the next bump.
 const protatorVersion = "0.1.0"
 
+// warnNestedLayout catches the stale-duplicate layout: running the binary from
+// main/ instead of the repository root resolves config/ and data/ inside the
+// subdirectory, so the service silently reads old files. A .git in the current
+// directory means the expected root; a .git only in an ancestor means a
+// subdirectory of a checkout.
+func warnNestedLayout() {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	if msg := nestedLayoutWarning(cwd); msg != "" {
+		log.Print(msg)
+	}
+}
+
+func nestedLayoutWarning(cwd string) string {
+	if _, err := os.Stat(filepath.Join(cwd, ".git")); err == nil {
+		return ""
+	}
+	for dir := filepath.Dir(cwd); ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return fmt.Sprintf(
+				"config: WARNING: running from %s, a subdirectory of a git checkout; config/data paths resolve here, not at the repository root",
+				cwd)
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return ""
+		}
+	}
+}
+
 func main() {
 	cfgPath := flag.String("config", "config/config.toml", "path to TOML config")
 	checkOnly := flag.Bool("check", false, "validate config and required files, then exit")
@@ -32,6 +63,7 @@ func main() {
 		log.Printf("protator %s", protatorVersion)
 		return
 	}
+	warnNestedLayout()
 
 	cfg, err := proxy.LoadConfig(*cfgPath)
 	if err != nil {

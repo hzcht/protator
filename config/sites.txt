@@ -340,3 +340,16 @@ https://t.me/s/proxy_list
 # ---- Trojan share links (trojan://password@host:port, TCP only) ----
 # Credentialed entries: each line carries its own password, validated end to end.
 https://raw.githubusercontent.com/MustafaBaqer/VestraNet-Nodes/refs/heads/main/protocols/trojan.txt
+https://github.com/Subzio/subzio/blob/main/HYSTERIA2.txt
+https://raw.githubusercontent.com/Subzio/subzio/main/WHITE_LIST_PROXY_COLLECTION.txt#Common-list@subzio
+
+https://raw.githubusercontent.com/Subzio/subzio/main/XHTTP.txt#XHTTP@subzio
+https://raw.githubusercontent.com/Subzio/subzio/main/TROJAN.txt#TROJAN@subzio
+https://raw.githubusercontent.com/Subzio/subzio/main/HYSTERIA2.txt#HYSTERIA2@subzio
+https://raw.githubusercontent.com/Subzio/subzio/main/HYSTERIA2.txt#HYSTERIA2@subzio
+
+https://raw.githubusercontent.com/Argh94/Proxy-List/refs/heads/main/SOCKS5.txt
+https://raw.githubusercontent.com/Argh94/Proxy-List/refs/heads/main/All_Config.txt
+https://raw.githubusercontent.com/Argh94/Proxy-List/refs/heads/main/Tuic.txt
+https://raw.githubusercontent.com/Argh94/Proxy-List/refs/heads/main/ShadowSocks.txt
+https://raw.githubusercontent.com/Argh94/Proxy-List/refs/heads/main/ShadowsocksR.txt

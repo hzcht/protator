@@ -1,6 +1,7 @@
 const $ = (s) => document.querySelector(s);
 const pageSize = 1000;
-let listed = []; // rows currently rendered in the proxies table
+let listed = []; // proxy objects currently rendered in the proxies table
+const listedRows = new Map(); // url -> <tr>, so a delta never queries the DOM per row
 
 const el = (tag, text, cls) => {
   const n = document.createElement(tag);
@@ -209,8 +210,9 @@ function dropButton(url) {
       const j = await post('POST', '/api/proxies/drop', { urls: [url] });
       if (j.dropped) {
         toast('dropped ' + url);
-        const row = document.querySelector('#proxyTable tbody tr[data-url="' + escapeSelector(url) + '"]');
+        const row = listedRows.get(url);
         if (row) row.remove();
+        listedRows.delete(url);
         listed = listed.filter((p) => p.url !== url);
       } else {
         toast('already gone: ' + url);
@@ -236,13 +238,16 @@ function copyButton(url) {
 
 function renderProxies(proxies) {
   const tb = $('#proxyTable tbody');
-  tb.replaceChildren();
   listed = proxies || [];
+  listedRows.clear();
+  const frag = document.createDocumentFragment();
   for (const p of listed) {
     const row = tr(proxyCells(p));
     row.dataset.url = p.url;
-    tb.append(row);
+    listedRows.set(p.url, row);
+    frag.append(row);
   }
+  tb.replaceChildren(frag);
   // Do not touch #proxyCount here: loadProxies writes the richer "N best of
   // M in scope" line, and this render (also driven by WS state) used to
   // clobber it with "N in scope" so the total never reached the user.
@@ -250,32 +255,34 @@ function renderProxies(proxies) {
 
 function applyProxiesDelta(added, removed, updated) {
   const tb = $('#proxyTable tbody');
-  for (var i = 0; i < removed.length; i++) {
-    var row = document.querySelector('#proxyTable tbody tr[data-url="' + escapeSelector(removed[i]) + '"]');
-    if (row) row.remove();
-    listed = listed.filter((p) => p.url !== removed[i]);
-  }
-  var byUrl = {};
-  for (const p of listed) byUrl[p.url] = p;
-  var changed = added.concat(updated);
-  for (var j = 0; j < changed.length; j++) {
-    const p = changed[j];
-    if (byUrl[p.url]) Object.assign(byUrl[p.url], p);
-    else { listed.push(p); byUrl[p.url] = p; }
-    let row = document.querySelector('#proxyTable tbody tr[data-url="' + escapeSelector(p.url) + '"]');
-    const cells = proxyCells(p);
-    if (row) {
-      row.replaceChildren.apply(row, cells.map(function (c, i) {
-        var td = el('td');
-        if (c && c.nodeType) td.append(c); else td.textContent = String(c);
-        return td;
-      }));
-    } else {
-      row = tr(cells);
-      row.dataset.url = p.url;
-      tb.append(row);
+  if (removed.length) {
+    const gone = new Set(removed);
+    for (const url of gone) {
+      const row = listedRows.get(url);
+      if (row) row.remove();
+      listedRows.delete(url);
     }
+    listed = listed.filter((p) => !gone.has(p.url));
   }
+  const byUrl = new Map();
+  for (const p of listed) byUrl.set(p.url, p);
+  const addFrag = document.createDocumentFragment();
+  const changed = added.concat(updated);
+  for (const p of changed) {
+    const known = byUrl.get(p.url);
+    if (known) Object.assign(known, p);
+    else { listed.push(p); byUrl.set(p.url, p); }
+    const fresh = tr(proxyCells(p));
+    fresh.dataset.url = p.url;
+    const old = listedRows.get(p.url);
+    if (old) {
+      old.replaceWith(fresh);
+    } else {
+      addFrag.append(fresh);
+    }
+    listedRows.set(p.url, fresh);
+  }
+  tb.append(addFrag);
 }
 
 async function loadSources() {
@@ -559,10 +566,6 @@ function applyWSMessage(msg) {
     if (msg.proxies && currentTab() === 'proxies') renderProxies(msg.proxies);
     if (msg.sources && currentTab() === 'sources') renderSources(msg.sources);
   }
-}
-
-function escapeSelector(s) {
-  return s.replace(/[!"#$%&'()*+,.\/:;<=>?@[\\\]^\x60{|}~]/g, '\\$&');
 }
 
 // Initialize WebSocket on load

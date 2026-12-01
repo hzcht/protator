@@ -7,7 +7,8 @@ import (
 )
 
 // Share-link protocols: trojan:// and vless:// URLs, as published on list
-// pages and in telegram dumps. Anything this file rejects (other transports,
+// pages and in telegram dumps. ss:// is handled in shadowsocks.go.
+// Anything this file rejects (other transports,
 // reality) would fail a dial anyway, so the rejection lives here.
 
 // parseTrojanURL parses one trojan:// share link into a Candidate.

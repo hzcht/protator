@@ -10,7 +10,7 @@ import (
 // waitQueue is the only blocking path in the picker. Its contract has three
 // exits (queue notification, context cancellation, safety-poll expiry) and a
 // caller-owned timer that must survive all three without a stale tick. These
-// tests are the cancellation coverage the review pass (problems.md §23 item 4)
+// tests are the cancellation coverage the review pass (problems-archive.md §23 item 4)
 // found missing.
 
 // A request parked on an empty queue must return as soon as its context ends,

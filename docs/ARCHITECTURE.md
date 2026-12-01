@@ -172,7 +172,7 @@ flowchart TB
     PORT{"port 1-65535?<br/>not bogon/private?"}
     PRE["TCP pre-dial, ONCE per candidate<br/>(min tcp_timeout, remaining budget)<br/>fast reject of dead hosts"]
     SCHEMA{"explicit schema?"}
-    PROBE["probe in probe_order<br/>(http, socks5, socks4, https —<br/>trojan/vless always carry an explicit schema)<br/>one attempt ≤ total_timeout,<br/>whole candidate ≤ check_budget"]
+    PROBE["probe in probe_order<br/>(http, socks5, socks4, https —<br/>trojan/vless/ss always carry an explicit schema)<br/>one attempt ≤ total_timeout,<br/>whole candidate ≤ check_budget"]
     ANON["anonymity race<br/>all self-IP services in parallel<br/>first non-self IP wins"]
     TRANS{"all answers = our IP?"}
     CONTENT["content race<br/>all checkers.toml tests in parallel<br/>first full template match wins"]
@@ -231,6 +231,18 @@ For `schema="vless"` the checker:
 4. Content tests race through the established VLESS tunnel
 5. On success: `MarkAlive` + `SetGeoIP(exitIP)` + `SetVLESS(uuid, flow, sni, pbk, sid, spider)`
 
+### 3.2 Shadowsocks validation
+
+For `schema="ss"` the checker builds the proxy with `SetSS(method, password)`
+and then uses the normal TCP probes; SS carries the target address inside its
+own request header, so it is not a CONNECT protocol (`needsConnect` stays
+false). Supported methods are the 2017 AEAD set (`aes-128-gcm`,
+`aes-256-gcm`, `chacha20-ietf-poly1305`) and the SIP022 set
+(`2022-blake3-*`). The 2022 PSK is base64 and validated against the method's
+key length; plugins, `rc4-md5`, stream ciphers and UDP-only variants are
+rejected at extraction so they never burn checks. `proxy/shadowsocks_test.go`
+pins both stream formats with a local server.
+
 ## 4. Components
 
 | Component | File | Role |
@@ -240,13 +252,13 @@ For `schema="vless"` the checker:
 | ForwardDialer | `proxy/upstream.go` | `DialContext` with failover + passive feedback; `loop` set dials known-proxy addresses directly (anti self-loop); `NewTransport` (no keep-alives). |
 | ProxyTransport | `proxy/transport.go` | Request-level failover for plain HTTP (retries with a fresh transport, body rewound for retries), interstitial + block-page detection with a bounded `serve_sniff_timeout` sniff, device-junk/network-error classification. |
 | Sticky sessions | `proxy/sticky.go` | `PinPool`: pins a proxy to a stickiness key (`serve_pin_ttl`, LRU eviction + reverse index). The key is the client-supplied session header (`X-Sticky-Session`, alias `X-Proxy-Session`, both stripped before forwarding — a session outranks the connection, otherwise the header could never reach the table) or the connection identity shaped by `serve_pin_by`: `conn` (each client TCP connection) or `client` (client host only, so a browser's parallel connections share one exit IP — the only option for HTTPS, where the header would have to travel inside the tunnel). A pinned proxy's death remaps to a fresh pick; `pin_hits_total`/`pin_remaps_total`/`pin_evictions_total`/`pin_expired_total` make that visible. |
-| Dials | `proxy/dial.go` | `connectHTTPProxy` (CONNECT with Basic `Proxy-Authorization` when the URL carries userinfo; optional TLS for `https:` proxies), `socksDialTimeout` (hands h12.io/socks a `?timeout=` so the library bounds its own connect and handshake, then clears the socket deadlines it left armed and closes late connections; userinfo on the socks5 URL becomes RFC 1929 auth), `dialVLESS` (uTLS + REALITY + VLESS handshake; `security=none` runs it on raw TCP), `dialTrojan` (TLS-or-plaintext + SHA224 password handshake, password from the share-link userinfo). |
+| Dials | `proxy/dial.go` | `connectHTTPProxy` (CONNECT with Basic `Proxy-Authorization` when the URL carries userinfo; optional TLS for `https:` proxies), `socksDialTimeout` (hands h12.io/socks a `?timeout=` so the library bounds its own connect and handshake, then clears the socket deadlines it left armed and closes late connections; userinfo on the socks5 URL becomes RFC 1929 auth), `dialVLESS` (uTLS + REALITY + VLESS handshake; `security=none` runs it on raw TCP), `dialTrojan` (TLS-or-plaintext + SHA224 password handshake, password from the share-link userinfo), `dialShadowsocks` (`proxy/shadowsocks.go`: AEAD 2017/2022 TCP stream, target address in the first chunk, no CONNECT). |
 | Checker | `proxy/checker.go` + `proxy/checker_probe.go` + `proxy/checkstage.go` | Section 3: decisions (`Check`, `Revalidate`, `fullCheck`, the per-candidate `check_budget` clock, bogon/self-IP rules). The evidence probes against the outside world — exit IP, content/leak verdicts, the end-to-end serving probe, the exit-honesty TLS probe (verify the chain a known host presents; feeds the picker's honesty preference, never a verdict), the per-proxy transport, GeoIP (MaxMind MMDB) — are `checker_probe.go`. `checkstage.go` classifies *where* a validation died and *how long* it took (the `check_fail_*` / `check_duration_*` / `check_tcp_*` counters). |
 | Collector | `proxy/collector.go` + `proxy/collect_fetch.go` | Section 1 left side. Cycle/scheduling: cookie jar, browser-grade headers, per-site cooldown, priority-ordered site walk with `max_sites_per_cycle` / `max_candidates_per_site` caps, blocking `emit`. One fetch: 429/503 + `Retry-After`, binary content-type guard, captcha/block-page classification, per-proxy transport cache, JS-protection hints in logs. |
 | Site telemetry | `proxy/sitestats.go` | `SiteRegistry`: per-source emitted/found/alive/fails, cooldown, deterministic rotation of untried sources, bounded to 200k tracked URLs. |
-| Extractor | `proxy/extract.go` (+ `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`) | Universal `scheme://ip:port`, bare `ip:port`, `[ipv6]:port`, credentialed forms, spys XOR decoder, `document.write` JS reconstruction (`proxy/jswrite.go`), then `regexp.txt` patterns (2 groups either order, or 1 group + `portBefore`). Gates that may skip passes and the anchored fast path (probes at per-body quad offsets, budgeted at one body of window per pattern with a legacy `FindAll` fallback) are documented in `extract_gate.go`/`extract_anchor.go`; share links, spys and the base64 pass each have their own file. |
-| Proxy model | `proxy/model.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/auth accessors plus the share-link query builders. |
-| Storage | `proxy/store.go` + `proxy/provenidx.go` | `LoadSites` (BOM strip, normalize, dedup), `SiteList` (`LoadSiteList`/`Add`/`Remove`/`Render`/`SaveSiteList` with `.bak` for the admin editor), `ReadQueue`, `LoadRegexLines`, `AppendGood`, and the one atomic writer `writeFileAtomicTo` (temp + fsync + rename, pattern swept by `SweepOrphanTMP`) that `SaveBucketAtomic`, the sites/pool saves and the debug-proxies file all go through. `provenidx.go` saves and restores the warm tier (`storage.proven_file`): the queue stores URLs only, so proof of life, latency EMA, source and geo would otherwise die with the process. |
+| Extractor | `proxy/extract.go` (+ `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`) | Universal `scheme://ip:port`, bare `ip:port`, `[ipv6]:port`, credentialed forms, spys XOR decoder, `document.write` JS reconstruction (`proxy/jswrite.go`), then `regexp.txt` patterns (2 groups either order, or 1 group + `portBefore`). Share links are `trojan://`, `vless://` (`extract_share.go`) and `ss://` (`shadowsocks.go`). Gates that may skip passes and the anchored fast path (probes at per-body quad offsets, budgeted at one body of window per pattern with a legacy `FindAll` fallback) are documented in `extract_gate.go`/`extract_anchor.go`; spys and the base64 pass each have their own file. |
+| Proxy model | `proxy/model.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`; `ss://` method+password as `ProxyMeta.ss*`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/SS/auth accessors plus the share-link query builders. |
+| Storage | `proxy/store.go` + `proxy/store_write.go` + `proxy/provenidx.go` | `store.go` is the read side: `LoadSites` (BOM strip, normalize, dedup), `SiteList` (`LoadSiteList`/`Add`/`Remove`/`Render`), `ReadQueue`, `LoadRegexLines`, `readLinesTail`. `store_write.go` is the write side: `SaveSiteList` (`.bak` for the admin editor), `SaveBucketAtomic`, `AppendGood` (cap + atomic newest-half rotation), the debug-proxies writer, and the one atomic writer `writeFileAtomicTo` (temp + fsync + rename, pattern swept by `SweepOrphanTMP`) that every "replace this file" write goes through. `provenidx.go` saves and restores the warm tier (`storage.proven_file`): the queue stores URLs only, so proof of life, latency EMA, source and geo would otherwise die with the process. |
 | Candidate Pool | `proxy/pool.go` | Persisted failed candidates with source attribution (`addr\t<source-url>`). Rotating re-probe (`Batch`), `Good()` marks validated entries. Caps at `max_candidates`: the oldest line is evicted to make room (never a newly discovered one), the file is trimmed to the tail on load and periodically compacted so it cannot outgrow the cap. |
 | SOCKS5 front | `proxy/socks5_server.go` | Minimal RFC 1928 server, tunnels each session via `ForwardDialer`, idle-deadline relay. Volume-aware verdict (`relayCount`). |
 | TLS | `proxy/tlsutil.go` | Load cert/key from disk or generate ephemeral self-signed; `CertNotAfter` also feeds `/health`'s certificate view. |
@@ -349,7 +361,7 @@ deliberately ignored.
 | `POST /api/collector/wake` | Force a collector cycle now (the same channel the empty-queue watchdog uses). |
 | `GET /api/metrics` | `proxy.Stats` counters + per-second rates + gauges; `&format=text` for Prometheus. |
 | `GET /api/logs?category=...` | In-memory tail (300 lines per category) of `collector`/`checker`/`serve`/`system` — no SSH needed during an incident. |
-| `GET /api/config` | Effective config, reflection-driven, secrets (`*token*`, `*key_file*`) redacted. |
+| `GET /api/config` | Effective config, reflection-driven, secrets (`*token*`, `*password*`, `*secret*`, `*key_file*`, `*webhook_url*`) redacted. |
 | `/debug/pprof/...` | CPU/heap/block/goroutine profiles, behind `admin_token`. |
 | `GET /api/stats/history` | 24h stats history (1 sample/min = 1440 points): queue_live, queue_hot, pool_candidates + the per-minute rates. |
 | `GET /ws` | WebSocket for live updates. Pushes `{"type":"state"|"update", health, proxies, sources, history}`; bucket changes are coalesced into at most one delta per second. |
@@ -483,6 +495,14 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `admin_listen` | `127.0.0.1:9090` | Admin UI (empty = disabled) |
 | `admin_rate_per_minute` | 60 | Per-IP fixed-window budget for mutating admin routes (429 + `Retry-After` when exceeded; token check runs first) |
 
+### `[socks5]`
+| Key | Default | Description |
+|-----|---------|-------------|
+| `enabled` | true | Local SOCKS5 front-end |
+| `listen` | `0.0.0.0:1080` | SOCKS5 listener |
+| `dial_timeout` | 120s | Tunnel dial budget |
+| `idle_timeout` | 5m | Idle relay deadline |
+
 ### `[checker]`
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -530,6 +550,13 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `revalidate_seed_rate` | 200/s | Startup re-seed drain rate into the checker (`RevalidateSeeded`); a full channel for one interval skips the seed (`reval_seed_skipped_total`) |
 | `revalidate_seed_max` | 5000 | Cap on seeded proxies re-checked at startup |
 
+### `[logging]`
+| Key | Default | Description |
+|-----|---------|-------------|
+| `dir` | `data/logs` | Per-category rotating logs (`collector`/`checker`/`serve`/`system`); everything also mirrors to stderr |
+| `max_bytes` | 33,554,432 | Rotate a category file once it exceeds this size |
+| `keep` | 5 | Rotated generations per category (`.log.1` newest) |
+
 ### `[alerts]`
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -545,7 +572,7 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `refresh_minutes` | 5 | Rebuild the served list every n minutes |
 | `list_size` | 1000 | Sample size == max proxies per request |
 
-`GET /?schema=http|https|socks4|socks5|vless|trojan` filters the snapshot before
+`GET /?schema=http|https|socks4|socks5|vless|trojan|ss` filters the snapshot before
 `count` is applied; unknown values get 400. Filters compose with `format`, and
 the served list stays a stale-by-design random sample (no country/latency
 filtering — that is the admin's job).

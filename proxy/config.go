@@ -395,7 +395,7 @@ func (c *Config) Path() string { return c.path }
 
 func validSchema(s string) bool {
 	switch s {
-	case "http", "https", "socks4", "socks5", "vless", "trojan":
+	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss":
 		return true
 	}
 	return false

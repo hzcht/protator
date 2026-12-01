@@ -20,6 +20,7 @@ const (
 	proxySchemeRE  = `(?:[hH][tT][tT][pP][sS]?|[sS][oO][cC][kK][sS]5[hH]?|[sS][oO][cC][kK][sS]4[aA]?)`
 	trojanSchemeRE = `[tT][rR][oO][jJ][aA][nN]`
 	vlessSchemeRE  = `[vV][lL][eE][sS][sS]`
+	ssSchemeRE     = `[sS][sS]`
 )
 
 // Universal patterns always applied by the extractor (in this order).
@@ -62,6 +63,11 @@ var (
 	// vless://uuid@host:port?params#remarks share links. Same shape and
 	// same bound as trojan; parseVLESSURL splits the token itself.
 	reVLESSURL = regexp.MustCompile(`\b` + vlessSchemeRE + `://[^\s"'<>]{1,1000}`)
+
+	// ss:// share links: SIP002 userinfo is base64, so the token has no
+	// fixed shape; parseSSURL decodes and validates it. ssr:// (the old
+	// ShadowsocksR scheme) does not match: the colon must follow "ss".
+	reSSURL = regexp.MustCompile(`\b` + ssSchemeRE + `://[^\s"'<>]{1,1000}`)
 )
 
 // sitePass is one compiled line of regexp.txt together with the facts
@@ -170,7 +176,7 @@ func (e *Extractor) extract(text string) []Candidate {
 		return true
 	}
 
-	// 0) trojan:// and vless:// share links, before everything else. The
+	// 0) trojan://, vless:// and ss:// share links, before everything else. The
 	// tokens are blanked out of the text the remaining passes see (same
 	// length, so all indices stay valid): a bare 1.2.3.4:443 inside a share
 	// link is the same socket, and emitting it as an unknown-schema
@@ -186,7 +192,7 @@ func (e *Extractor) extract(text string) []Candidate {
 			buf[i] = ' '
 		}
 	}
-	// Gate 0: both share-link patterns are ASCII-case-insensitive
+	// Gate 0: the share-link patterns are ASCII-case-insensitive
 	// "scheme://…" forms, so the matching ASCII-folded literal decides
 	// whether they can match at all. This runs before blanking — blanking is
 	// what removes them from the text the later passes see.
@@ -201,6 +207,14 @@ func (e *Extractor) extract(text string) []Candidate {
 	if containsFoldASCII(text, "vless://") {
 		for _, loc := range reVLESSURL.FindAllStringIndex(text, -1) {
 			if c, ok := parseVLESSURL(text[loc[0]:loc[1]]); ok {
+				emit(c)
+			}
+			blank(loc[0], loc[1])
+		}
+	}
+	if containsFoldASCII(text, "ss://") {
+		for _, loc := range reSSURL.FindAllStringIndex(text, -1) {
+			if c, ok := parseSSURL(text[loc[0]:loc[1]]); ok {
 				emit(c)
 			}
 			blank(loc[0], loc[1])

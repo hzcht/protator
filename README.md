@@ -1,6 +1,6 @@
 # Protator — transit proxy collector
 
-Protator scrapes public proxy lists, validates every candidate (anonymity + content check), keeps a persistent queue of live proxies on disk, and serves clients as a **rotating forward proxy**: each client request is forwarded through a freshly picked healthy proxy, with transparent failover.
+Protator scrapes public proxy lists, validates every candidate (anonymity + content check), keeps a persistent queue of live proxies on disk, and serves clients as a **rotating forward proxy**: each client connection is pinned to a healthy proxy chosen by the tiered picker, with transparent failover. Pinning is per TCP connection by default (`serve_pin_by = "conn"`); `X-Sticky-Session` pins across connections, and a new connection draws a new upstream.
 
 ## Quickstart
 
@@ -8,7 +8,7 @@ Protator scrapes public proxy lists, validates every candidate (anonymity + cont
 go run ./main -config config/config.toml
 ```
 
-The working directory must be the repo root — all config and data paths are relative.
+The working directory must be the repo root — all config and data paths are relative. The binary logs a warning if it starts in a subdirectory of a git checkout (the old `main/` duplicate layout).
 On start you will see `all listeners ready: http=... https=... socks5=... (queue=N)`.
 
 ## Listeners (defaults)
@@ -21,14 +21,14 @@ On start you will see `all listeners ready: http=... https=... socks5=... (queue
 | Admin    | `127.0.0.1:9090`| UI + `/health` + `/ready` + JSON API + WebSocket `/ws`. One port answers both HTTP and HTTPS. Optional `server.admin_token`; without it the page is open, so keep the bind loopback. |
 | List svc | `127.0.0.1:8899`| Read-only distribution channel (`[export]`, on in the shipped config): `GET /?count=N&format=txt\|json&schema=socks5` returns proven proxies with protocol and port; the served list is a random sample rebuilt every `export.refresh_minutes`. |
 
-Point any scraper at one of the first three as its proxy. Every request gets a different upstream proxy; dead ones are retried transparently and evicted.
+Point any scraper at one of the first three as its proxy. By default each client TCP connection keeps one upstream (so keep-alive requests from that connection share an exit IP) until it has been idle for `serve_pin_ttl = 10m`; a new connection draws a fresh pick. Send `X-Sticky-Session: <id>` (or `X-Proxy-Session`) to pin across connections — the header is stripped before forwarding. Dead upstreams are retried transparently and evicted.
 
 Consumers who want the proxy list itself (not a proxy to route through) use the list service:
 
 ```sh
 curl "http://127.0.0.1:8899/?count=50"                # txt: scheme://host:port per line
 curl "http://127.0.0.1:8899/?count=50&format=json"    # json: [{"url","schema","host","port"}, ...]
-curl "http://127.0.0.1:8899/?schema=socks5&count=10"  # optional schema filter (http/https/socks4/socks5/vless/trojan)
+curl "http://127.0.0.1:8899/?schema=socks5&count=10"  # optional schema filter (http/https/socks4/socks5/vless/trojan/ss)
 ```
 
 ## Admin page
@@ -49,9 +49,11 @@ tier `/ready` actually tests) rather than `live`.
 
 - **VLESS + REALITY support** — full VLESS protocol with REALITY handshake (x25519 + HKDF-SHA256), uTLS Chrome fingerprinting, Vision flow support. Config via `vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...`; `security=none` (plaintext, no uTLS) supported too.
 - **Trojan support** — `trojan://password@host:port` share lists parsed, validated, served and persisted end to end (raw TCP only; TLS with SNI or plaintext; same host:port with different passwords are distinct entries). Same pipeline as VLESS: credentials ride extraction → check → dial → pool/queue.
+- **Shadowsocks support** — `ss://` share links parsed, validated, served and persisted end to end. Supported: legacy AEAD (`aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305`) and SS2022 (`2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305`). SIP002 and legacy whole-URL base64 forms; plugins, `rc4-md5`, stream ciphers and UDP relay are rejected at extraction. Same-identity rules as trojan/VLESS: different keys on one host:port are distinct entries.
 - **Credentialed proxies** — `user:pass@host:port` and `host:port:user:pass` validate and connect for `http`/`https` (Basic `Proxy-Authorization` in the CONNECT handshake) and `socks5` (RFC 1929). The userinfo is kept raw percent-encoded and is part of the proxy's identity: same host:port with different credentials are distinct entries. A userinfo without `:` is a mention, not auth (`name@host:port` stays anonymous). Column exports emit the anonymous candidate too, so stale credentials do not hide a working socket. Socks4 stays out (the protocol has no auth).
 - **GeoIP integration** — optional MaxMind GeoIP2-City.mmdb (`geoip_db_path` in config). Validated proxies get country/ASN attached; admin filters by `?country=US&asn=AS12345`.
-- **WebSocket live updates** — `/ws` pushes health/proxy/source updates instantly; UI switches from 15s polling to real-time.
+- **WebSocket live updates** — `/ws` pushes health/proxy/source updates instantly; the UI polls only as a 30 s fallback.
+- **Sticky sessions** — per-connection upstream pinning by default (`serve_pin_by = "conn"`, `serve_pin_ttl = 10m`); `serve_pin_by = "client"` shares one exit IP across a host's parallel connections, and `X-Sticky-Session`/`X-Proxy-Session` pins across connections. Pinned proxies are remapped on death (`pin_hits_total`/`pin_remaps_total`).
 - **Admin enhancements** — CSV/JSONL export, bulk source delete, force revalidate selected proxies, per-proxy **drop** from the queue, logs viewer tab, Shutdown button, copy curl/wget button, 24h stats history (`/api/stats/history` + graphs).
 - **Fail-closed serving** — `serve_require_proven = true` refuses to pick unvalidated proxies (`/ready`-style proven tiers only): a 502 to the client instead of "maybe".
 - **VLESS in candidate pool** — source attribution preserved via `addr\t<source-url>` suffix in `candidates.lst`.
@@ -65,9 +67,9 @@ tier `/ready` actually tests) rather than `live`.
 ## How it works (short)
 
 1. **Collect** — `sites.txt` URLs are fetched (direct → retry via live proxies → headless-browser fallback), proxies extracted by universal patterns + `regexp.txt` + built-in spys.one JS-XOR decoder + a `document.write` interpreter for lists that are assembled in the browser (ProxyNova, GeoNode). Sources are walked in telemetry order and capped per site and per cycle.
-2. **Validate** — fast TCP pre-dial, bogon filter, anonymity check (egress IP ≠ ours, raced across self-IP services), content check against `checkers.toml` templates, CONNECT-capability required for http/https. VLESS validated via uTLS + REALITY handshake, trojan via its password handshake; GeoIP lookup on success.
+2. **Validate** — fast TCP pre-dial, bogon filter, anonymity check (egress IP ≠ ours, raced across self-IP services), content check against `checkers.toml` templates, CONNECT-capability required for http/https. VLESS validated via uTLS + REALITY handshake, trojan via its password handshake, Shadowsocks via its AEAD stream; GeoIP lookup on success.
 3. **Queue** — live proxies live in memory and in `proxy.lst` (saved every minute, revalidated every 15 min stale-first, re-seeded on restart). Failed candidates persist in `candidates.lst` with source attribution, re-probed every 3m.
-4. **Serve** — tiered pick: the curated hot tail first, then everything with a recent proof of life, then the raw queue as a last resort; inside a tier, fewest failures → lowest latency → least loaded. Per-request failover, passive health feedback from real traffic. VLESS dial via uTLS.
+4. **Serve** — tiered pick: the curated hot tail first, then everything with a recent proof of life, then the raw queue as a last resort; inside a tier, fewest failures → lowest latency → least loaded. Per-dial failover, passive health feedback from real traffic. VLESS dial via uTLS.
 
 Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Developer guide: [docs/DEVELOPER.md](docs/DEVELOPER.md).
 
@@ -80,9 +82,12 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Developer guide: [docs/DE
 | `config/sites.txt` | Proxy-list sources (raw lists, HTML tables, github blob URLs auto-converted to raw). Curated by measurement: only sources that actually produced candidates. |
 | `config/sites_legacy.txt` | The pre-curation 87 MB list, kept as history. Not fed to the collector. |
 | `config/regexp.txt` | Extra extraction regexes (1–2 capture groups: ip+port, either order). See `docs/REGEX.md`. |
-| `data/proxy.lst` | Persisted live queue (rewritten atomically every minute). |
-| `data/good_proxies.last` | Append-only audit log of every accepted proxy. |
+| `data/proxy.lst` | Persisted live queue (rewritten atomically every minute, only when changed). |
+| `data/proven.idx` | Warm-tier sidecar: which entries carried proof of life, restored on restart so `/ready` is honest immediately. |
+| `data/good_proxies.last` | Audit log of accepted proxies, capped at `storage.good_file_max_lines` (50k) and rotated atomically to its newest half. |
 | `data/candidates.lst` | Failed candidates pool with source attribution (`addr\t<source-url>`). |
+| `data/debug_proxies.txt` | Last N freshly validated proxies (`debug_proxies_max`, default 50), one URL per line. |
+| `data/logs/` | Rotating per-category logs: `collector`, `checker`, `serve`, `system`. |
 | `data/GeoIP2-City.mmdb` | Optional MaxMind GeoIP2 database for country/ASN lookup. |
 
 ## Verify

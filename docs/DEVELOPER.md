@@ -39,7 +39,7 @@ protator/
 │   ├── proxy.go            # main() + wiring (buildPipeline, startCollector)
 │   ├── doc.go              # Package documentation
 │   ├── servers.go          # HTTP/HTTPS/SOCKS5 listeners
-│   ├── export.go           # List distribution service: GET /?count=N&format=txt|json, proven sample
+│   ├── export.go           # List distribution service: GET /?count=N&format=txt|json&schema=…, proven sample
 │   ├── loops.go            # Wiring + housekeeping loops (save, stats, watchdogs)
 │   ├── alerts.go           # Optional watchdog webhook (per-kind cooldown, counted)
 │   ├── workers.go          # checkerWorkers: validation pool + supervisor
@@ -62,7 +62,7 @@ protator/
 ├── proxy/                   # Core logic
 │   ├── doc.go              # Package documentation
 │   ├── model.go            # Proxy, Candidate, atomic health stats, URL/Key/parse
-│   ├── model_proto.go      # ProxyMeta + GeoIP/VLESS/trojan accessors + query builders
+│   ├── model_proto.go      # ProxyMeta + GeoIP/VLESS/trojan/SS accessors + query builders
 │   ├── bucket.go           # Live queue, hot tail, Subscribe, PickHealthy
 │   ├── bucket_live.go      # LiveList / LiveListPage + liveness scopes (admin surface)
 │   ├── pick.go             # Serving-path policy: proof tiers, rankPick, betterPick
@@ -75,7 +75,8 @@ protator/
 │   ├── collector.go        # Site scraping: rotation, cycles, emit, dedup
 │   ├── collect_fetch.go    # One fetch: transport cache + response classification
 │   ├── upstream.go         # ForwardDialer with failover + passive feedback
-│   ├── dial.go             # CONNECT, SOCKS, VLESS (uTLS + REALITY)
+│   ├── dial.go             # CONNECT, SOCKS, VLESS (uTLS + REALITY), Shadowsocks
+│   ├── shadowsocks.go      # ss:// parser + AEAD 2017/2022 TCP dialer
 │   ├── extract.go          # Extractor + the passes of Extract()
 │   ├── extract_gate.go     # Which passes may be skipped (and the scans that decide)
 │   ├── extract_anchor.go   # Quad-offset probes + parse-derived bounded windows
@@ -91,6 +92,7 @@ protator/
 │   ├── config.go           # TOML config structs + fillDefaults
 │   ├── store.go            # File readers (sites, queue, regex) + line helpers
 │   ├── store_write.go      # Atomic writers: sites, queue, good-file rotation, temp sweep
+│   ├── provenidx.go        # Warm-tier sidecar: save/restore proof of life on restart
 │   ├── socks5_server.go    # RFC 1928 SOCKS5 front-end
 │   ├── tlsutil.go          # Cert loading / self-signed generation
 │   ├── browser.go          # Playwright headless fallback
@@ -98,7 +100,7 @@ protator/
 │   ├── transport.go        # ProxyTransport (request-level failover + block detection)
 │   └── testdata/           # Extraction regression fixtures (captured pages)
 ├── util/                    # Deprecated legacy stub (keep as-is)
-└── docs/                    # Architecture, Developer guide, extractor/regex notes
+└── docs/                    # Architecture, package map (ARCH.md), Developer guide, extractor/regex notes
 ```
 
 ## 3. Key Design Principles
@@ -261,7 +263,7 @@ max_candidates_per_site = 1000
 
 | Pitfall | Consequence | Fix |
 |---------|-------------|-----|
-| Run from `main/` ("it seems to work") | A stale gitignored `main/config/` duplicate from the old layout gets read instead — outdated knobs, wrong site list; on a fresh clone it just fails | Run from repo root: `go run ./main -config config/config.toml` |
+| Run from `main/` | Relative `config/`/`data/` paths do not resolve there, so startup fails on a missing config; the old stale `main/config/` duplicate that made it "work" was archived on 2026-11-30, and `warnNestedLayout` now logs a warning | Run from repo root: `go run ./main -config config/config.toml` |
 | Add mutex to `Proxy` | Serving path contention, allocations | Use `sync/atomic` only |
 | Make `emit` non-blocking | Lost candidates under load | Keep blocking; channel buffer is backpressure |
 | Shorten `pick_fresh_window` below `revalidate_interval` | Picker falls back to unproven bulk | Keep `pick_fresh_window > revalidate_interval` |
@@ -285,7 +287,7 @@ max_candidates_per_site = 1000
 
 ### Live proxy for manual testing
 ```powershell
-# config/data/debug_proxies.txt has the last 50 validated proxies
+# data/debug_proxies.txt has the last 50 validated proxies
 Get-Content data/debug_proxies.txt | Select-Object -Last 5
 # Copy one URL, test in browser:
 # curl -x socks5://1.2.3.4:1080 https://httpbin.org/ip
@@ -320,7 +322,7 @@ records one `check_duration_<band>_total` per **fresh** check.
 | `check_fail_e2e_total` | tunnel established, the end-to-end probe failed |
 | `check_fail_content_total` | body did not come back as expected |
 | `check_fail_budget_total` | died at `check_budget` — the per-candidate deadline, not a verdict on the proxy |
-| `check_tls_honest_total` / `check_tls_forged_total` / `check_tls_inconclusive_total` | the exit-honesty probe: the exit presented a chain real roots accept / a chain no verifier accepts (~90% of free exits — see problems.md §30.7) / no verdict (tunnel failed, timeout). Evidence only — `freshnessRank`'s honesty preference orders picks, nothing is dropped |
+| `check_tls_honest_total` / `check_tls_forged_total` / `check_tls_inconclusive_total` | the exit-honesty probe: the exit presented a chain real roots accept / a chain no verifier accepts (~90% of free exits — see problems-archive.md §30.7) / no verdict (tunnel failed, timeout). Evidence only — `freshnessRank`'s honesty preference orders picks, nothing is dropped |
 | `check_duration_gt_230s_total` | anything growing here means a stage is not honouring its deadline |
 | `check_tcp_dials_total / checks_total` | ~1.0 is healthy; ~3 means one pre-dial per protocol crept back in |
 | `reval_checked_total` | revalidations, deliberately absent from the duration histogram |
@@ -342,6 +344,17 @@ says what a *served request* cost.
 | `serve_ttfb_le_*` … `serve_ttfb_gt_10s_total` | plain HTTP only: request start to response headers, retries and block-page failover included |
 | `serve_attempts_1_total` … `serve_attempts_4plus_total` | successful dial calls bucketed by how many of `serve_retries` they burned; a fat 4+ bucket is a retry storm before `served_ok` starts to fall |
 | `serve_queue_waits_total` / `serve_queue_wait_ns_total` | requests that found the queue empty and the time they spent blocked (one increment per request, not per 500 ms poll) |
+
+### Other counters from the 2026-11 pass
+
+| Counter | What it measures |
+| --- | --- |
+| `credentialed_emitted_total` / `credentialed_pooled_total` | credentialed candidates found in pages / that reached the candidate pool |
+| `credential_checks_total` / `credential_checks_passed_total` | checks attempted on credentialed candidates / that passed |
+| `fail_closed_would_reject_total` | lenient picks that `serve_require_proven` would have refused (shadow only; `/ready` and the default policy are unchanged) |
+| `via_proxy_schema_skipped_total` | collector via-proxy retries rejected before dialing because the schema cannot tunnel |
+| `webhook_sends_total` / `webhook_failures_total` | `[alerts]` deliveries attempted / failed |
+| `admin_rate_limited_total` | mutating admin requests rejected with 429 (the token check runs first) |
 
 Both latencies use the same absolute buckets (100 ms, 500 ms, 1 s, 3 s, 10 s,
 +∞) implemented by `DurationBands`; they are cumulative counters, so read them
@@ -409,6 +422,29 @@ Credentials must be stamped on the `Proxy` **before** it is published to the
 bucket (`Check` does this pre-publication): they are part of the identity the
 same way host:port is — two trojan entries on one host with different
 passwords are distinct candidates, pool lines and queue rows everywhere.
+
+### Shadowsocks (`ss://`)
+
+`proxy/shadowsocks.go` implements TCP Shadowsocks directly: no plugin, no UDP
+relay, no separate client lifecycle.
+
+- Supported: `aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305` (2017 AEAD)
+  and `2022-blake3-aes-128-gcm`, `2022-blake3-aes-256-gcm`,
+  `2022-blake3-chacha20-poly1305` (SIP022). The PSK for 2022 methods is
+  base64 and must decode to exactly the method's key length.
+- Rejected at extraction: `rc4-md5`, stream ciphers, any non-empty `plugin=`
+  query, bad base64, and unknown methods. Every rejected link would otherwise
+  enter the pool and fail every check forever.
+- SIP002 forms: `ss://base64(method:password)@host:port`,
+  `ss://method:password@host:port` (percent-encoded), and the legacy
+  whole-URL base64 form. `ss://` links always carry an explicit schema, so the
+  checker skips `probe_order`; the TCP pre-dial is still valid because SS is
+  TCP-only.
+- Identity includes the method and password (`Candidate.key` and
+  `Proxy.URL`), so one host:port with two different keys stays two entries.
+- Tests: `proxy/shadowsocks_test.go` covers parser forms, SS2022 key handling,
+  round-trip persistence, extraction, the checker's metadata stamp, and a
+  local client/server exchange for both 2017 and 2022 framing.
 
 ## 11. Admin UI Development
 
