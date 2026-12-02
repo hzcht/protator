@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -16,12 +15,14 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
-	utls "github.com/refraction-networking/utls"
-	"golang.org/x/crypto/curve25519"
-	"golang.org/x/crypto/hkdf"
+	utls "github.com/metacubex/utls"
+	"github.com/sagernet/sing-vmess/vless"
+	"github.com/sagernet/sing/common/logger"
+	M "github.com/sagernet/sing/common/metadata"
 	"h12.io/socks"
 )
 
@@ -31,7 +32,7 @@ func isSocks(schema string) bool {
 }
 
 // dialProxy opens a TCP connection to addr tunnelling through proxy p.
-// Works for http/https (CONNECT), socks4/socks5, vless, trojan and shadowsocks.
+// Works for http/https (CONNECT), socks4/socks5, vless, trojan, shadowsocks and hysteria2.
 func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
 	switch p.Schema {
 	case "socks4", "socks5":
@@ -42,6 +43,10 @@ func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 		return dialTrojan(p, timeout, ctx, network, addr)
 	case "ss":
 		return dialShadowsocks(p, timeout, ctx, network, addr)
+	case "hy2", "hysteria2":
+		return dialHysteria2(p, timeout, ctx, network, addr)
+	case "tuic":
+		return dialTUIC(p, timeout, ctx, network, addr)
 	default: // http, https
 		return connectHTTPProxy(p, timeout, ctx, network, addr)
 	}
@@ -58,18 +63,18 @@ func connectHTTPProxy(p *Proxy, timeout time.Duration, ctx context.Context, netw
 	if p.Schema == "https" {
 		tconn := tls.Client(conn, &tls.Config{
 			ServerName:         p.Host,
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: true, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 		})
-		tconn.SetDeadline(time.Now().Add(timeout))
+		_ = tconn.SetDeadline(time.Now().Add(timeout))
 		if err := tconn.HandshakeContext(ctx); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, err
 		}
-		tconn.SetDeadline(time.Time{})
+		_ = tconn.SetDeadline(time.Time{})
 		conn = tconn
 	}
 
-	conn.SetDeadline(time.Now().Add(timeout))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\nProxy-Connection: keep-alive\r\n"
 	if user, pass, ok := p.authUserinfo(); ok {
 		// RFC 7617 Basic auth for the proxy itself (not the target). The
@@ -79,20 +84,20 @@ func connectHTTPProxy(p *Proxy, timeout time.Duration, ctx context.Context, netw
 	}
 	req += "\r\n"
 	if _, err := conn.Write([]byte(req)); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 
 	status, err := readCONNECTResponse(conn)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	if status != 200 {
-		conn.Close()
+		_ = conn.Close()
 		return nil, errors.New("proxy CONNECT rejected with status " + strconv.Itoa(status))
 	}
-	conn.SetDeadline(time.Time{})
+	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
 }
 
@@ -115,7 +120,7 @@ func readCONNECTResponse(conn net.Conn) (int, error) {
 			if from < 0 {
 				from = 0
 			}
-			if bytes.Index(resp[from:], []byte("\r\n\r\n")) >= 0 {
+			if bytes.Contains(resp[from:], []byte("\r\n\r\n")) {
 				break
 			}
 			scanned = len(resp)
@@ -202,7 +207,7 @@ func socksDialTimeout(p *Proxy, timeout time.Duration, ctx context.Context, netw
 			// dial_timeout (5s on the serving path) fails with i/o timeout and
 			// every long session dies. Clear them here.
 			if err := r.conn.SetDeadline(time.Time{}); err != nil {
-				r.conn.Close()
+				_ = r.conn.Close()
 				return nil, err
 			}
 		}
@@ -229,271 +234,108 @@ func closeLateSocksDial(ch <-chan socksDialRes) {
 	go func() {
 		defer RecoverPanic("socks: late dial cleanup")
 		if r := <-ch; r.conn != nil {
-			r.conn.Close()
+			_ = r.conn.Close()
 		}
 	}()
 }
 
 // dialVLESS establishes a VLESS connection through a VLESS proxy.
-// VLESS protocol: TLS handshake -> VLESS handshake (UUID + command) -> target connection.
-// Supports REALITY (pbk/sid) and Vision (spider) flows.
+// The wire header/response/Vision framing is implemented by sing-vmess; this
+// function only owns the TLS/REALITY handshake and the target endpoint.
 func dialVLESS(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
+	if !p.IsVLESS() || p.GetVLESSUUID() == "" {
+		return nil, errors.New("VLESS UUID required")
+	}
+	if _, err := parseUUID(p.GetVLESSUUID()); err != nil {
+		return nil, err
+	}
+	flow := p.GetVLESSFlow()
+	if flow != "" && flow != vlessFlowVision {
+		return nil, fmt.Errorf("unsupported VLESS flow %q", flow)
+	}
+	if flow == vlessFlowVision && p.GetVLESSNoTLS() {
+		return nil, errors.New("VLESS Vision requires TLS 1.3 or REALITY")
+	}
+	if flow == vlessFlowVision && !vlessVisionSupported {
+		return nil, errors.New("VLESS Vision requires a build with -tags with_utls")
+	}
+
 	d := net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	conn, err := d.DialContext(ctx, network, p.Addr())
+	rawConn, err := d.DialContext(ctx, network, p.Addr())
 	if err != nil {
 		return nil, err
 	}
+	closeOnError := func(err error) (net.Conn, error) {
+		_ = rawConn.Close()
+		return nil, err
+	}
 
-	// TLS handshake (REALITY or standard) using uTLS for fingerprinting
 	sni := p.GetVLESSSNI()
 	if sni == "" {
-		host, _, _ := net.SplitHostPort(addr)
-		sni = host
+		sni = strings.Trim(strings.TrimSpace(p.Host), "[]")
 	}
 
-	pbk := p.GetVLESSPbk()
-	sid := p.GetVLESSSid()
-	flow := p.GetVLESSFlow()
-
-	// The tunnel: TLS (REALITY or standard) by default, raw TCP when the
-	// entry says security=none. The VLESS handshake below runs on whatever
-	// this holds, so both shapes share the rest of the function.
-	var tconn net.Conn = conn
+	tconn := rawConn
 	if !p.GetVLESSNoTLS() {
-		var ut *utls.Conn
-		if pbk != "" {
-			// REALITY: use uTLS with custom ClientHello
-			ut, err = dialVLESSRealty(conn, ctx, timeout, sni, pbk, sid, flow)
-			if err != nil {
-				conn.Close()
-				return nil, err
+		tlsConfig := &utls.Config{
+			ServerName:         sni,
+			InsecureSkipVerify: true, // REALITY authenticates separately; standard VLESS lists use self-signed nodes.
+			NextProtos:         []string{"h2", "http/1.1"},
+			MinVersion:         utls.VersionTLS12,
+		}
+		if p.GetVLESSPbk() != "" {
+			uconn, realityErr := dialVLESSReality(rawConn, ctx, timeout, sni, p.GetVLESSPbk(), p.GetVLESSSid(), p.GetVLESSFP(), tlsConfig)
+			if realityErr != nil {
+				return closeOnError(realityErr)
 			}
+			tconn = uconn
 		} else {
-			// Standard VLESS over TLS
-			tlsConfig := &utls.Config{
-				ServerName:         sni,
-				InsecureSkipVerify: true,
-				NextProtos:         []string{"vless"},
+			uconn := utls.UClient(rawConn, tlsConfig, vlessUTLSFingerprint(p.GetVLESSFP()))
+			_ = uconn.SetDeadline(time.Now().Add(timeout))
+			if err := uconn.HandshakeContext(ctx); err != nil {
+				_ = uconn.Close()
+				return closeOnError(err)
 			}
-			ut = utls.Client(conn, tlsConfig)
-			ut.SetDeadline(time.Now().Add(timeout))
-			if err := ut.HandshakeContext(ctx); err != nil {
-				conn.Close()
-				return nil, err
+			_ = uconn.SetDeadline(time.Time{})
+			if flow == vlessFlowVision && uconn.ConnectionState().Version != utls.VersionTLS13 {
+				_ = uconn.Close()
+				return closeOnError(errors.New("VLESS Vision requires TLS 1.3"))
 			}
-			ut.SetDeadline(time.Time{})
+			tconn = uconn
 		}
-		tconn = ut
-	}
-
-	// VLESS handshake: send UUID + command
-	if err := vlessHandshake(tconn, p, addr); err != nil {
-		tconn.Close()
-		return nil, err
-	}
-
-	// Vision/Spider header if present. Armed with a write deadline: the
-	// handshake above clears all deadlines (right, for the long-lived
-	// tunnel), but this frame is written *after* that point — a proxy that
-	// accepted the handshake and then stops reading would block the Write on
-	// a full TCP send buffer forever, leaking one dialing goroutine per
-	// occurrence (and hanging the client's request on the serving path).
-	if spider := p.GetVLESSSpider(); spider != "" {
-		if err := tconn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-			tconn.Close()
-			return nil, err
-		}
-		if _, err := tconn.Write([]byte(spider)); err != nil {
-			tconn.Close()
-			return nil, err
-		}
-		_ = tconn.SetWriteDeadline(time.Time{})
-	}
-
-	return tconn, nil
-}
-
-// dialVLESSRealty performs a REALITY handshake using uTLS.
-// REALITY is a TLS extension that disguises VLESS traffic as normal HTTPS.
-// It encrypts the ClientHello using keys derived from the server's public key (pbk)
-// and a short ID (sid).
-func dialVLESSRealty(conn net.Conn, ctx context.Context, timeout time.Duration, sni, pbkB64, sid, flow string) (*utls.Conn, error) {
-	// Decode server's public key (x25519)
-	pbk, err := base64.RawURLEncoding.DecodeString(pbkB64)
-	if err != nil {
-		return nil, fmt.Errorf("decode pbk: %w", err)
-	}
-	if len(pbk) != 32 {
-		return nil, errors.New("pbk must be 32 bytes")
-	}
-
-	// Generate ephemeral x25519 keypair
-	var priv, pub [32]byte
-	if _, err := rand.Read(priv[:]); err != nil {
-		return nil, err
-	}
-	curve25519.ScalarBaseMult(&pub, &priv)
-
-	// Compute shared secret: X25519(priv, pbk)
-	var shared [32]byte
-	curve25519.ScalarMult(&shared, &priv, (*[32]byte)(pbk))
-
-	// Derive keys using HKDF-SHA256
-	// REALITY uses HKDF with salt = sid (or empty) and info = "reality"
-	sidBytes := []byte(sid)
-	info := []byte("reality")
-	hkdfReader := hkdf.New(sha256.New, shared[:], sidBytes, info)
-	var key, iv [16]byte
-	if _, err := rand.Read(key[:]); err != nil {
-		return nil, err
-	}
-	if _, err := io.ReadFull(hkdfReader, iv[:]); err != nil {
-		return nil, err
-	}
-
-	// Build uTLS Config with custom ClientHello
-	// Use Chrome HelloID for realistic fingerprint
-	tlsConfig := &utls.Config{
-		ServerName:         sni,
-		InsecureSkipVerify: true,
-		NextProtos:         []string{"vless"},
-	}
-
-	// Create uTLS connection with Chrome fingerprint
-	uconn := utls.Client(conn, tlsConfig)
-	if err := uconn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		conn.Close()
-		return nil, err
-	}
-
-	// Build a Custom ClientHello. The ClientHello is encrypted with AES-GCM
-	// using the derived key/iv and padded before being sent — see
-	// sendRealtyClientHello, which is a stub. REALITY proxies will fail here.
-	if err := sendRealtyClientHello(uconn); err != nil {
-		uconn.Close()
-		return nil, err
-	}
-
-	// Read server response
-	uconn.SetReadDeadline(time.Now().Add(timeout))
-	buf := make([]byte, 16384)
-	n, err := uconn.Read(buf)
-	if err != nil {
-		uconn.Close()
-		return nil, err
-	}
-	if n == 0 {
-		uconn.Close()
-		return nil, errors.New("REALITY: empty server response")
-	}
-
-	uconn.SetDeadline(time.Time{})
-	return uconn, nil
-}
-
-// sendRealtyClientHello triggers the TLS ClientHello for a REALITY connection.
-//
-// A real REALITY dial does not send a plain ClientHello: the hello has to be
-// AES-GCM encrypted with the derived key/iv, padded to a random length, and
-// sent as one record, so the server can authenticate it as TLS-in-TLS. This
-// implementation does none of that — it relies on uTLS to emit a normal
-// ClientHello and on the server accepting it. It is a stub: the key/iv dialVLESS
-// derives below are unused, and `flow` belongs to the VLESS handshake that
-// follows, not here. REALITY proxies will fail here.
-func sendRealtyClientHello(uconn *utls.Conn) error {
-	// Trigger the handshake: uTLS emits the ClientHello on first Write.
-	_, err := uconn.Write([]byte{})
-	return err
-}
-
-// vlessHandshake sends the VLESS handshake packet: UUID + command + target address.
-// VLESS packet format: [version(1)][uuid(16)][command(1)][addon_len(2)][addon][address][port(2)]
-func vlessHandshake(conn net.Conn, p *Proxy, addr string) error {
-	uuid := p.GetVLESSUUID()
-	if uuid == "" {
-		return errors.New("VLESS UUID required")
-	}
-	// Parse UUID string to 16 bytes
-	uuidBytes, err := parseUUID(uuid)
-	if err != nil {
-		return err
 	}
 
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return err
+		_ = tconn.Close()
+		return nil, fmt.Errorf("invalid VLESS target address: %w", err)
 	}
-	port, _ := strconv.Atoi(portStr)
-
-	// Build VLESS handshake packet
-	// Version (1 byte) = 0
-	// UUID (16 bytes)
-	// Command (1 byte) = 1 (TCP connect)
-	// Addon length (2 bytes) = 0 for now
-	// Address: type(1) + len(1) + data... (IPv4=1, Domain=2, IPv6=3)
-	// Port (2 bytes, big endian)
-
-	// Fixed-size buffer on stack. The header is 1+16+1+2 = 20 bytes; the
-	// address is at most type(1)+len(1)+255+port(2).
-	//
-	// addr comes from the client (a SOCKS5 ATYP domain is a single length
-	// byte, so up to 255 bytes, and nothing validates it against the DNS
-	// limit). The old arithmetic double-counted a byte and let a 256-byte
-	// host index past the end of the array, so the check is now on the
-	// address itself rather than on a buffer-size formula.
-	const vlessMaxDomain = 255
-	if len(host) > vlessMaxDomain {
-		return fmt.Errorf("destination host too long for VLESS handshake: %d bytes (max %d)", len(host), vlessMaxDomain)
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		_ = tconn.Close()
+		return nil, fmt.Errorf("invalid VLESS target port %q", portStr)
 	}
-	var buf [1 + 16 + 1 + 2 + 1 + 1 + vlessMaxDomain + 2]byte
-	n := 0
-	buf[n] = 0 // version
-	n++
-	copy(buf[n:], uuidBytes) // uuid (16 bytes)
-	n += 16
-	buf[n] = 1 // command = TCP connect
-	n++
-	binary.BigEndian.PutUint16(buf[n:], 0) // addon length = 0
-	n += 2
-
-	// Address encoding
-	ip := net.ParseIP(host)
-	if ip != nil {
-		if ip4 := ip.To4(); ip4 != nil {
-			buf[n] = 1 // IPv4
-			n++
-			copy(buf[n:], ip4) // 4 bytes
-			n += 4
-		} else {
-			buf[n] = 3 // IPv6
-			n++
-			copy(buf[n:], ip.To16()) // 16 bytes
-			n += 16
-		}
-	} else {
-		// Domain
-		buf[n] = 2 // domain
-		n++
-		buf[n] = byte(len(host))
-		n++
-		copy(buf[n:], host)
-		n += len(host)
+	client, err := vless.NewClient(p.GetVLESSUUID(), flow, logger.NOP())
+	if err != nil {
+		_ = tconn.Close()
+		return nil, fmt.Errorf("VLESS: %w", err)
 	}
-
-	binary.BigEndian.PutUint16(buf[n:], uint16(port))
-	n += 2
-
-	if err := conn.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return err
+	if err := tconn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		_ = tconn.Close()
+		return nil, err
 	}
-	if _, err = conn.Write(buf[:n]); err != nil {
-		return err
+	conn, err := client.DialConn(tconn, M.ParseSocksaddrHostPort(host, uint16(port))) // #nosec G115 -- port is validated to 1..65535.
+	if err != nil {
+		_ = tconn.Close()
+		return nil, err
 	}
-	// Clear it again. The connection goes straight to the serving path, and a
-	// SOCKS5 tunnel or a CONNECT tunnel is long-lived: leaving a 10s write
-	// deadline armed killed any session that wrote later than that, even
-	// though nothing was wrong with it.
-	return conn.SetDeadline(time.Time{})
+	if err := tconn.SetDeadline(time.Time{}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	// `spider`/`spiderX` is REALITY anti-probing configuration; it is not
+	// emitted as bytes on the VLESS data stream.
+	return conn, nil
 }
 
 // parseUUID parses a UUID string (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx) to 16 bytes.
@@ -555,18 +397,18 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 		}
 		tconn := tls.Client(conn, &tls.Config{
 			ServerName:         sni,
-			InsecureSkipVerify: true, //nolint:gosec // self-signed nodes are the norm, same as VLESS
+			InsecureSkipVerify: true, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 		})
-		tconn.SetDeadline(time.Now().Add(timeout))
+		_ = tconn.SetDeadline(time.Now().Add(timeout))
 		if err := tconn.HandshakeContext(ctx); err != nil {
-			conn.Close()
+			_ = conn.Close()
 			return nil, err
 		}
-		tconn.SetDeadline(time.Time{})
+		_ = tconn.SetDeadline(time.Time{})
 		conn = tconn
 	}
 	if err := trojanHandshake(conn, sum[:], addr, timeout); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	return conn, nil
@@ -645,7 +487,10 @@ func trojanHandshake(conn net.Conn, pwHash []byte, addr string, timeout time.Dur
 	if err != nil {
 		return err
 	}
-	port, _ := strconv.Atoi(portStr)
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid trojan target port %q", portStr)
+	}
 	if len(host) > 255 {
 		return fmt.Errorf("destination host too long for trojan handshake: %d bytes (max 255)", len(host))
 	}
@@ -672,12 +517,12 @@ func trojanHandshake(conn net.Conn, pwHash []byte, addr string, timeout time.Dur
 	default:
 		buf[n] = 0x03 // domain
 		n++
-		buf[n] = byte(len(host))
+		buf[n] = byte(len(host)) // #nosec G115 -- host is bounded to 255 above.
 		n++
 		copy(buf[n:], host)
 		n += len(host)
 	}
-	binary.BigEndian.PutUint16(buf[n:], uint16(port))
+	binary.BigEndian.PutUint16(buf[n:], uint16(port)) // #nosec G115 -- port is validated to 1..65535.
 	n += 2
 	copy(buf[n:], "\r\n")
 	n += 2

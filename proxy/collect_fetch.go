@@ -158,14 +158,14 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	}
 	// 304 Not Modified: healthy source, no new content.
 	if resp.StatusCode == http.StatusNotModified {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return fetchResult{note: "304 not modified", notModified: true}
 	}
 	// One immediate retry on rate-limit/challenge with server-guided wait.
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 		wait := retryAfterSecs(resp.Header.Get("Retry-After"), 30*time.Second)
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
 		if wait > 0 {
 			// Bounded by the cycle context: a bare sleep outlived SIGTERM by
 			// up to 30s and held a fetch_workers slot the whole time.
@@ -185,13 +185,13 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 			return fetchResult{note: fmt.Sprintf("status %d (rate-limited)", resp.StatusCode)}
 		}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if !isHealthyResponse(resp) {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return fetchResult{note: fmt.Sprintf("status %d", resp.StatusCode)}
 	}
 	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return fetchResult{note: "content-type " + ct}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -221,8 +221,9 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 
 // viaProxyUsable reports whether the HTTP fetch path can route through p:
 // net/http's Transport.ProxyURL understands http/https/socks5/socks5h only.
-// A socks4/vless/trojan/ss proxy is a valid pipeline citizen (the checker and
-// the serving dialer swap dialers for them) but cannot be used here.
+// A socks4/vless/trojan/ss/hy2/tuic proxy is a valid pipeline citizen (the
+// checker and the serving dialer swap dialers for them) but cannot be used
+// here.
 func viaProxyUsable(p *Proxy) bool {
 	switch p.Schema {
 	case "http", "https", "socks5", "socks5h":
@@ -290,12 +291,12 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	}
 	// 304 Not Modified: healthy source, no new content.
 	if resp.StatusCode == http.StatusNotModified {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return fetchResult{note: "304 not modified", notModified: true}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if !isHealthyResponse(resp) {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		// A tiny 400/405/501/505 to a plain GET means a device answered, not a
 		// forwarding proxy (mirrors the serving-path device-junk detector).
 		fault := resp.StatusCode == 400 || resp.StatusCode == 405 ||
@@ -303,7 +304,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 		return fetchResult{note: fmt.Sprintf("via %s: status %d", p.Addr(), resp.StatusCode), proxyFault: fault}
 	}
 	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return fetchResult{note: "content-type " + ct}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -341,7 +342,7 @@ func (c *Collector) getTransport(p *Proxy, proxyURL *url.URL) *http.Transport {
 		Proxy: http.ProxyURL(proxyURL),
 		// https-schema proxies routinely present IP-SAN-less certs; the pool
 		// self-validates them elsewhere, this fetch must not fail on that.
-		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 		MaxIdleConns:          4,
 		MaxIdleConnsPerHost:   2,
 		IdleConnTimeout:       30 * time.Second,

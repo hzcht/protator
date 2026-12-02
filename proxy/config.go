@@ -37,7 +37,7 @@ func (d *Duration) UnmarshalTOML(v interface{}) error {
 // MarshalText renders a Duration back into its TOML string form, so a config
 // dump round-trips into a file the loader accepts.
 func (d Duration) MarshalText() ([]byte, error) {
-	return []byte(d.Duration.String()), nil
+	return []byte(d.String()), nil
 }
 
 // ServerConfig controls the local HTTP forward proxy.
@@ -395,7 +395,7 @@ func (c *Config) Path() string { return c.path }
 
 func validSchema(s string) bool {
 	switch s {
-	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss":
+	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
 		return true
 	}
 	return false

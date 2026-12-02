@@ -30,7 +30,7 @@ func blackholeAfterConnect(t *testing.T) (addr string, stop func()) {
 			wg.Add(1)
 			go func(c net.Conn) {
 				defer wg.Done()
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				buf := make([]byte, 4096)
 				for {
 					n, err := c.Read(buf)
@@ -46,7 +46,7 @@ func blackholeAfterConnect(t *testing.T) (addr string, stop func()) {
 			}(c)
 		}
 	}()
-	return ln.Addr().String(), func() { close(done); ln.Close(); wg.Wait() }
+	return ln.Addr().String(), func() { close(done); _ = ln.Close(); wg.Wait() }
 }
 
 func newTestDialer(bucket *Bucket, probe time.Duration) *ForwardDialer {
@@ -81,7 +81,7 @@ func TestPlainHTTPFirstByteProbeAbandonsBlackhole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial through a blackhole proxy should succeed (CONNECT was answered): %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
 		t.Fatal("a blackholed proxy produced a byte")
 	}
@@ -97,13 +97,13 @@ func TestPlainHTTPFirstByteProbeClearsOnFirstByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	go func() {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		buf := make([]byte, 4096)
 		for {
 			n, err := c.Read(buf)
@@ -131,7 +131,7 @@ func TestPlainHTTPFirstByteProbeClearsOnFirstByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Read(make([]byte, 1)); err != nil {
 		t.Fatalf("a slow-but-answering proxy was cut off: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestSOCKS5DialHasNoFirstByteDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, ok := conn.(*firstByteConn); ok {
 		t.Error("a direct (SOCKS5-path) dial got the first-byte deadline")
 	}
@@ -171,7 +171,7 @@ func TestPlainHTTPProbeCanBeDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, ok := conn.(*firstByteConn); ok {
 		t.Error("probe disabled but the deadline was still armed")
 	}

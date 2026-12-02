@@ -14,7 +14,7 @@ import (
 // text without a dotted quad in it. A gate derived from anything *less* than
 // this position — the group occurring somewhere inside the pattern — would not
 // be sound: the group may sit in an alternation branch or a min-0 group.
-const ipv4TokenPrefix = `([0-9]{1,3}(?:\.[0-9]{1,3}){3})`
+const ipv4TokenPrefix = `([0-9]{1,3}(?:\.[0-9]{1,3}){3})` // #nosec G101 -- regex prefix, not a credential.
 
 // startsWithIPv4Group reports whether src opens with the canonical IPv4 group.
 func startsWithIPv4Group(src string) bool {

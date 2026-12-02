@@ -79,14 +79,14 @@ func TestCheckGivesUpAtBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	var mu sync.Mutex
 	var held []net.Conn // accepted and deliberately never answered
 	defer func() {
 		mu.Lock()
 		for _, c := range held {
-			c.Close()
+			_ = c.Close()
 		}
 		mu.Unlock()
 	}()

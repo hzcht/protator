@@ -192,7 +192,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					// headers hostage until serve_total_timeout kills the
 					// whole request instead of this one attempt.
 					lastErr = errors.New("upstream stalled during block-page sniff")
-					resp.Body.Close()
+					_ = resp.Body.Close()
 					if p, ok := st.proxyUsed(); p != nil {
 						if ok {
 							Stats.ServeFailures.Add(1)
@@ -218,7 +218,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					if attempt < t.retries {
 						// Block page instead of content: attribute to the proxy
 						// and re-request through another one.
-						resp.Body.Close()
+						_ = resp.Body.Close()
 						if p, ok := st.proxyUsed(); p != nil && ok {
 							st.mark(p)
 							dropPin()
@@ -253,7 +253,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					}
 				}
 				if attempt < t.retries && ctx.Err() == nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 					lastErr = errors.New("upstream answered like a device, not a proxy")
 					continue
 				}
@@ -275,7 +275,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		lastErr = err
 		if resp != nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 		if p, ok := st.proxyUsed(); p != nil {
 			if ok {

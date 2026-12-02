@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/md5"
+	"crypto/md5" // #nosec G501 -- required by the Shadowsocks protocol
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- required by the Shadowsocks protocol
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -218,13 +219,13 @@ func dialShadowsocks(p *Proxy, timeout time.Duration, ctx context.Context, netwo
 	if err != nil {
 		return nil, err
 	}
-	conn.SetDeadline(time.Now().Add(timeout))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	c, err := newSSConn(conn, spec, master, addr)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
-	conn.SetDeadline(time.Time{})
+	_ = conn.SetDeadline(time.Time{})
 	return c, nil
 }
 
@@ -244,7 +245,7 @@ func ssMasterKey(spec ssSpec, password string) ([]byte, error) {
 	key := make([]byte, 0, spec.keyLen)
 	var prev []byte
 	for len(key) < spec.keyLen {
-		h := md5.New()
+		h := md5.New() // #nosec G401 -- required by the Shadowsocks protocol
 		h.Write(prev)
 		h.Write([]byte(password))
 		prev = h.Sum(nil)
@@ -277,6 +278,9 @@ func newSSConn(conn net.Conn, spec ssSpec, master []byte, target string) (*ssCon
 	if err != nil {
 		return nil, err
 	}
+	if len(addr) > 4096 {
+		return nil, errors.New("shadowsocks: target address too long")
+	}
 	salt := make([]byte, spec.keyLen)
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
 		return nil, err
@@ -301,13 +305,17 @@ func newSSConn(conn net.Conn, spec ssSpec, master []byte, target string) (*ssCon
 		}
 		varHeader := make([]byte, 0, len(addr)+2+len(padding))
 		varHeader = append(varHeader, addr...)
-		varHeader = binary.BigEndian.AppendUint16(varHeader, uint16(len(padding)))
+		varHeader = binary.BigEndian.AppendUint16(varHeader, uint16(len(padding))) // #nosec G115 -- padding is 1..900.
 		varHeader = append(varHeader, padding...)
 
 		fixed := make([]byte, 11)
 		fixed[0] = 0 // client stream
-		binary.BigEndian.PutUint64(fixed[1:9], uint64(time.Now().Unix()))
-		binary.BigEndian.PutUint16(fixed[9:11], uint16(len(varHeader)))
+		now := time.Now().Unix()
+		if now < 0 {
+			now = 0
+		}
+		binary.BigEndian.PutUint64(fixed[1:9], uint64(now))
+		binary.BigEndian.PutUint16(fixed[9:11], uint16(len(varHeader))) // #nosec G115 -- addr <= 4096, padding <= 900.
 
 		sealedFixed := c.seal(&c.wnonce, fixed)
 		sealedVar := c.seal(&c.wnonce, varHeader)
@@ -320,7 +328,7 @@ func newSSConn(conn net.Conn, spec ssSpec, master []byte, target string) (*ssCon
 		// carries the target address. Length and payload are two AEAD
 		// operations and therefore consume two nonces.
 		var lenBuf [2]byte
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(addr)))
+		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(addr))) // #nosec G115 -- addr is bounded to 4096 above.
 		sealedLen := c.seal(&c.wnonce, lenBuf[:])
 		sealedAddr := c.seal(&c.wnonce, addr)
 		out = make([]byte, 0, len(salt)+len(sealedLen)+len(sealedAddr))
@@ -376,7 +384,7 @@ func encodeSSAddr(addr string) ([]byte, error) {
 			return nil, errors.New("shadowsocks: bad target hostname")
 		}
 		out := make([]byte, 0, 2+len(host)+2)
-		out = append(out, 3, byte(len(host)))
+		out = append(out, 3, byte(len(host))) // #nosec G115 -- host is bounded to 255 above.
 		out = append(out, host...)
 		return binary.BigEndian.AppendUint16(out, uint16(port)), nil
 	}
@@ -492,7 +500,11 @@ func (c *ssConn) initRead() error {
 	if len(plain) != headerLen || plain[0] != 1 {
 		return errors.New("shadowsocks: malformed 2022 response header")
 	}
-	ts := int64(binary.BigEndian.Uint64(plain[1:9]))
+	tsWire := binary.BigEndian.Uint64(plain[1:9])
+	if tsWire > uint64(math.MaxInt64) {
+		return errors.New("shadowsocks: 2022 response timestamp out of range")
+	}
+	ts := int64(tsWire)
 	if d := time.Since(time.Unix(ts, 0)); d > 30*time.Second || d < -30*time.Second {
 		return errors.New("shadowsocks: 2022 response timestamp out of range")
 	}

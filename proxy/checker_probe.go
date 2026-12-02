@@ -172,7 +172,7 @@ func (c *Checker) leakCheck(client *http.Client, budget time.Duration) error {
 				GuardedSend(ch, res{})
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			leaked := false
 			for _, values := range resp.Header {
 				for _, v := range values {
@@ -260,16 +260,16 @@ func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("e2e tunnel: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if u.Scheme == "https" {
-		tconn := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: true})
-		tconn.SetDeadline(time.Now().Add(total))
+		tconn := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: true}) // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
+		_ = tconn.SetDeadline(time.Now().Add(total))
 		if err := tconn.HandshakeContext(ctx); err != nil {
 			return fmt.Errorf("e2e tls: %w", err)
 		}
 		conn = tconn
 	}
-	conn.SetDeadline(time.Now().Add(c.cfg.Checker.ResponseT.Duration))
+	_ = conn.SetDeadline(time.Now().Add(c.cfg.Checker.ResponseT.Duration))
 	if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: protator-check\r\nConnection: close\r\n\r\n", addr); err != nil {
 		return fmt.Errorf("e2e write: %w", err)
 	}
@@ -277,7 +277,7 @@ func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("e2e read: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("e2e status %d", resp.StatusCode)
 	}
@@ -332,9 +332,9 @@ func (c *Checker) tlsHonestyProbe(p *Proxy, budget time.Duration) {
 		Stats.CheckTLSInconclusive.Add(1)
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	tc := tls.Client(conn, &tls.Config{ServerName: c.tlsProbeName, RootCAs: c.probeRoots})
-	tc.SetDeadline(time.Now().Add(total))
+	_ = tc.SetDeadline(time.Now().Add(total))
 	if err := tc.HandshakeContext(ctx); err != nil {
 		if isCertChainRejection(err) {
 			p.MarkTLSHonesty(false)
@@ -386,7 +386,7 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 		ResponseHeaderTimeout: c.cfg.Checker.ResponseT.Duration,
 		MaxIdleConnsPerHost:   8,
 		IdleConnTimeout:       30 * time.Second,
-		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 	}
 	if isSocks(p.Schema) {
 		tr.Proxy = nil
@@ -414,6 +414,20 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 		to := c.cfg.Checker.ConnectT.Duration
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialShadowsocks(p, to, ctx, network, addr)
+		}
+	}
+	if p.IsHy2() {
+		tr.Proxy = nil
+		to := c.cfg.Checker.ConnectT.Duration
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialHysteria2(p, to, ctx, network, addr)
+		}
+	}
+	if p.IsTUIC() {
+		tr.Proxy = nil
+		to := c.cfg.Checker.ConnectT.Duration
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialTUIC(p, to, ctx, network, addr)
 		}
 	}
 
@@ -468,9 +482,9 @@ func getBodyCtx(ctx context.Context, client *http.Client, u string) (string, err
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return "", fmt.Errorf("http status %d from %s", resp.StatusCode, u)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -501,17 +515,4 @@ func (c *Checker) lookupGeoIP(ip net.IP) (country, asn string) {
 		}
 	}
 	return country, asn
-}
-
-// matchesTemplate matches a template string either as a regexp or, if the
-// string is not a valid expression, as a plain substring.
-//
-// Kept for callers that have no precompiled pattern to hand (tests, tools);
-// the hot path uses the compiled table built in NewChecker.
-func matchesTemplate(template, body string) bool {
-	re, err := regexp.Compile(template)
-	if err == nil {
-		return re.MatchString(body)
-	}
-	return strings.Contains(body, template)
 }

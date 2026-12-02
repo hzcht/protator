@@ -89,7 +89,7 @@ func (n *webhookNotifier) Send(event alertEvent) bool {
 		proxy.Stats.WebhookFailures.Add(1)
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Printf("alert: deliver %s: unexpected status %d", event.Kind, resp.StatusCode)

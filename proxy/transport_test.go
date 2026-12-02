@@ -24,7 +24,7 @@ func startDropConnectProxy(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -38,7 +38,7 @@ func startDropConnectProxy(t *testing.T) string {
 }
 
 func handleTestConnectDrop(client net.Conn) {
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	br := bufio.NewReader(client)
 	if _, err := br.ReadString('\n'); err != nil {
 		return
@@ -64,7 +64,7 @@ func startStaticConnectProxy(t *testing.T, upstream string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -82,7 +82,7 @@ func startStaticConnectProxy(t *testing.T, upstream string) string {
 func handleTestConnectStatic(client net.Conn, upstream string) {
 	br := bufio.NewReader(client)
 	if _, err := br.ReadString('\n'); err != nil {
-		client.Close()
+		_ = client.Close()
 		return
 	}
 	for {
@@ -93,12 +93,12 @@ func handleTestConnectStatic(client net.Conn, upstream string) {
 	}
 	up, err := net.DialTimeout("tcp", upstream, 5*time.Second)
 	if err != nil {
-		client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
-		client.Close()
+		_, _ = client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+		_ = client.Close()
 		return
 	}
-	defer up.Close()
-	defer client.Close()
+	defer func() { _ = up.Close() }()
+	defer func() { _ = client.Close() }()
 	if _, err := client.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
 		return
 	}
@@ -115,9 +115,9 @@ func handleTestConnectStatic(client net.Conn, upstream string) {
 				return
 			}
 		}
-		up.Close()
+		_ = up.Close()
 	}()
-	io.Copy(client, up)
+	_, _ = io.Copy(client, up)
 }
 
 func mustProxy(t *testing.T, line string) *Proxy {
@@ -152,7 +152,7 @@ func TestProxyTransportRetriesAfterNoResponse(t *testing.T) {
 	var hits int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&hits, 1)
-		w.Write([]byte("content-A"))
+		_, _ = w.Write([]byte("content-A"))
 	}))
 	defer target.Close()
 
@@ -180,7 +180,7 @@ func TestProxyTransportRetriesAfterNoResponse(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if string(body) != "content-A" {
 		t.Fatalf("body = %q", body)
 	}
@@ -214,13 +214,13 @@ func TestProxyTransportInterstitialRetry(t *testing.T) {
 	blockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&blockHits, 1)
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte("<html><title>Human verification</title><p>captcha required</p></html>"))
+		_, _ = w.Write([]byte("<html><title>Human verification</title><p>captcha required</p></html>"))
 	}))
 	defer blockSrv.Close()
 	var goodHits int64
 	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&goodHits, 1)
-		w.Write([]byte("content-B"))
+		_, _ = w.Write([]byte("content-B"))
 	}))
 	defer goodSrv.Close()
 
@@ -248,7 +248,7 @@ func TestProxyTransportInterstitialRetry(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if string(body) != "content-B" {
 		t.Fatalf("body = %q, want content-B (did not fail over)", body)
 	}
@@ -277,7 +277,7 @@ func TestProxyTransportInterstitialNoAlternative(t *testing.T) {
 	blockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&blockHits, 1)
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte("<p>access denied by capture.captcha.ui</p>"))
+		_, _ = w.Write([]byte("<p>access denied by capture.captcha.ui</p>"))
 	}))
 	defer blockSrv.Close()
 
@@ -297,7 +297,7 @@ func TestProxyTransportInterstitialNoAlternative(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !strings.Contains(string(body), "captcha") {
 		t.Fatalf("block page not returned as-is: %q", body)
 	}
@@ -317,7 +317,7 @@ func TestProxyTransportInterstitialNoAlternative(t *testing.T) {
 func TestProxyTransportInterstitialFinalGetsNoCredit(t *testing.T) {
 	blockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte("<p>access denied by capture.captcha.ui</p>"))
+		_, _ = w.Write([]byte("<p>access denied by capture.captcha.ui</p>"))
 	}))
 	defer blockSrv.Close()
 
@@ -337,7 +337,7 @@ func TestProxyTransportInterstitialFinalGetsNoCredit(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !strings.Contains(string(body), "captcha") {
 		t.Fatalf("block page not returned as-is: %q", body)
 	}
@@ -365,13 +365,13 @@ func TestProxyTransportChargesDeviceJunk(t *testing.T) {
 	junkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&junkHits, 1)
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte("Bad Request"))
+		_, _ = w.Write([]byte("Bad Request"))
 	}))
 	defer junkSrv.Close()
 	var goodHits int64
 	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&goodHits, 1)
-		w.Write([]byte("content-C"))
+		_, _ = w.Write([]byte("content-C"))
 	}))
 	defer goodSrv.Close()
 
@@ -398,7 +398,7 @@ func TestProxyTransportChargesDeviceJunk(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if string(body) != "content-C" {
 		t.Fatalf("body = %q, want content-C (did not fail over)", body)
 	}
@@ -431,7 +431,7 @@ func TestProxyTransportDeviceJunkNoAlternative(t *testing.T) {
 	junkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&junkHits, 1)
 		w.WriteHeader(http.StatusNotImplemented)
-		w.Write([]byte("501 method not implemented"))
+		_, _ = w.Write([]byte("501 method not implemented"))
 	}))
 	defer junkSrv.Close()
 
@@ -451,7 +451,7 @@ func TestProxyTransportDeviceJunkNoAlternative(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !strings.Contains(string(body), "501") {
 		t.Fatalf("junk response not returned as-is: %q", body)
 	}
@@ -502,7 +502,7 @@ func TestProxyTransportNoRetryWhenUnattributable(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if stub.calls != 1 {
 		t.Fatalf("base called %d times, want 1 (no retry without attribution)", stub.calls)
@@ -661,7 +661,7 @@ func TestProxyTransportSniffStallFailsOver(t *testing.T) {
 	stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(200)
-		w.Write([]byte("<html>par"))
+		_, _ = w.Write([]byte("<html>par"))
 		w.(http.Flusher).Flush()
 		<-r.Context().Done() // hold the connection open, mid-body, forever
 	}))
@@ -669,7 +669,7 @@ func TestProxyTransportSniffStallFailsOver(t *testing.T) {
 	var goodHits int64
 	goodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&goodHits, 1)
-		w.Write([]byte("content-C"))
+		_, _ = w.Write([]byte("content-C"))
 	}))
 	defer goodSrv.Close()
 
@@ -694,7 +694,7 @@ func TestProxyTransportSniffStallFailsOver(t *testing.T) {
 		t.Fatalf("RoundTrip: %v", err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if string(body) != "content-C" {
 		t.Fatalf("body = %q, want content-C (did not fail over)", body)
 	}

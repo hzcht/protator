@@ -19,7 +19,7 @@ func SaveSiteList(l *SiteList) error {
 	}
 	dir := filepath.Dir(l.Path)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- data directory needs owner traversal; Windows ACLs apply
 			return err
 		}
 	}
@@ -65,8 +65,8 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 	tmpName := tmp.Name()
 	defer func() {
 		if tmpName != "" {
-			tmp.Close()
-			os.Remove(tmpName)
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
 		}
 	}()
 	if err := render(tmp); err != nil {
@@ -131,7 +131,7 @@ func SaveBucketAtomic(path string, proxies []*Proxy, maxBytes int64) error {
 	}
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- data directory needs owner traversal; Windows ACLs apply
 			return err
 		}
 	}
@@ -329,7 +329,7 @@ func (gw *goodWriter) rotateLocked() {
 // writer disabled rather than panicking on a nil file handle; the audit trail
 // is already counted as failed and the process keeps serving.
 func (gw *goodWriter) reopenLocked() {
-	f, err := os.OpenFile(gw.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(gw.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G302 -- queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		Stats.GoodWriteFailures.Add(1)
 		log.Printf("good: reopen %s after rotation: %v (audit trail disabled until restart)", gw.path, err)
@@ -368,7 +368,7 @@ func openGoodWriter(path string) *goodWriter {
 	if v, ok := goodWriters.Load(path); ok {
 		return v.(*goodWriter)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G304,G302 -- path comes from trusted config/data roots; queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		Stats.GoodWriteFailures.Add(1)
 		log.Printf("good: open %s for append: %v (the audit trail is disabled)", path, err)
@@ -378,7 +378,7 @@ func openGoodWriter(path string) *goodWriter {
 	if actual, loaded := goodWriters.LoadOrStore(path, gw); loaded {
 		// Another worker won the race: close our file handle instead of
 		// leaking it (the loser used to keep an orphaned *os.File forever).
-		f.Close()
+		_ = f.Close()
 		return actual.(*goodWriter)
 	}
 	return gw

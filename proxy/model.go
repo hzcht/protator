@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,7 +17,7 @@ import (
 // and from the checker (every validation), so weighted selection stays cheap
 // on the hot path.
 type Proxy struct {
-	Schema string `json:"schema"` // http, https, socks4, socks5, vless, trojan, ss
+	Schema string `json:"schema"` // http, https, socks4, socks5, vless, trojan, ss, hy2, tuic
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
 
@@ -263,6 +264,7 @@ type Candidate struct {
 	VLESSPbk    string
 	VLESSSid    string
 	VLESSSpider string
+	VLESSFP     string
 	VLESSNoTLS  bool // security=none: plaintext, no TLS
 
 	// Trojan-specific fields (when schema == "trojan"): password in URL
@@ -275,6 +277,15 @@ type Candidate struct {
 	// password (legacy) or base64 PSK (2022), both in decoded URL form.
 	SSMethod   string
 	SSPassword string
+
+	// Hysteria2-specific fields (when schema == "hy2"): auth, TLS server
+	// name, and insecure certificate verification.
+	Hy2Auth     string
+	Hy2SNI      string
+	Hy2Insecure bool
+
+	// TUIC v5 share-link and transport metadata.
+	TUIC TUICMeta
 
 	// Plain-proxy credentials (http/https/socks5), raw as they appeared in
 	// the URL ("user:pass", still percent-encoded). Empty = none.
@@ -292,6 +303,10 @@ func (c Candidate) HasCredentials() bool {
 		return c.TrojanPassword != ""
 	case "ss":
 		return c.SSMethod != "" && c.SSPassword != ""
+	case "hy2", "hysteria2":
+		return c.Hy2Auth != ""
+	case "tuic":
+		return c.TUIC.UUID != ""
 	default:
 		return c.ProxyAuth != ""
 	}
@@ -306,7 +321,26 @@ func (c Candidate) key() string {
 	switch c.Schema {
 	case "vless":
 		if c.VLESSUUID != "" {
-			return "vless:" + c.VLESSUUID + "@" + base
+			key := "vless:" + c.VLESSUUID + "@" + base
+			var params []string
+			add := func(name, value string) {
+				if value != "" {
+					params = append(params, name+"="+url.QueryEscape(value))
+				}
+			}
+			add("flow", c.VLESSFlow)
+			add("sni", c.VLESSSNI)
+			add("pbk", c.VLESSPbk)
+			add("sid", c.VLESSSid)
+			add("spider", c.VLESSSpider)
+			add("fp", c.VLESSFP)
+			if c.VLESSNoTLS {
+				params = append(params, "security=none")
+			}
+			if len(params) > 0 {
+				key += "?" + strings.Join(params, "&")
+			}
+			return key
 		}
 	case "trojan":
 		if c.TrojanPassword != "" {
@@ -316,6 +350,14 @@ func (c Candidate) key() string {
 		if c.SSMethod != "" && c.SSPassword != "" {
 			return "ss:" + c.SSMethod + ":" + c.SSPassword + "@" + base
 		}
+	case "hy2", "hysteria2":
+		auth := ""
+		if c.Hy2Auth != "" {
+			auth = c.Hy2Auth + "@"
+		}
+		return "hy2:" + auth + base + hy2IdentityQuery(c.Hy2SNI, c.Hy2Insecure)
+	case "tuic":
+		return tuicIdentity(c.TUIC, base)
 	default:
 		if c.ProxyAuth != "" {
 			return c.Schema + ":" + c.ProxyAuth + "@" + base
@@ -345,6 +387,12 @@ func (p *Proxy) URL() string {
 	}
 	if s == "ss" && p.GetSSMethod() != "" {
 		return "ss://" + ssUserinfo(p.GetSSMethod(), p.GetSSPassword()) + "@" + p.Addr()
+	}
+	if isHy2Schema(s) {
+		return hy2URL(p)
+	}
+	if isTUICSchema(s) {
+		return tuicURL(p)
 	}
 	if a := p.GetProxyAuth(); a != "" {
 		return fmt.Sprintf("%s://%s@%s", s, a, p.Addr())
@@ -376,6 +424,12 @@ func (p *Proxy) URLLen() int {
 	if s == "ss" && p.GetSSMethod() != "" {
 		n := len(p.GetSSMethod()) + 1 + len(p.GetSSPassword())
 		return len("ss://") + base64.RawURLEncoding.EncodedLen(n) + 1 + addr
+	}
+	if isHy2Schema(s) {
+		return len(hy2URL(p))
+	}
+	if isTUICSchema(s) {
+		return len(tuicURL(p))
 	}
 	if a := p.GetProxyAuth(); a != "" {
 		return len(s) + 3 + len(a) + 1 + addr // "://" + "user:pass@"
@@ -431,6 +485,12 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 		buf = append(buf, ssUserinfo(p.GetSSMethod(), p.GetSSPassword())...)
 		buf = append(buf, '@')
 		return p.appendAddr(buf)
+	}
+	if isHy2Schema(s) {
+		return append(buf, hy2URL(p)...)
+	}
+	if isTUICSchema(s) {
+		return append(buf, tuicURL(p)...)
 	}
 	buf = append(buf, s...)
 	buf = append(buf, "://"...)
@@ -508,8 +568,28 @@ func ParseProxyLine(line string) (*Proxy, error) {
 		p.keyCache = p.URL()
 		return p, nil
 	}
+	if isHy2Schema(schema) {
+		c, ok := parseHysteria2URL(s)
+		if !ok {
+			return nil, fmt.Errorf("bad hysteria2 URL")
+		}
+		p := &Proxy{Schema: hy2Schema, Host: c.Host, Port: c.Port, meta: &ProxyMeta{}}
+		p.SetHy2(c.Hy2Auth, c.Hy2SNI, c.Hy2Insecure)
+		p.keyCache = p.URL()
+		return p, nil
+	}
+	if isTUICSchema(schema) {
+		c, ok := parseTUICURL(s)
+		if !ok {
+			return nil, fmt.Errorf("bad tuic URL")
+		}
+		p := &Proxy{Schema: tuicSchema, Host: c.Host, Port: c.Port, meta: &ProxyMeta{}}
+		p.SetTUIC(c.TUIC)
+		p.keyCache = p.URL()
+		return p, nil
+	}
 	// Handle VLESS URL parameters (uuid, flow, sni, pbk, sid, spider)
-	vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider := "", "", "", "", "", ""
+	vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider, vlessFP, vlessSecurity := "", "", "", "", "", "", "", ""
 	vlessNoTLS := false
 	if schema == "vless" {
 		// Format: vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...&spider=...
@@ -524,6 +604,9 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			for _, kv := range strings.Split(query, "&") {
 				if eq := strings.Index(kv, "="); eq >= 0 {
 					k, v := kv[:eq], kv[eq+1:]
+					if decoded, err := url.QueryUnescape(v); err == nil {
+						v = decoded
+					}
 					switch k {
 					case "flow":
 						vlessFlow = v
@@ -533,13 +616,29 @@ func ParseProxyLine(line string) (*Proxy, error) {
 						vlessPbk = v
 					case "sid":
 						vlessSid = v
-					case "spider":
+					case "spider", "spiderX":
 						vlessSpider = v
+					case "fp":
+						vlessFP = v
+					case "type":
+						if v != "" && v != "tcp" && v != "raw" {
+							return nil, fmt.Errorf("unsupported VLESS transport %q", v)
+						}
 					case "security":
-						vlessNoTLS = v == "none"
+						switch v {
+						case "", "tls", "reality":
+							vlessSecurity, vlessNoTLS = v, false
+						case "none":
+							vlessSecurity, vlessNoTLS = v, true
+						default:
+							return nil, fmt.Errorf("unsupported VLESS security %q", v)
+						}
 					}
 				}
 			}
+		}
+		if err := validateVLESSParams(vlessUUID, vlessFlow, vlessPbk, vlessSid, vlessFP, vlessSecurity, vlessNoTLS); err != nil {
+			return nil, err
 		}
 	}
 
@@ -561,6 +660,9 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			for _, kv := range strings.Split(query, "&") {
 				if eq := strings.Index(kv, "="); eq >= 0 {
 					k, v := kv[:eq], kv[eq+1:]
+					if decoded, err := url.QueryUnescape(v); err == nil {
+						v = decoded
+					}
 					switch k {
 					case "sni":
 						trojanSNI = v
@@ -619,6 +721,7 @@ func ParseProxyLine(line string) (*Proxy, error) {
 	p := &Proxy{Schema: schema, Host: host, Port: port, meta: &ProxyMeta{}}
 	if schema == "vless" {
 		p.SetVLESS(vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider, vlessNoTLS)
+		p.SetVLESSFP(vlessFP)
 	}
 	if schema == "trojan" {
 		p.SetTrojan(trojanPassword, trojanSNI, trojanNoTLS)
@@ -648,12 +751,17 @@ func candidateFromProxy(p *Proxy, source string) Candidate {
 		VLESSPbk:       p.GetVLESSPbk(),
 		VLESSSid:       p.GetVLESSSid(),
 		VLESSSpider:    p.GetVLESSSpider(),
+		VLESSFP:        p.GetVLESSFP(),
 		VLESSNoTLS:     p.GetVLESSNoTLS(),
 		TrojanPassword: p.GetTrojanPassword(),
 		TrojanSNI:      p.GetTrojanSNI(),
 		TrojanNoTLS:    p.GetTrojanNoTLS(),
 		SSMethod:       p.GetSSMethod(),
 		SSPassword:     p.GetSSPassword(),
+		Hy2Auth:        p.GetHy2Auth(),
+		Hy2SNI:         p.GetHy2SNI(),
+		Hy2Insecure:    p.GetHy2Insecure(),
+		TUIC:           p.GetTUIC(),
 		ProxyAuth:      p.GetProxyAuth(),
 	}
 }

@@ -288,10 +288,10 @@ type firstByteConn struct {
 // Read arms the first-byte deadline once and clears it as soon as data
 // arrives, so only silence past the window is fatal.
 func (c *firstByteConn) Read(p []byte) (int, error) {
-	c.armed.Do(func() { _ = c.Conn.SetReadDeadline(time.Now().Add(c.window)) })
+	c.armed.Do(func() { _ = c.SetReadDeadline(time.Now().Add(c.window)) })
 	n, err := c.Conn.Read(p)
 	if n > 0 {
-		c.cleared.Do(func() { _ = c.Conn.SetReadDeadline(time.Time{}) })
+		c.cleared.Do(func() { _ = c.SetReadDeadline(time.Time{}) })
 	}
 	return n, err
 }
@@ -376,7 +376,7 @@ const (
 // the browser's TLS handshake expects. client is always closed on return;
 // host may omit the port, in which case 443 is assumed.
 func (d *ForwardDialer) ServeConnect(ctx context.Context, client net.Conn, network, addr string) error {
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	_ = client.SetDeadline(time.Time{}) // shed any http.Server read/write deadlines
 
 	if _, _, err := net.SplitHostPort(addr); err != nil {
@@ -787,6 +787,6 @@ func (d *ForwardDialer) NewTransport() *http.Transport {
 		TLSHandshakeTimeout:   d.tlsTimeout,
 		ResponseHeaderTimeout: d.responseT,
 		ExpectContinueTimeout: time.Second,
-		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 	}
 }

@@ -17,8 +17,10 @@ const liveWindow = 15 * time.Minute
 // filterScanFactor / filterScanMax bound the over-fetch a country or ASN filter
 // needs: rows are dropped after the ranked scan, so the scan has to look at more
 // than the caller asked for or a filtered page comes back short.
-const filterScanFactor = 100
-const filterScanMax = 200_000
+const (
+	filterScanFactor = 100
+	filterScanMax    = 200_000
+)
 
 // jsonRowCap bounds a single JSON response. The queue can hold two million
 // entries and the page only ever shows the first pageful, so an unbounded
@@ -167,11 +169,13 @@ func exportText(rows []liveRow) []byte {
 func exportCSV(rows []liveRow) []byte {
 	var b strings.Builder
 	w := csv.NewWriter(&b)
-	w.Write([]string{"url", "schema", "host", "port", "source", "country", "asn",
+	_ = w.Write([]string{
+		"url", "schema", "host", "port", "source", "country", "asn",
 		"latency_ms", "ok_total", "fail_total", "consec_fails", "proof_age_s",
-		"served", "checked", "in_flight"})
+		"served", "checked", "in_flight",
+	})
 	for _, row := range rows {
-		w.Write([]string{
+		_ = w.Write([]string{
 			row.URL,
 			row.Schema,
 			row.Host,
@@ -190,5 +194,6 @@ func exportCSV(rows []liveRow) []byte {
 		})
 	}
 	w.Flush()
+	_ = w.Error()
 	return []byte(b.String())
 }

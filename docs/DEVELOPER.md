@@ -22,7 +22,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\main\start.ps1
 protator/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml           # CI: Linux race suite + Windows local gate
+│       └── ci.yml           # CI: Linux race suite + quality gates + Windows local gate
+third_party/hysteria/  # vendored v2.14.0, pinned by a go.mod replace
 ├── config/                  # Configuration files
 │   ├── config.toml         # Main configuration
 │   ├── sites.txt           # Curated source list
@@ -77,6 +78,13 @@ protator/
 │   ├── upstream.go         # ForwardDialer with failover + passive feedback
 │   ├── dial.go             # CONNECT, SOCKS, VLESS (uTLS + REALITY), Shadowsocks
 │   ├── shadowsocks.go      # ss:// parser + AEAD 2017/2022 TCP dialer
+vless_reality.go    # REALITY TLS 1.3 ClientHello auth + cert verification
+vless_validate.go   # early UUID/flow/pbk/sid/fp/security validation
+hysteria2.go        # hy2:// parser + UDP/QUIC Hysteria2 client + TCP stream dialer
+tuic.go             # tuic:// parser + canonical TUIC v5 metadata
+tuic_dial.go        # TUIC v5 UDP/QUIC client + TCP stream dialer
+clientcache.go      # shared QUIC client cache (Hysteria2/TUIC)
+protocolclients.go  # cached-client shutdown release
 │   ├── extract.go          # Extractor + the passes of Extract()
 │   ├── extract_gate.go     # Which passes may be skipped (and the scans that decide)
 │   ├── extract_anchor.go   # Quad-offset probes + parse-derived bounded windows
@@ -180,10 +188,17 @@ OracleLinux_7_9 (WSL1) distro runs the full race suite:
 wsl -d OracleLinux_7_9 -u root -- bash -lc 'cd /mnt/i/proj/protator && go test -race ./... -count=1'
 ```
 
-- Toolchain: go1.27.3 in `/usr/local/go` (shims in `/usr/local/bin`), side by
+- Toolchain: go1.27.4 in `/usr/local/go` (shims in `/usr/local/bin`), side by
   side with yum's go1.20.12 — the latter is too old even to parse the module's
   `go 1.26.1` directive, don't let `go version` inside WSL fool you. gcc
   4.8.5 / glibc 2.17 are enough for TSAN; verified on WSL1.
+- WSL1 returns a malformed IPv4 `IP_TOS` control message to quic-go. The
+  Hysteria2/TUIC tests therefore bind IPv6 loopback (`::1`) there; the
+  production path is unaffected.
+- `sing-vmess` Vision reflects into `crypto/tls` internals, which trips
+  `checkptr` under `-race`. The Vision e2e test is tagged
+  `with_utls && !race`; the plain VLESS e2e runs in the race build, so the
+  request/response path is still covered. Run the Vision e2e without `-race`.
 - Quoting through PowerShell: single-quote the whole bash command. Double
   quotes make PowerShell expand `$(...)` before bash ever sees it, and the
   leaked Windows `PATH` (parens and all) then breaks bash parsing.
@@ -201,10 +216,11 @@ wsl -d OracleLinux_7_9 -u root -- bash -lc 'cd /mnt/i/proj/protator && go test -
 `.github/workflows/ci.yml` (added 2026-11; there was none before) runs on
 every push to master and every PR:
 
-- **ubuntu** — `go test ./... -race -count=1`: the race detector now runs
+- **ubuntu** — `go test -tags with_utls ./... -race -count=1`: the race detector now runs
   automatically on every change; the WSL workflow above is for local
   iterations only.
-- **windows** — the local gate verbatim: `go build ./...`, `go vet ./...`,
+- **quality** - `go mod verify`, `golangci-lint`, `gosec` over `./main/... ./proxy/... ./util/...` (vendored third_party excluded), and `govulncheck ./...` on Go 1.27.4. Findings block the merge.
+- **windows** - the local gate verbatim: `go build ./...`, `go vet ./...`,
   `gofmt -l main proxy util` (must stay silent), plus `go test ./... -count=1`.
   The gofmt step prints the offending files instead of failing on a bare
   `test -z` — it failed for months without a readable reason before that change.
@@ -399,13 +415,15 @@ logs/system.log      - queue stats, pool reprobe, revalidation, admin, noise
 
 ### VLESS URL format
 ```
-vless://<uuid>@<host>:<port>?flow=<flow>&sni=<sni>&pbk=<base64url>&sid=<sid>&spider=<spider>
+vless://<uuid>@<host>:<port>?flow=<flow>&sni=<sni>&pbk=<base64url>&sid=<sid>&spiderX=<path>&fp=<fingerprint>
 ```
 
-### Adding REALITY support
-1. Server provides: `pbk` (base64url x25519 pubkey), `sid` (short ID), optional `flow`
-2. Client: `dialVLESSRealty` → x25519 keypair → HKDF-SHA256 keys → uTLS Chrome HelloID
-3. Encrypted ClientHello sent as single padded packet
+### REALITY support
+1. Server provides `pbk` (base64url X25519 pubkey), `sid` (hex short ID), optional `flow`, `fp`.
+2. `dialVLESSReality` uses uTLS TLS 1.3 key share + HKDF-SHA256 `REALITY`, replaces `legacy_session_id` with AES-GCM, and verifies REALITY Ed25519 certificate authentication. The token must be written to `hello.Raw[39:71]` as well as `hello.SessionId`; uTLS sends `Raw`.
+3. The VLESS request header, response, `xtls-rprx-vision` padding, `commandPaddingDirect` and direct splice are handled by `github.com/sagernet/sing-vmess/vless`. Build Vision with `-tags with_utls`; without the tag the dialer rejects the flow explicitly.
+4. `spider`/`spiderX` is preserved but not emitted on the data stream.
+5. Invalid UUID/flow/pbk/sid/fp/type/security combinations are rejected at extraction and persistence by `validateVLESSParams`.
 
 ### Testing VLESS / trojan locally
 ```go
@@ -445,6 +463,40 @@ relay, no separate client lifecycle.
 - Tests: `proxy/shadowsocks_test.go` covers parser forms, SS2022 key handling,
   round-trip persistence, extraction, the checker's metadata stamp, and a
   local client/server exchange for both 2017 and 2022 framing.
+
+### Hysteria2 (`hy2://` / `hysteria2://`)
+
+`proxy/hysteria2.go` uses `github.com/apernet/hysteria/core/v2`. The server is
+UDP/QUIC + HTTP/3 auth; `SetHy2(auth, sni, insecure)` supplies credentials and
+TLS behavior. `hy2` (and input alias `hysteria2`) always carries an explicit
+schema and skips checker TCP pre-dial. Optional auth means no-auth servers are
+valid. Accepted query fields are `auth`, `sni`, `peer`, `insecure`,
+`allowInsecure`, `allow_insecure`, `skip-cert-verify`, `skip_cert_verify`.
+Unsupported Salamander obfuscation, port hopping, `pinSHA256`, and UDP relay
+are rejected at extraction. `dialHysteria2` opens a normal TCP stream through
+the Hysteria2 client with a cancellable total timeout, closes late results, and
+closes the client on `hy2Conn.Close`. Canonical `Proxy.URL` uses `hy2://`,
+escaped auth, optional `sni`, optional `insecure=1`, and round-trips through
+`ParseProxyLine`. Identity includes auth, SNI, and insecure in addition to
+host/port. Tests `proxy/hysteria2_test.go` cover parsing, URL round-trip,
+extraction, checker pre-dial skipping, local real Hysteria2 server e2e,
+HTTP transport e2e, and concurrent stress.
+
+### TUIC v5 (`tuic://`)
+
+`proxy/tuic.go` parses `tuic://uuid:password@host:port` and
+`proxy/tuic_dial.go` uses `github.com/sagernet/sing-quic/tuic`.
+`SetTUIC(TUICMeta)` supplies UUID/password, `sni`, `alpn`, `insecure`,
+`congestion_control`, `udp_relay_mode`, `zero_rtt`, and `heartbeat`.
+Only `version=5`, `cubic`/`new_reno`/`bbr`, and `native`/`quic`/`disable` relay
+modes are accepted; UDP relay itself is not exposed. `dialTUIC` skips TCP
+pre-dial, opens UDP/QUIC with TLS keying-material exporter authentication, and
+returns a normal TCP stream. It uses independent client setup context plus
+per-call timeout, cancellation, `GuardedSend`, `RecoverPanic`, and client
+cleanup. Canonical `tuic://` output round-trips through `ParseProxyLine`;
+credentials and all transport metadata join `Candidate.key`. `schema=tuic`
+export is supported. `proxy/tuic_test.go` covers unit, URL, extraction,
+cancellation, concurrent stress, and real local `tuic.Service` e2e.
 
 ## 11. Admin UI Development
 

@@ -88,7 +88,7 @@ func startFakeTrojanServer(t *testing.T, password string) (addr string, seen cha
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	sum := sha256.Sum224([]byte(password))
 	want := hex.EncodeToString(sum[:])
 	seen = make(chan string, 16)
@@ -99,7 +99,7 @@ func startFakeTrojanServer(t *testing.T, password string) (addr string, seen cha
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				// The handshake reader must stay in the relay path: the
 				// client's first payload bytes may already sit in its buffer
 				// (one TCP segment), and relaying from the bare conn would
@@ -121,7 +121,7 @@ func startFakeTrojanServer(t *testing.T, password string) (addr string, seen cha
 				if err != nil {
 					return
 				}
-				defer up.Close()
+				defer func() { _ = up.Close() }()
 				go func() {
 					_, _ = io.Copy(up, br)
 				}()
@@ -266,8 +266,10 @@ func TestTrojanModelRoundTrip(t *testing.T) {
 // Pool persistence must keep the credentials: a re-probed pool line without
 // them is a candidate that can never validate again.
 func TestTrojanPoolLineKeepsCredentials(t *testing.T) {
-	c := Candidate{Schema: "trojan", Host: "game-thrush.rooster465.autos", Port: 443,
-		TrojanPassword: "pw#1", TrojanSNI: "sni.example", Source: "http://s/list.txt"}
+	c := Candidate{
+		Schema: "trojan", Host: "game-thrush.rooster465.autos", Port: 443,
+		TrojanPassword: "pw#1", TrojanSNI: "sni.example", Source: "http://s/list.txt",
+	}
 	line := poolPersistLine(c)
 	if !strings.Contains(line, "trojan://pw#1@") || !strings.Contains(line, "sni=sni.example") {
 		t.Fatalf("pool line dropped credentials: %q", line)
@@ -303,7 +305,7 @@ func TestDialTrojanPlaintext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer echoLn.Close()
+	defer func() { _ = echoLn.Close() }()
 	go func() {
 		for {
 			c, err := echoLn.Accept()
@@ -311,7 +313,7 @@ func TestDialTrojanPlaintext(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_, _ = io.Copy(c, c)
 			}(c)
 		}
@@ -326,7 +328,7 @@ func TestDialTrojanPlaintext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dialTrojan plaintext: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	select {
 	case <-seen:
 	case <-time.After(5 * time.Second):
@@ -362,7 +364,7 @@ func TestDialTrojanTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	type req struct{ hash, target string }
 	got := make(chan req, 1)
 	go func() {
@@ -370,7 +372,7 @@ func TestDialTrojanTLS(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 		hash, target, err := readTrojanRequest(bufio.NewReader(c))
 		if err != nil {
@@ -392,7 +394,7 @@ func TestDialTrojanTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dialTrojan TLS: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	select {
 	case r := <-got:
 		sum := sha256.Sum224([]byte("s3cret"))
@@ -449,8 +451,10 @@ func TestCheckTrojanEndToEnd(t *testing.T) {
 	cfg.Checker.E2EProbe = true
 	c := &Checker{cfg: cfg, selfIP: net.ParseIP("9.9.9.9"), ipRe: reAnyIP, allowBogon: true}
 
-	cand := Candidate{Schema: "trojan", Host: "127.0.0.1", Port: tPort,
-		TrojanPassword: password, TrojanSNI: "", TrojanNoTLS: true}
+	cand := Candidate{
+		Schema: "trojan", Host: "127.0.0.1", Port: tPort,
+		TrojanPassword: password, TrojanSNI: "", TrojanNoTLS: true,
+	}
 	p, err := c.Check(cand)
 	if err != nil {
 		t.Fatalf("trojan check: %v", err)

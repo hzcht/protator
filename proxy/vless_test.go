@@ -3,7 +3,6 @@ package proxy
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -17,9 +16,10 @@ import (
 
 const testVLESSUUID = "d342d11e-d424-4583-b36e-524ab1f0afa4"
 
-// readVLESSRequest reads one VLESS handshake from the server side: version,
-// UUID, command, addon, SOCKS-style address (VLESS numbering: 1=v4, 2=domain,
-// 3=v6). Returns the UUID bytes and the requested target.
+// readVLESSRequest reads one VLESS handshake from the server side in the
+// order Xray and sing-vmess use: version, UUID, addon length, addons,
+// command, address, port. The address uses VLESS numbering: 1=v4, 2=domain,
+// 3=v6. The test parser deliberately does not share code with the dialer.
 func readVLESSRequest(br *bufio.Reader) (uuid []byte, target string, err error) {
 	fail := func(format string, args ...interface{}) ([]byte, string, error) {
 		return nil, "", fmt.Errorf(format, args...)
@@ -32,18 +32,22 @@ func readVLESSRequest(br *bufio.Reader) (uuid []byte, target string, err error) 
 	if _, err := io.ReadFull(br, uuid); err != nil {
 		return fail("vless uuid: %v", err)
 	}
+	var addonLen [1]byte
+	if _, err := io.ReadFull(br, addonLen[:]); err != nil {
+		return fail("vless addon len: %v", err)
+	}
+	if n := int(addonLen[0]); n > 0 {
+		if _, err := io.CopyN(io.Discard, br, int64(n)); err != nil {
+			return fail("vless addon: %v", err)
+		}
+	}
 	cmd, err := br.ReadByte()
 	if err != nil || cmd != 1 {
 		return fail("vless cmd = %x, err = %v", cmd, err)
 	}
-	var addonLen [2]byte
-	if _, err := io.ReadFull(br, addonLen[:]); err != nil {
-		return fail("vless addon len: %v", err)
-	}
-	if n := int(binary.BigEndian.Uint16(addonLen[:])); n > 0 {
-		if _, err := io.CopyN(io.Discard, br, int64(n)); err != nil {
-			return fail("vless addon: %v", err)
-		}
+	var portBuf [2]byte
+	if _, err := io.ReadFull(br, portBuf[:]); err != nil {
+		return fail("vless port: %v", err)
 	}
 	atyp, err := br.ReadByte()
 	if err != nil {
@@ -76,10 +80,6 @@ func readVLESSRequest(br *bufio.Reader) (uuid []byte, target string, err error) 
 	default:
 		return fail("vless atyp = %#x", atyp)
 	}
-	var portBuf [2]byte
-	if _, err := io.ReadFull(br, portBuf[:]); err != nil {
-		return fail("vless port: %v", err)
-	}
 	return uuid, net.JoinHostPort(host, strconv.Itoa(int(portBuf[0])<<8|int(portBuf[1]))), nil
 }
 
@@ -94,16 +94,17 @@ func TestParseVLESSURL(t *testing.T) {
 		noTLS bool
 	}{
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@1.2.3.4:443?encryption=none&security=tls&sni=example.com&type=tcp", true, "1.2.3.4", 443, testVLESSUUID, "example.com", false},
-		{"vless://uuid@host.example:443", true, "host.example", 443, "uuid", "", false},
-		{"vless://uuid@host.example:443?security=none&type=tcp", true, "host.example", 443, "uuid", "", true},
-		{"vless://uuid@host.example:443?security=reality&pbk=abc&sid=1&sni=x.com", true, "host.example", 443, "uuid", "x.com", false},
-		{"vless://uuid@host.example:443?type=ws&path=/x", false, "", 0, "", "", false},
-		{"vless://uuid@host.example:443?type=grpc", false, "", 0, "", "", false},
-		{"vless://uuid@host.example:443?security=xtls", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443", true, "host.example", 443, testVLESSUUID, "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=none&type=tcp", true, "host.example", 443, testVLESSUUID, "", true},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=01&sni=x.com", true, "host.example", 443, testVLESSUUID, "x.com", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?type=ws&path=/x", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?type=grpc", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=xtls", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=reality", false, "", 0, "", "", false},
 		{"vless://@host.example:443", false, "", 0, "", "", false},
 		{"vless://host.example:443", false, "", 0, "", "", false},
-		{"vless://uuid@localhost:443", false, "", 0, "", "", false},
-		{"vless://uuid@host.example:0", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@localhost:443", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:0", false, "", 0, "", "", false},
 		{"trojan://pw@host.example:443", false, "", 0, "", "", false},
 	}
 	for _, tc := range cases {
@@ -126,9 +127,9 @@ func TestExtractVLESS(t *testing.T) {
 	e, _ := NewExtractor(nil)
 	body := `
 vless://d342d11e-d424-4583-b36e-524ab1f0afa4@node.example:443?encryption=none&security=tls&sni=node.example&type=tcp#one
-vless://other-uuid@node.example:443?security=tls#two
-vless://ws-uuid@node.example:443?type=ws#ws-skipped
-VLESS://upper-uuid@8.8.8.8:443?security=tls#uppercase
+vless://d342d11e-d424-4583-b36e-524ab1f0afa5@node.example:443?security=tls#two
+vless://d342d11e-d424-4583-b36e-524ab1f0afa6@node.example:443?type=ws#ws-skipped
+VLESS://d342d11e-d424-4583-b36e-524ab1f0afa7@8.8.8.8:443?security=tls#uppercase
 plain 9.9.9.9:8080 still works
 `
 	cands := e.Extract([]byte(body))
@@ -136,17 +137,17 @@ plain 9.9.9.9:8080 still works
 	for _, c := range cands {
 		byKey[c.key()] = c
 	}
-	if a, ok := byKey["vless:"+testVLESSUUID+"@node.example:443"]; !ok || a.TrojanPassword != "" || a.VLESSSNI != "node.example" {
+	if a, ok := byKey["vless:"+testVLESSUUID+"@node.example:443?sni=node.example"]; !ok || a.TrojanPassword != "" || a.VLESSSNI != "node.example" {
 		t.Fatalf("first vless entry missing: %v", byKey)
 	}
-	if _, ok := byKey["vless:other-uuid@node.example:443"]; !ok {
+	if _, ok := byKey["vless:d342d11e-d424-4583-b36e-524ab1f0afa5@node.example:443"]; !ok {
 		t.Fatalf("second vless entry (other uuid) missing: %v", byKey)
 	}
-	if _, ok := byKey["vless:upper-uuid@8.8.8.8:443"]; !ok {
+	if _, ok := byKey["vless:d342d11e-d424-4583-b36e-524ab1f0afa7@8.8.8.8:443"]; !ok {
 		t.Fatalf("uppercase ASCII scheme entry missing: %v", byKey)
 	}
 	for k := range byKey {
-		if strings.Contains(k, "ws-uuid") {
+		if strings.Contains(k, "d342d11e-d424-4583-b36e-524ab1f0afa6") {
 			t.Fatalf("ws vless entry leaked: %q", k)
 		}
 		if k == "node.example:443" {
@@ -194,7 +195,7 @@ func startFakeVLESSServer(t *testing.T, uuidHex string) (addr string, seen chan 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	want, err := parseUUID(uuidHex)
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ func startFakeVLESSServer(t *testing.T, uuidHex string) (addr string, seen chan 
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 				br := bufio.NewReader(c)
 				uuid, target, err := readVLESSRequest(br)
@@ -217,6 +218,7 @@ func startFakeVLESSServer(t *testing.T, uuidHex string) (addr string, seen chan 
 				if string(uuid) != string(want) {
 					return // wrong UUID: hang up silently
 				}
+				_, _ = c.Write([]byte{0, 0}) // VLESS response
 				select {
 				case seen <- target:
 				default:
@@ -225,7 +227,7 @@ func startFakeVLESSServer(t *testing.T, uuidHex string) (addr string, seen chan 
 				if err != nil {
 					return
 				}
-				defer up.Close()
+				defer func() { _ = up.Close() }()
 				go func() {
 					_, _ = io.Copy(up, br)
 				}()
@@ -243,7 +245,7 @@ func TestDialVLESSPlaintext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer echoLn.Close()
+	defer func() { _ = echoLn.Close() }()
 	go func() {
 		for {
 			c, err := echoLn.Accept()
@@ -251,7 +253,7 @@ func TestDialVLESSPlaintext(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_, _ = io.Copy(c, c)
 			}(c)
 		}
@@ -271,7 +273,7 @@ func TestDialVLESSPlaintext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dialVLESS plaintext: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	select {
 	case <-seen:
 	case <-time.After(5 * time.Second):
@@ -312,8 +314,10 @@ func TestCheckVLESSEndToEnd(t *testing.T) {
 	cfg.Checker.E2EProbe = true
 	c := &Checker{cfg: cfg, selfIP: net.ParseIP("9.9.9.9"), ipRe: reAnyIP, allowBogon: true}
 
-	cand := Candidate{Schema: "vless", Host: "127.0.0.1", Port: tPort,
-		VLESSUUID: testVLESSUUID, VLESSNoTLS: true}
+	cand := Candidate{
+		Schema: "vless", Host: "127.0.0.1", Port: tPort,
+		VLESSUUID: testVLESSUUID, VLESSNoTLS: true,
+	}
 	p, err := c.Check(cand)
 	if err != nil {
 		t.Fatalf("vless check: %v", err)

@@ -70,11 +70,12 @@ func (l *ipRateLimiter) allow(key string) bool {
 // /api/proxies and /api/metrics every couple of seconds and must not share a
 // budget with the occasional operator action.
 func (a *admin) limitMutating(next http.HandlerFunc) http.HandlerFunc {
+	a.rateOnce.Do(func() {
+		if a.rateLimiter == nil {
+			a.rateLimiter = newIPRateLimiter(a.cfg.Server.AdminRatePerMinute)
+		}
+	})
 	limiter := a.rateLimiter
-	if limiter == nil {
-		limiter = newIPRateLimiter(a.cfg.Server.AdminRatePerMinute)
-		a.rateLimiter = limiter
-	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:

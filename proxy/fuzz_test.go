@@ -17,9 +17,11 @@ func FuzzParseProxyLine(f *testing.F) {
 		"http://user:pass@1.2.3.4:8080",
 		"socks5://%75ser:p%40ss@[::1]:1080",
 		"1.2.3.4:8080:user:pass",
+		"tuic://00112233-4455-6677-8899-aabbccddeeff:secret@1.2.3.4:443?version=5#tag",
 		"trojan://pa%23ss@1.2.3.4:443?sni=example.com#tag",
 		"vless://uuid@1.2.3.4:443?security=reality&pbk=x#tag",
 		"ss://YWVzLTI1Ni1nY206c2VjcmV0@1.2.3.4:8388#tag",
+		"hy2://secret@1.2.3.4:443?insecure=1#tag",
 		"[::1]:1080:u:p",
 		"",
 		":",
@@ -95,6 +97,9 @@ func FuzzExtractShareLinks(f *testing.F) {
 		"vless://uuid@[::1]:443?type=grpc#tag",
 		"vless://uuid@1.2.3.4:99999",
 		"ss://YWVzLTI1Ni1nY206c2VjcmV0@1.2.3.4:8388#tag",
+		"hy2://secret@1.2.3.4:443?insecure=1#tag",
+		"hysteria2://secret@[::1]:443?sni=example.com",
+		"tuic://00112233-4455-6677-8899-aabbccddeeff:secret@1.2.3.4:443?version=5&alpn=h3",
 		"ss://MjAyMi1ibGFrZTMtYWVzLTI1Ni1nY206QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9@[::1]:8388",
 		"",
 		"//",
@@ -103,7 +108,7 @@ func FuzzExtractShareLinks(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, token string) {
-		for _, parse := range []func(string) (Candidate, bool){parseTrojanURL, parseVLESSURL, parseSSURL} {
+		for _, parse := range []func(string) (Candidate, bool){parseTrojanURL, parseVLESSURL, parseSSURL, parseHysteria2URL, parseTUICURL} {
 			c, ok := parse(token)
 			if !ok {
 				if c != (Candidate{}) {
@@ -111,10 +116,12 @@ func FuzzExtractShareLinks(f *testing.F) {
 				}
 				continue
 			}
-			if c.Port < 1 || c.Port > 65535 || c.Host == "" || !c.HasCredentials() {
+			if c.Port < 1 || c.Port > 65535 || c.Host == "" ||
+				(!c.HasCredentials() && c.Schema != hy2Schema) { // Hysteria2 allows no-auth
 				t.Fatal("accepted share link without a valid endpoint and credential")
 			}
-			if c.key() != c.key() || c.key() == "" {
+			key := c.key()
+			if key != c.key() || key == "" {
 				t.Fatal("share link produced an unstable identity")
 			}
 		}

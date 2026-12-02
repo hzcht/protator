@@ -87,7 +87,7 @@ func TestFrontWasteAndBlockRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.Close() })
+		t.Cleanup(func() { _ = c.Close() })
 		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 		return c
 	}
@@ -113,7 +113,7 @@ func TestFrontWasteAndBlockRules(t *testing.T) {
 	// Waste host: short-circuit body, and nothing was dialed (the bucket is
 	// empty, so any dial attempt would fail the request instead).
 	c := dial(t)
-	fmt.Fprintf(c, "GET http://tracker.example/pixel.gif HTTP/1.1\r\nHost: tracker.example\r\nConnection: close\r\n\r\n")
+	_, _ = fmt.Fprintf(c, "GET http://tracker.example/pixel.gif HTTP/1.1\r\nHost: tracker.example\r\nConnection: close\r\n\r\n")
 	if code, body := readStatus(t, c); code != http.StatusOK || !strings.Contains(body, "Waste") {
 		t.Fatalf("waste host: code=%d body=%q, want 200 Waste", code, body)
 	}
@@ -123,7 +123,7 @@ func TestFrontWasteAndBlockRules(t *testing.T) {
 	// line — EOF, not a 403. What matters is that nothing is tunneled: no
 	// "200 Connection established", no bytes at all.
 	c2 := dial(t)
-	fmt.Fprintf(c2, "CONNECT evil.example:443 HTTP/1.1\r\nHost: evil.example:443\r\n\r\n")
+	_, _ = fmt.Fprintf(c2, "CONNECT evil.example:443 HTTP/1.1\r\nHost: evil.example:443\r\n\r\n")
 	br := bufio.NewReader(c2)
 	if line, err := br.ReadString('\n'); err != io.EOF {
 		t.Fatalf("blocked CONNECT: got %q (err=%v), want EOF (closed, no tunnel)", line, err)
@@ -176,10 +176,10 @@ func TestFrontTunnelsConnectThroughUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.Close() })
+	t.Cleanup(func() { _ = c.Close() })
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 
-	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", echo, echo)
+	_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", echo, echo)
 	br := bufio.NewReader(c)
 	status, err := br.ReadString('\n')
 	if err != nil {
@@ -225,7 +225,7 @@ func startTestEchoTarget(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -233,8 +233,8 @@ func startTestEchoTarget(t *testing.T) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
-				io.Copy(c, c)
+				defer func() { _ = c.Close() }()
+				_, _ = io.Copy(c, c)
 			}(conn)
 		}
 	}()
@@ -251,7 +251,7 @@ func startTestConnectUpstream(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -259,26 +259,26 @@ func startTestConnectUpstream(t *testing.T) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				req, err := http.ReadRequest(bufio.NewReader(c))
 				if err != nil {
 					return
 				}
 				target, err := net.DialTimeout("tcp", req.Host, 2*time.Second)
 				if err != nil {
-					fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+					_, _ = fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
 					return
 				}
-				defer target.Close()
+				defer func() { _ = target.Close() }()
 				if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 					return
 				}
 				done := make(chan struct{})
 				go func() {
-					io.Copy(target, c)
+					_, _ = io.Copy(target, c)
 					close(done)
 				}()
-				io.Copy(c, target)
+				_, _ = io.Copy(c, target)
 				<-done
 			}(conn)
 		}

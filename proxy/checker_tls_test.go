@@ -166,7 +166,7 @@ func TestRankPickPrefersHonest(t *testing.T) {
 // explicit host:port passes through, "off" (any case) disables the probe.
 func TestNewCheckerParsesTLSProbeHost(t *testing.T) {
 	ipSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("9.9.9.9"))
+		_, _ = w.Write([]byte("9.9.9.9"))
 	}))
 	defer ipSrv.Close()
 

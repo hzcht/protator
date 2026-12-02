@@ -30,7 +30,7 @@ func RevalidateLoop(ctx context.Context, cfg *Config, checker *Checker, bucket *
 		case <-t.C:
 			budget := cfg.Storage.RevalidateMaxPerPass
 			if rate > 0 {
-				fit := int(rate * cfg.Storage.RevalidateInterval.Duration.Seconds() * revalidateIntervalShare)
+				fit := int(rate * cfg.Storage.RevalidateInterval.Seconds() * revalidateIntervalShare)
 				if fit < 1 {
 					fit = 1
 				}

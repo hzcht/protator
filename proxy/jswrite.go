@@ -38,9 +38,10 @@ func jsWriteCall(text string, at int) (start, end int, ok bool) {
 		c := text[i]
 		switch {
 		case inStr:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 		case c == '"':
@@ -141,9 +142,10 @@ func splitConcat(expr string) []string {
 		c := expr[i]
 		switch {
 		case inStr:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 		case c == '"':
@@ -355,9 +357,10 @@ func matchParen(s string, open int) int {
 		c := s[i]
 		switch {
 		case inStr:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 		case c == '"':
@@ -384,9 +387,10 @@ func splitArgs(s string) []string {
 		c := s[i]
 		switch {
 		case inStr:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 		case c == '"':

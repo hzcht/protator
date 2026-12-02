@@ -341,7 +341,7 @@ func (c *Collector) viaProxyPool(limit int) []*Proxy {
 			usable++
 			if len(out) < limit {
 				out = append(out, p)
-			} else if j := rand.IntN(usable); j < limit {
+			} else if j := rand.IntN(usable); j < limit { // #nosec G404 -- selection jitter, not cryptographic
 				out[j] = p
 			}
 			// Once the reservoir is full we have all the candidates the
@@ -489,6 +489,10 @@ func schemaFromURL(raw string) string {
 		return "socks5"
 	case strings.Contains(l, "socks4"), strings.Contains(l, "socks_4"):
 		return "socks4"
+	case strings.Contains(l, "hysteria2"), strings.Contains(l, "hy2"):
+		return "hy2"
+	case strings.Contains(l, "tuic"):
+		return tuicSchema
 	case strings.Contains(l, "https"):
 		return "https"
 	case strings.Contains(l, "http"):

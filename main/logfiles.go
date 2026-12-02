@@ -164,7 +164,7 @@ func (s *fileLogSink) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, f := range s.files {
-		f.Close()
+		_ = f.Close()
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func (s *fileLogSink) file(cat string) *rotatingFile {
 		s.disabled = true
 		return nil
 	}
-	if err := os.MkdirAll(s.cfg.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(s.cfg.Dir, 0o755); err != nil { // #nosec G301 -- data directory needs owner traversal; Windows ACLs apply
 		// Report once, straight to stderr: log.Printf re-enters this sink
 		// (Write → file() → s.mu) while s.mu is held — a non-reentrant
 		// self-deadlock that took down every logger in the process with it.
@@ -252,13 +252,13 @@ func (r *rotatingFile) Write(p []byte) (int, error) {
 }
 
 func (r *rotatingFile) open() error {
-	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G302 -- queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		return err
 	}
 	st, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	r.f = f
@@ -269,7 +269,7 @@ func (r *rotatingFile) open() error {
 // rotate shifts generations and reopens a fresh file. Oldest (r.path.<keep>)
 // is dropped; a missing file halfway is tolerated.
 func (r *rotatingFile) rotate() {
-	r.f.Close()
+	_ = r.f.Close()
 	r.f = nil
 	// Best-effort with a short retry: on Windows a rename fails while another
 	// handle (log viewer, tail -f, an antivirus scan) still holds the file.
@@ -315,5 +315,7 @@ func (r *rotatingFile) Close() error {
 	return nil
 }
 
-var _ io.Writer = (*fileLogSink)(nil)
-var _ io.Writer = (*rotatingFile)(nil)
+var (
+	_ io.Writer = (*fileLogSink)(nil)
+	_ io.Writer = (*rotatingFile)(nil)
+)

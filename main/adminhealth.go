@@ -182,7 +182,7 @@ func (a *admin) countersAndRates() (map[string]int64, map[string]float64, time.D
 // absent: everything here is process-wide.
 func writeMetricsText(w http.ResponseWriter, counters map[string]int64, rates map[string]float64, gauges map[string]int64) {
 	write := func(name string, v interface{}) {
-		fmt.Fprintf(w, "%s %v\n", name, v)
+		_, _ = fmt.Fprintf(w, "%s %v\n", name, v)
 	}
 	keys := make([]string, 0, len(counters))
 	for k := range counters {

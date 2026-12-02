@@ -110,7 +110,7 @@ func NewChecker(cfg *Config) (*Checker, error) {
 		db, err := geoip2.Open(cfg.Checker.GeoIPASNDBPath)
 		if err != nil {
 			if c.geoDB != nil {
-				c.geoDB.Close()
+				_ = c.geoDB.Close()
 			}
 			return nil, fmt.Errorf("open GeoIP ASN database %s: %w", cfg.Checker.GeoIPASNDBPath, err)
 		}
@@ -214,9 +214,18 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	}
 	if schema == "vless" {
 		p.SetVLESS(cand.VLESSUUID, cand.VLESSFlow, cand.VLESSSNI, cand.VLESSPbk, cand.VLESSSid, cand.VLESSSpider, cand.VLESSNoTLS)
+		p.SetVLESSFP(cand.VLESSFP)
 	}
 	if schema == "ss" {
 		p.SetSS(cand.SSMethod, cand.SSPassword)
+	}
+	if isHy2Schema(schema) {
+		p.Schema = hy2Schema
+		p.SetHy2(cand.Hy2Auth, cand.Hy2SNI, cand.Hy2Insecure)
+	}
+	if isTUICSchema(schema) {
+		p.Schema = tuicSchema
+		p.SetTUIC(cand.TUIC)
 	}
 	if cand.ProxyAuth != "" && schema != "socks4" {
 		p.SetProxyAuth(cand.ProxyAuth)
@@ -263,9 +272,13 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	// ~18 minutes. A candidate now costs at most check_budget end to end, which
 	// is also the only way a worker count means anything.
 	deadline := c.checkDeadline()
-	if err := c.preDial(cand.Host, cand.Port, c.attemptBudget(deadline)); err != nil {
-		Stats.ChecksFailed.Add(1)
-		return nil, stageErr(stagePredial, err)
+	// Hysteria2 is UDP/QUIC; a TCP pre-dial would reject every valid
+	// server. Its client performs UDP QUIC + authentication instead.
+	if !isHy2Schema(cand.Schema) && !isTUICSchema(cand.Schema) {
+		if err := c.preDial(cand.Host, cand.Port, c.attemptBudget(deadline)); err != nil {
+			Stats.ChecksFailed.Add(1)
+			return nil, stageErr(stagePredial, err)
+		}
 	}
 	if cand.Schema != "" && validSchema(cand.Schema) {
 		p, err := c.attempt(cand, cand.Schema, deadline)
@@ -368,8 +381,10 @@ func (c *Checker) Revalidate(p *Proxy) (err error) {
 	// throughput is already counted as reval_checked_total.
 	defer func() { recordCheckFail(err) }()
 	deadline := c.checkDeadline()
-	if err = c.preDial(p.Host, p.Port, c.attemptBudget(deadline)); err != nil {
-		return stageErr(stagePredial, err)
+	if !isHy2Schema(p.Schema) && !isTUICSchema(p.Schema) {
+		if err = c.preDial(p.Host, p.Port, c.attemptBudget(deadline)); err != nil {
+			return stageErr(stagePredial, err)
+		}
 	}
 	budget := c.attemptBudget(deadline)
 	if budget <= 0 {
@@ -433,7 +448,7 @@ func (c *Checker) preDial(host string, port int, budget time.Duration) error {
 		}
 		return fmt.Errorf("tcp pre-dial: %w", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 	return nil
 }
 

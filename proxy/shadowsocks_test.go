@@ -135,7 +135,7 @@ func testDialSS(t *testing.T, method, password string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	done := make(chan error, 1)
 	go func() { done <- serveSSOnce(ln, spec, master) }()
 
@@ -145,7 +145,7 @@ func testDialSS(t *testing.T, method, password string) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Write([]byte("ping")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -171,7 +171,7 @@ func serveSSOnce(ln net.Listener, spec ssSpec, master []byte) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	peek := make([]byte, spec.keyLen)
 	if _, err := io.ReadFull(conn, peek); err != nil {
 		return err

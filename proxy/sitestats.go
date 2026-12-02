@@ -72,7 +72,7 @@ func NewSiteRegistry(failLimit int, cooldown time.Duration) *SiteRegistry {
 	return &SiteRegistry{
 		stats:     make(map[string]*SiteStat),
 		alive:     make(map[string]int),
-		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+		rng:       rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- selection jitter, not cryptographic
 		failLimit: failLimit,
 		cooldown:  cooldown,
 	}
@@ -308,6 +308,9 @@ func (r *SiteRegistry) scoreLocked(s *SiteStat, epoch int64) int64 {
 // fetched, so the whole list is sorted against one stable value instead of a
 // re-rolled one.
 func unprovenScore(url string, epoch int64) int64 {
+	if epoch < 0 {
+		epoch = 0
+	}
 	return bandUnproven + int64((hashStr(url)+uint64(epoch)*2654435761)%priorityJitter)
 }
 

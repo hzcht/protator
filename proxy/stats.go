@@ -232,7 +232,7 @@ type Registry struct {
 	FailClosedWouldReject atomic.Int64
 	// ViaProxySchemaSkipped counts queue entries filtered out of the
 	// collector's via-proxy retry pool because net/http cannot route through
-	// their schema (socks4/vless/trojan).
+	// their schema (socks4/vless/trojan/ss/hy2/tuic).
 	ViaProxySchemaSkipped atomic.Int64
 	// Webhook sends of alert events (best-effort notification path).
 	WebhookSends    atomic.Int64

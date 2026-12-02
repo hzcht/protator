@@ -549,7 +549,7 @@ func (b *Bucket) Random(ctx context.Context) (*Proxy, error) {
 		b.mu.RLock()
 		n := len(b.proxies)
 		if n > 0 {
-			p := b.proxies[rand.IntN(n)]
+			p := b.proxies[rand.IntN(n)] // #nosec G404 -- selection jitter, not cryptographic
 			b.mu.RUnlock()
 			return p, nil
 		}
@@ -673,7 +673,7 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 			// The entire queue is already tried. Reuse an entry anyway:
 			// returning nothing fails the client's request outright, which is
 			// strictly worse than one more attempt at a known proxy.
-			best = b.proxies[rand.IntN(len(b.proxies))]
+			best = b.proxies[rand.IntN(len(b.proxies))] // #nosec G404 -- selection jitter, not cryptographic
 		}
 		b.mu.RUnlock()
 		return best, nil

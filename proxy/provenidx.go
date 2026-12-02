@@ -104,14 +104,14 @@ func LoadProvenIndex(path string) (map[string]provenRecord, int, error) {
 	if path == "" {
 		return nil, 0, nil
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path comes from trusted config/data roots
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, 0, nil
 		}
 		return nil, 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	out := make(map[string]provenRecord)
 	bad := 0

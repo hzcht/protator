@@ -17,10 +17,13 @@ const ipv4RE = `(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
 // and KELVIN SIGN for "k", but the rest of the pipeline (scheme dispatch,
 // URL serialization and fixed-prefix parsing) is intentionally ASCII.
 const (
-	proxySchemeRE  = `(?:[hH][tT][tT][pP][sS]?|[sS][oO][cC][kK][sS]5[hH]?|[sS][oO][cC][kK][sS]4[aA]?)`
-	trojanSchemeRE = `[tT][rR][oO][jJ][aA][nN]`
-	vlessSchemeRE  = `[vV][lL][eE][sS][sS]`
-	ssSchemeRE     = `[sS][sS]`
+	proxySchemeRE     = `(?:[hH][tT][tT][pP][sS]?|[sS][oO][cC][kK][sS]5[hH]?|[sS][oO][cC][kK][sS]4[aA]?)`
+	trojanSchemeRE    = `[tT][rR][oO][jJ][aA][nN]`
+	vlessSchemeRE     = `[vV][lL][eE][sS][sS]`
+	ssSchemeRE        = `[sS][sS]`
+	hy2SchemeRE       = `[hH][yY]2`
+	hysteria2SchemeRE = `[hH][yY][sS][tT][eE][rR][iI][aA]2`
+	tuicSchemeRE      = `[tT][uU][iI][cC]`
 )
 
 // Universal patterns always applied by the extractor (in this order).
@@ -68,6 +71,11 @@ var (
 	// fixed shape; parseSSURL decodes and validates it. ssr:// (the old
 	// ShadowsocksR scheme) does not match: the colon must follow "ss".
 	reSSURL = regexp.MustCompile(`\b` + ssSchemeRE + `://[^\s"'<>]{1,1000}`)
+
+	// Hysteria2 share links: hy2:// and hysteria2:// are both accepted.
+	reHy2URL       = regexp.MustCompile(`\b` + hy2SchemeRE + `://[^\s"'<>]{1,1000}`)
+	reHysteria2URL = regexp.MustCompile(`\b` + hysteria2SchemeRE + `://[^\s"'<>]{1,1000}`)
+	reTUICURL      = regexp.MustCompile(`\b` + tuicSchemeRE + `://[^\s"'<>]{1,1000}`)
 )
 
 // sitePass is one compiled line of regexp.txt together with the facts
@@ -215,6 +223,30 @@ func (e *Extractor) extract(text string) []Candidate {
 	if containsFoldASCII(text, "ss://") {
 		for _, loc := range reSSURL.FindAllStringIndex(text, -1) {
 			if c, ok := parseSSURL(text[loc[0]:loc[1]]); ok {
+				emit(c)
+			}
+			blank(loc[0], loc[1])
+		}
+	}
+	if containsFoldASCII(text, "hy2://") {
+		for _, loc := range reHy2URL.FindAllStringIndex(text, -1) {
+			if c, ok := parseHysteria2URL(text[loc[0]:loc[1]]); ok {
+				emit(c)
+			}
+			blank(loc[0], loc[1])
+		}
+	}
+	if containsFoldASCII(text, "hysteria2://") {
+		for _, loc := range reHysteria2URL.FindAllStringIndex(text, -1) {
+			if c, ok := parseHysteria2URL(text[loc[0]:loc[1]]); ok {
+				emit(c)
+			}
+			blank(loc[0], loc[1])
+		}
+	}
+	if containsFoldASCII(text, "tuic://") {
+		for _, loc := range reTUICURL.FindAllStringIndex(text, -1) {
+			if c, ok := parseTUICURL(text[loc[0]:loc[1]]); ok {
 				emit(c)
 			}
 			blank(loc[0], loc[1])

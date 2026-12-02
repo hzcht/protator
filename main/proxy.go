@@ -128,6 +128,9 @@ func main() {
 	// Same for the good-proxy audit: its buffer only reaches disk past 4 KB,
 	// so the tail — exactly the newly-found set — was lost on every exit.
 	defer proxy.CloseGoodWriters()
+	// Cached QUIC clients for Hysteria2/TUIC must not outlive the process
+	// (their idle timers would otherwise keep reconnecting during shutdown).
+	defer proxy.CloseProtocolClients()
 
 	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
 	collector, wakeCollector := startCollector(ctx, cfg, bucket, candidates)
@@ -201,7 +204,7 @@ func checkConfig(cfg *proxy.Config) error {
 	if _, err := proxy.LoadTests(cfg.Checker.TestsFile); err != nil {
 		return fmt.Errorf("checkers %s: %w", cfg.Checker.TestsFile, err)
 	}
-	if err := os.MkdirAll(cfg.Logging.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.Logging.Dir, 0o755); err != nil { // #nosec G301 -- data directory needs owner traversal; Windows ACLs apply
 		return fmt.Errorf("log dir %s: %w", cfg.Logging.Dir, err)
 	}
 	// A typo'd GeoIP path otherwise fails much later, inside the checker

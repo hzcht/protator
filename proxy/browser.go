@@ -34,7 +34,7 @@ func (b *browserPool) text(ctx context.Context, url string) (string, error) {
 	defer b.mu.Unlock()
 
 	b.once.Do(func() {
-		playwright.Install()
+		_ = playwright.Install()
 		pw, err := playwright.Run()
 		if err != nil {
 			b.err = err
@@ -45,7 +45,7 @@ func (b *browserPool) text(ctx context.Context, url string) (string, error) {
 			Args:     []string{"--disable-blink-features=AutomationControlled"},
 		})
 		if err != nil {
-			pw.Stop()
+			_ = pw.Stop()
 			b.err = err
 			return
 		}
@@ -64,13 +64,13 @@ func (b *browserPool) text(ctx context.Context, url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer bctx.Close()
+	defer func() { _ = bctx.Close() }()
 
 	page, err := bctx.NewPage()
 	if err != nil {
 		return "", err
 	}
-	defer page.Close()
+	defer func() { _ = page.Close() }()
 
 	ctx2, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()

@@ -108,12 +108,12 @@ func TestPoolLinePreservesCredentials(t *testing.T) {
 
 	// The vless/trojan form must survive the same path (Batch re-emits
 	// whatever parsePoolLine produced, so this covers the pool re-probe).
-	v := Candidate{Host: "5.6.7.8", Port: 443, Schema: "vless", VLESSUUID: "uuid-here"}
+	v := Candidate{Host: "5.6.7.8", Port: 443, Schema: "vless", VLESSUUID: "d342d11e-d424-4583-b36e-524ab1f0afa4"}
 	pl, ok = parsePoolLine(candidateLine(v))
 	if !ok {
 		t.Fatal("vless line failed to parse")
 	}
-	if pl.cand.VLESSUUID != "uuid-here" {
+	if pl.cand.VLESSUUID != "d342d11e-d424-4583-b36e-524ab1f0afa4" {
 		t.Fatalf("pool round trip lost the vless uuid: %+v", pl.cand)
 	}
 }
@@ -127,7 +127,7 @@ func startAuthConnectProxy(t *testing.T, user, pass string) (addr string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
 	go func() {
 		for {
@@ -136,7 +136,7 @@ func startAuthConnectProxy(t *testing.T, user, pass string) (addr string) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				br := bufio.NewReader(c)
 				line, err := br.ReadString('\n')
 				if err != nil {
@@ -159,11 +159,11 @@ func startAuthConnectProxy(t *testing.T, user, pass string) (addr string) {
 					}
 				}
 				if auth != want {
-					io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
 					return
 				}
-				io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
-				io.Copy(c, c) // echo whatever the client sends over the tunnel
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+				_, _ = io.Copy(c, c) // echo whatever the client sends over the tunnel
 			}(c)
 		}
 	}()
@@ -180,10 +180,10 @@ func TestDialProxySendsBasicAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentialed CONNECT failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// The tunnel is live: the echo proves bytes flow both ways.
 	msg := []byte("ping")
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := conn.Write(msg); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func startForwardAuthConnectProxy(t *testing.T, user, pass, target string) (addr
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
 	go func() {
 		for {
@@ -228,7 +228,7 @@ func startForwardAuthConnectProxy(t *testing.T, user, pass, target string) (addr
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				br := bufio.NewReader(c)
 				line, err := br.ReadString('\n')
 				if err != nil {
@@ -251,18 +251,18 @@ func startForwardAuthConnectProxy(t *testing.T, user, pass, target string) (addr
 					}
 				}
 				if auth != want {
-					io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
 					return
 				}
 				up, err := net.DialTimeout("tcp", target, 5*time.Second)
 				if err != nil {
-					io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+					_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
 					return
 				}
-				defer up.Close()
-				io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
-				go io.Copy(up, br)
-				io.Copy(c, up)
+				defer func() { _ = up.Close() }()
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+				go func() { _, _ = io.Copy(up, br) }()
+				_, _ = io.Copy(c, up)
 			}(c)
 		}
 	}()
@@ -278,7 +278,7 @@ func TestCheckerProbeBranchCarriesCredentials(t *testing.T) {
 	// One TLS server plays both self-IP service and content test: its body
 	// contains a foreign IP and the expected template.
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("your ip is 5.6.7.8, Example Domain"))
+		_, _ = w.Write([]byte("your ip is 5.6.7.8, Example Domain"))
 	}))
 	defer svc.Close()
 
@@ -359,7 +359,7 @@ func startAuthSocks5Server(t *testing.T, user, pass string) (addr string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -367,8 +367,8 @@ func startAuthSocks5Server(t *testing.T, user, pass string) (addr string) {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(5 * time.Second))
+				defer func() { _ = c.Close() }()
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 				hdr := make([]byte, 2)
 				if _, err := io.ReadFull(c, hdr); err != nil || hdr[0] != 5 {
 					return
@@ -384,10 +384,10 @@ func startAuthSocks5Server(t *testing.T, user, pass string) (addr string) {
 					}
 				}
 				if !hasAuth {
-					c.Write([]byte{5, 0xFF})
+					_, _ = c.Write([]byte{5, 0xFF})
 					return
 				}
-				c.Write([]byte{5, 2}) // username/password subnegotiation
+				_, _ = c.Write([]byte{5, 2}) // username/password subnegotiation
 				aver := make([]byte, 2)
 				if _, err := io.ReadFull(c, aver); err != nil || aver[0] != 1 {
 					return
@@ -406,10 +406,10 @@ func startAuthSocks5Server(t *testing.T, user, pass string) (addr string) {
 					return
 				}
 				if string(uname) != user || string(passwd) != pass {
-					c.Write([]byte{1, 1}) // auth failure
+					_, _ = c.Write([]byte{1, 1}) // auth failure
 					return
 				}
-				c.Write([]byte{1, 0}) // auth ok
+				_, _ = c.Write([]byte{1, 0}) // auth ok
 				req := make([]byte, 4)
 				if _, err := io.ReadFull(c, req); err != nil || req[1] != 1 {
 					return
@@ -419,8 +419,8 @@ func startAuthSocks5Server(t *testing.T, user, pass string) (addr string) {
 					return
 				}
 				_ = target
-				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
-				io.Copy(c, c)
+				_, _ = c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				_, _ = io.Copy(c, c)
 			}(c)
 		}
 	}()
@@ -460,9 +460,9 @@ func TestSocks5UpstreamUsernamePasswordAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentialed socks5 dial failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	msg := []byte("pong")
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := conn.Write(msg); err != nil {
 		t.Fatal(err)
 	}
@@ -526,11 +526,11 @@ func TestSeedCandidateCarriesCredentials(t *testing.T) {
 	if tc.TrojanPassword != "s3cret" {
 		t.Fatalf("seed candidate lost the trojan password: %+v", tc)
 	}
-	vp, err := ParseProxyLine("vless://uuid@10.1.2.5:443")
+	vp, err := ParseProxyLine("vless://d342d11e-d424-4583-b36e-524ab1f0afa4@10.1.2.5:443")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vc := candidateFromProxy(vp, ""); vc.VLESSUUID != "uuid" {
+	if vc := candidateFromProxy(vp, ""); vc.VLESSUUID != "d342d11e-d424-4583-b36e-524ab1f0afa4" {
 		t.Fatalf("seed candidate lost the vless uuid: %+v", vc)
 	}
 }

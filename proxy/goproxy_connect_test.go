@@ -44,7 +44,7 @@ func TestGoproxyRealTLSThumbtack(t *testing.T) {
 	var hits int64
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		w.Write([]byte("secure-ok"))
+		_, _ = w.Write([]byte("secure-ok"))
 	}))
 	defer tlsSrv.Close()
 
@@ -65,9 +65,9 @@ func TestGoproxyRealTLSThumbtack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	br := bufio.NewReader(conn)
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 
 	if _, err := io.WriteString(conn, "CONNECT "+targetHost+" HTTP/1.1\r\nHost: "+targetHost+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestGoproxyRealTLSThumbtack(t *testing.T) {
 	if err := client.Handshake(); err != nil {
 		t.Fatalf("TLS handshake: %v", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	if _, err := io.WriteString(client, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); err != nil {
 		t.Fatal(err)
@@ -126,8 +126,8 @@ type tcpSide struct {
 	}
 }
 
-func (c tcpSide) Read(p []byte) (int, error)  { return c.rw.Reader.Read(p) }
-func (c tcpSide) Write(p []byte) (int, error) { return c.rw.Writer.Write(p) }
+func (c tcpSide) Read(p []byte) (int, error)  { return c.rw.Read(p) }
+func (c tcpSide) Write(p []byte) (int, error) { return c.rw.Write(p) }
 func (c tcpSide) Close() error {
 	if cc, ok := c.rw.Writer.(net.Conn); ok {
 		return cc.Close()

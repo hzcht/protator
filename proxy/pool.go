@@ -113,7 +113,7 @@ func NewCandidatePool(path string, maxBytes int64, maxCount int) *CandidatePool 
 	// silent failure there means the pool stops growing on disk with no clue
 	// anywhere in the output.
 	if path != "" {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G304,G302 -- path comes from trusted config/data roots; queue/log files need owner read-write; Windows ACLs apply
 		if err != nil {
 			Stats.PoolWriteFailures.Add(1)
 			log.Printf("pool: open %s for append: %v (falling back to per-line appends)", path, err)
@@ -398,10 +398,10 @@ func renderPoolLines(lines []string) []byte {
 // can be renamed. Callers hold mu.
 func (cp *CandidatePool) detachFileLocked() {
 	if cp.writer != nil {
-		cp.writer.Flush()
+		_ = cp.writer.Flush()
 	}
 	if cp.file != nil {
-		cp.file.Close()
+		_ = cp.file.Close()
 		cp.file, cp.writer = nil, nil
 	}
 }
@@ -413,7 +413,7 @@ func (cp *CandidatePool) attachFileLocked() {
 	if cp.path == "" {
 		return
 	}
-	f, err := os.OpenFile(cp.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(cp.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G302 -- queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		Stats.PoolWriteFailures.Add(1)
 		log.Printf("pool: reopen %s for append: %v (falling back to per-line appends)", cp.path, err)
@@ -652,13 +652,13 @@ func appendPoolLine(path, line string) {
 	if path == "" {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G304,G302 -- path comes from trusted config/data roots; queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		Stats.PoolWriteFailures.Add(1)
 		log.Printf("pool: open %s for append: %v (candidates are not being persisted)", path, err)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := f.WriteString(line + "\n"); err != nil {
 		Stats.PoolWriteFailures.Add(1)
 		log.Printf("pool: write %s: %v", path, err)
@@ -673,11 +673,11 @@ func appendPoolLines(path string, lines []string) error {
 	if path == "" || len(lines) == 0 {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644) // #nosec G304,G302 -- path comes from trusted config/data roots; queue/log files need owner read-write; Windows ACLs apply
 	if err != nil {
 		return fmt.Errorf("open %s for append: %w (%d candidates are not being persisted)", path, err, len(lines))
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	for _, l := range lines {
 		if _, err := f.WriteString(l + "\n"); err != nil {
 			return fmt.Errorf("write %s: %w", path, err)

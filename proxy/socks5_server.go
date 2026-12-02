@@ -54,7 +54,7 @@ func (s *Socks5Server) ListenAndServe(ctx context.Context) error {
 	s.ln = ln
 	s.mu.Unlock()
 	defer func() {
-		ln.Close()
+		_ = ln.Close()
 		s.mu.Lock()
 		s.ln = nil
 		s.mu.Unlock()
@@ -115,7 +115,7 @@ func (s *Socks5Server) closed() bool {
 }
 
 func (s *Socks5Server) handle(conn net.Conn) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(s.dialTO)); err != nil {
 		return
 	}
@@ -133,7 +133,7 @@ func (s *Socks5Server) handle(conn net.Conn) {
 		return
 	}
 	if !containsByte(methods, 0x00) {
-		conn.Write([]byte{0x05, 0xFF}) // no acceptable methods
+		_, _ = conn.Write([]byte{0x05, 0xFF}) // no acceptable methods
 		return
 	}
 	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil { // no auth
@@ -199,13 +199,13 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	// per session forever (the picker reads it as load) and leaves the socket
 	// to the finalizer. The CONNECT front closes its upstream for exactly this
 	// reason; the SOCKS path used to forget.
-	defer up.Close()
+	defer func() { _ = up.Close() }()
 
 	// bnd.addr 0.0.0.0:0 is acceptable to most clients
 	reply := []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
 	_ = conn.SetWriteDeadline(time.Now().Add(s.dialTO))
 	if _, err := conn.Write(reply); err != nil {
-		up.Close()
+		_ = up.Close()
 		return
 	}
 	// The tunnel owns its own deadlines now: relayCount sets the idle read
@@ -292,7 +292,7 @@ func readTarget(conn net.Conn, atyp byte) (string, error) {
 }
 
 func (s *Socks5Server) reply(conn net.Conn, code byte) {
-	conn.Write([]byte{0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+	_, _ = conn.Write([]byte{0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 }
 
 func containsByte(b []byte, v byte) bool {
@@ -370,14 +370,15 @@ func pipe(dst, src net.Conn, idle time.Duration) int64 {
 
 var socksBufPool = sync.Pool{
 	New: func() interface{} {
-		return make([]byte, 32<<10)
+		buf := make([]byte, 32<<10)
+		return &buf
 	},
 }
 
 func getSocksBuf() []byte {
-	return socksBufPool.Get().([]byte)
+	return *socksBufPool.Get().(*[]byte)
 }
 
 func putSocksBuf(buf []byte) {
-	socksBufPool.Put(buf)
+	socksBufPool.Put(&buf)
 }

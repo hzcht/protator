@@ -285,7 +285,7 @@ func closedPort(t *testing.T) int {
 		t.Fatal(err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	_ = ln.Close()
 	return port
 }
 
@@ -302,12 +302,12 @@ func TestPreDialRefused(t *testing.T) {
 
 func TestIPThroughRace(t *testing.T) {
 	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("1.2.3.4"))
+		_, _ = w.Write([]byte("1.2.3.4"))
 	}))
 	defer fast.Close()
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
-		w.Write([]byte("5.6.7.8"))
+		_, _ = w.Write([]byte("5.6.7.8"))
 	}))
 	defer slow.Close()
 
@@ -332,7 +332,7 @@ func TestIPThroughRace(t *testing.T) {
 
 func TestIPThroughTransparent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("9.9.9.9"))
+		_, _ = w.Write([]byte("9.9.9.9"))
 	}))
 	defer srv.Close()
 	c := testChecker([]string{srv.URL}, "9.9.9.9")
@@ -345,12 +345,12 @@ func TestIPThroughTransparent(t *testing.T) {
 
 func TestContentPassRace(t *testing.T) {
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("Example Domain"))
+		_, _ = w.Write([]byte("Example Domain"))
 	}))
 	defer good.Close()
 	slowBad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond)
-		w.Write([]byte("nothing here"))
+		_, _ = w.Write([]byte("nothing here"))
 	}))
 	defer slowBad.Close()
 

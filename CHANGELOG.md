@@ -8,8 +8,54 @@ nobody can find.
 
 ## [Unreleased]
 
+### Fixed
+
+- **VLESS wire compatibility.** Corrected the request field order (addons
+  before the command, port before the address) and copied the REALITY token
+  into `hello.Raw[39:71]`, which uTLS actually sends. The previous code wrote
+  a header no Xray server could parse and left the REALITY token off the wire.
+- **Vision framing and splice.** Replaced the hand-written Vision state
+  machine with `sing-vmess`; the old code kept framing after
+  `commandPaddingEnd` and could not handle `commandPaddingDirect`.
+- **Hysteria2/TUIC connection reuse.** Cached QUIC clients are shared across
+  streams and released on shutdown, half-close is forwarded when supported,
+  Hysteria2 DNS honours the dial context, and the UDP factory tracks every
+  socket. Tests use IPv6 loopback under WSL to avoid the kernel's malformed
+  IPv4 IP_TOS cmsg.
+- **Vendored Hysteria2 core.** `third_party/hysteria` pins v2.14.0 with the
+  advisory length limits; the root `go.mod` replaces the upstream module so
+  `govulncheck` audits the built source and no longer flags `GO-2026-5288`.
+
 ### Added
 
+- **VLESS REALITY + VLESS-Vision.** REALITY uses `github.com/metacubex/utls`
+  TLS 1.3: X25519 key share, HKDF-SHA256 `REALITY`, AES-GCM session ID and
+  Ed25519 `HMAC-SHA512` certificate verification. The data plane (request
+  header, response, `xtls-rprx-vision` padding, `commandPaddingDirect` and
+  direct splice) now uses `github.com/sagernet/sing-vmess/vless`; build Vision
+  with `-tags with_utls`. The header order is Xray's (addons before command,
+  port before address). Invalid UUID/flow/pbk/sid/fp/type/security
+  combinations are rejected during extraction. Raw `spider` bytes are no
+  longer appended.
+- **TUIC v5 support.** `tuic://uuid:password@host:port` share links are parsed,
+  validated, served and persisted end to end (`proxy/tuic.go`,
+  `proxy/tuic_dial.go`) using `github.com/sagernet/sing-quic/tuic`.
+  UDP/QUIC + TLS keying-material authentication, `version=5`, `sni`, `alpn`,
+  `insecure`, `congestion_control=cubic|new_reno|bbr`, `udp_relay_mode`,
+  `zero_rtt`, and `heartbeat` are supported for ordinary TCP targets; UDP relay
+  is not exposed. Canonical `tuic://` persistence round-trips all metadata,
+  credentials join identity, and checker TCP pre-dial is skipped. Export
+  accepts `schema=tuic`. Unit, fuzz, cancellation, concurrent stress, and
+  local real TUIC v5 server end-to-end tests cover it. Real `Argh94`
+  `Tuic.txt` validation: 8/9 parse; one malformed source link is rejected.
+- **Hysteria2 support.** `hy2://` and `hysteria2://` share links are parsed,
+  validated, served and persisted end to end (`proxy/hysteria2.go`) using
+  `github.com/apernet/hysteria/core/v2`. Supports UDP/QUIC + HTTP/3 auth,
+  `auth`, `sni`/`peer`, `insecure`, no-auth servers, and per-stream TCP
+  targets. Salamander obfuscation, port hopping, `pinSHA256`, and UDP relay
+  are rejected. The checker skips TCP pre-dial for UDP-only Hysteria2 servers;
+  export accepts `schema=hy2`. Unit, checker, concurrent stress, and local
+  end-to-end tests (raw TCP, HTTP transport, checker) cover it.
 - **Shadowsocks support.** `ss://` share links are parsed, validated, served
   and persisted end to end. Both the 2017 AEAD methods (`aes-128-gcm`,
   `aes-256-gcm`, `chacha20-ietf-poly1305`) and SIP022

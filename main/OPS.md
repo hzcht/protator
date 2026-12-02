@@ -765,3 +765,10 @@ A. `require_stable_exit` режет прокси, у которых IP прыг�
 
 *Документ поддерживается вручную; если нашёл расхождение с реальным
 поведением — править, пока не сгорел.*
+
+## 2026-12-02: VLESS Vision build tag
+
+VLESS `xtls-rprx-vision` requires a build with `-tags with_utls`.
+Without the tag the dialer rejects Vision with an explicit error; VLESS/REALITY
+without Vision still works. Hysteria2 upstream is vendored in `third_party/hysteria`
+with a `go.mod` replace so govulncheck audits the built source.

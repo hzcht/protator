@@ -82,7 +82,7 @@ func TestCandidatePoolKeepsSource(t *testing.T) {
 
 	// A legacy line without the suffix parses as before and yields no source.
 	legacy := filepath.Join(t.TempDir(), "legacy.lst")
-	os.WriteFile(legacy, []byte("6.6.6.6:3128\n"), 0o644)
+	_ = os.WriteFile(legacy, []byte("6.6.6.6:3128\n"), 0o644)
 	cp3 := NewCandidatePool(legacy, 0, 0)
 	t.Cleanup(func() { cp3.Close() })
 	b = cp3.Batch(1)
@@ -123,7 +123,7 @@ func TestCandidatePoolReloads(t *testing.T) {
 
 func TestCandidatePoolIgnoresGarbageLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "candidates.lst")
-	os.WriteFile(path, []byte("not a proxy line\n1.1.1.1:80\nsocks5://2.2.2.2:1080\n"), 0o644)
+	_ = os.WriteFile(path, []byte("not a proxy line\n1.1.1.1:80\nsocks5://2.2.2.2:1080\n"), 0o644)
 	cp := NewCandidatePool(path, 0, 0)
 	t.Cleanup(func() { cp.Close() })
 	if cp.Len() != 2 {
@@ -197,7 +197,7 @@ func TestCandidatePoolTrimsOversizedFile(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		fmt.Fprintf(&buf, "10.8.8.8:%d\n", 1000+i)
 	}
-	os.WriteFile(path, []byte(buf.String()), 0o644)
+	_ = os.WriteFile(path, []byte(buf.String()), 0o644)
 
 	cp := NewCandidatePool(path, 1<<20, 10)
 	t.Cleanup(func() { cp.Close() })

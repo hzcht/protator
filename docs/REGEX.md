@@ -19,6 +19,8 @@ always run first:
 | whole-body base64 | padded or unpadded; see below |
 | `trojan://` / `vless://` share links | `proxy/extract_share.go`; raw TCP only, credentials carried end to end |
 | `ss://` share links | `proxy/shadowsocks.go`; SIP002 and legacy forms, AEAD 2017/2022 TCP only |
+| `hy2://` / `hysteria2://` share links | `proxy/hysteria2.go`; UDP/QUIC + HTTP/3 auth, `auth`/`sni`/`peer`/`insecure`, no-auth; Salamander/port-hopping/pinSHA256 rejected |
+| `tuic://uuid:password@ip:port` share links | `proxy/tuic.go`; TUIC v5 UDP/QUIC, `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay not exposed |
 
 The bare credential form is deliberately best-effort. Its userinfo class has no
 leading boundary and permits hyphens, so a token glued to prose

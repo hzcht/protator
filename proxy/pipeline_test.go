@@ -26,7 +26,7 @@ func startTestConnectProxy(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -43,7 +43,7 @@ func handleTestConnect(client net.Conn) {
 	br := bufio.NewReader(client)
 	line, err := br.ReadString('\n')
 	if err != nil {
-		client.Close()
+		_ = client.Close()
 		return
 	}
 	for {
@@ -54,22 +54,22 @@ func handleTestConnect(client net.Conn) {
 	}
 	parts := strings.SplitN(strings.TrimSpace(line), " ", 3)
 	if len(parts) != 3 || strings.ToUpper(parts[0]) != "CONNECT" {
-		client.Close()
+		_ = client.Close()
 		return
 	}
 	up, err := net.DialTimeout("tcp", parts[1], 5*time.Second)
 	if err != nil {
-		client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
-		client.Close()
+		_, _ = client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+		_ = client.Close()
 		return
 	}
-	defer up.Close()
-	defer client.Close()
+	defer func() { _ = up.Close() }()
+	defer func() { _ = client.Close() }()
 	if _, err := client.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
 		return
 	}
-	go io.Copy(up, br)
-	io.Copy(client, up)
+	go func() { _, _ = io.Copy(up, br) }()
+	_, _ = io.Copy(client, up)
 }
 
 // TestPipelineSiteToQueue verifies the whole chain: a scraped list page
@@ -82,14 +82,14 @@ func TestPipelineSiteToQueue(t *testing.T) {
 	// One TLS server plays both self-IP service and content test: its body
 	// contains a foreign IP and the expected template.
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("your ip is 5.6.7.8, Example Domain"))
+		_, _ = w.Write([]byte("your ip is 5.6.7.8, Example Domain"))
 	}))
 	defer svc.Close()
 
 	// List page advertising the test proxy.
 	list := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte("proxies:\nhttp://127.0.0.1:" + proxyPort + "\n"))
+		_, _ = w.Write([]byte("proxies:\nhttp://127.0.0.1:" + proxyPort + "\n"))
 	}))
 	defer list.Close()
 
@@ -332,8 +332,8 @@ func TestSeedMergesQueueAndAudit(t *testing.T) {
 	dir := t.TempDir()
 	q := filepath.Join(dir, "proxy.lst")
 	g := filepath.Join(dir, "good.log")
-	os.WriteFile(q, []byte("http://1.1.1.1:80\nhttp://2.2.2.2:80\n"), 0o644)
-	os.WriteFile(g, []byte("http://2.2.2.2:80\nsocks5://3.3.3.3:1080\n"), 0o644)
+	_ = os.WriteFile(q, []byte("http://1.1.1.1:80\nhttp://2.2.2.2:80\n"), 0o644)
+	_ = os.WriteFile(g, []byte("http://2.2.2.2:80\nsocks5://3.3.3.3:1080\n"), 0o644)
 
 	b := NewBucket(100)
 	if n := b.Seed(ReadQueue(q)); n != 2 {
@@ -355,7 +355,7 @@ func TestReadQueueLastCap(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		lines = append(lines, "http://10.1.0."+strconv.Itoa(i)+":80")
 	}
-	os.WriteFile(f, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	_ = os.WriteFile(f, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	got := ReadQueueLast(f, 3)
 	if len(got) != 3 {
 		t.Fatalf("capped read = %d", len(got))
@@ -376,7 +376,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	directDead := "http://" + ln.Addr().String()
-	ln.Close()
+	_ = ln.Close()
 
 	// The collector fetches through a plain forward proxy (absolute-form GET),
 	// so the fake upstreams must speak that protocol, not CONNECT.
@@ -385,7 +385,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { ln.Close() })
+		t.Cleanup(func() { _ = ln.Close() })
 		go func() {
 			for {
 				client, err := ln.Accept()
@@ -393,7 +393,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 					return
 				}
 				go func(c net.Conn) {
-					defer c.Close()
+					defer func() { _ = c.Close() }()
 					br := bufio.NewReader(c)
 					var req []byte
 					for {
@@ -410,14 +410,14 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 					if err != nil {
 						return
 					}
-					defer up.Close()
+					defer func() { _ = up.Close() }()
 					// httptest accepts absolute-form request lines; relay the
 					// proxy-form request verbatim, then pipe both ways.
 					if _, err := up.Write(req); err != nil {
 						return
 					}
-					go io.Copy(up, br)
-					io.Copy(c, up)
+					go func() { _, _ = io.Copy(up, br) }()
+					_, _ = io.Copy(c, up)
 				}(client)
 			}
 		}()
@@ -436,7 +436,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 	t.Run("healthy via proxy recovers and clears", func(t *testing.T) {
 		goodList := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/plain")
-			w.Write([]byte("http://10.9.0.1:3128\nhttp://10.9.0.2:8080\n"))
+			_, _ = w.Write([]byte("http://10.9.0.1:3128\nhttp://10.9.0.2:8080\n"))
 		}))
 		defer goodList.Close()
 		p := mustProxy(t, "http://"+fwdTo(goodList.Listener.Addr().String()))
@@ -465,7 +465,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 	t.Run("device junk proxy charged and evicted", func(t *testing.T) {
 		junkSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte("Bad Request"))
+			_, _ = w.Write([]byte("Bad Request"))
 		}))
 		defer junkSrv.Close()
 		p := mustProxy(t, "http://"+fwdTo(junkSrv.Listener.Addr().String()))
@@ -535,6 +535,7 @@ func TestCollectorViaProxyChargesFaults(t *testing.T) {
 		}
 	})
 }
+
 func TestCollectorsRunInParallel(t *testing.T) {
 	const n = 6
 	var sites []string
@@ -542,7 +543,7 @@ func TestCollectorsRunInParallel(t *testing.T) {
 		i := i
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(300 * time.Millisecond)
-			w.Write([]byte("10.2.0." + strconv.Itoa(i+1) + ":8080\n"))
+			_, _ = w.Write([]byte("10.2.0." + strconv.Itoa(i+1) + ":8080\n"))
 		}))
 		defer srv.Close()
 		sites = append(sites, srv.URL)

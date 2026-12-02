@@ -23,7 +23,7 @@ func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, cand
 	lastTick := time.Now()
 	estThroughput := 10.0 // fallback for the first tick
 
-	intervalSec := cfg.Collector.PoolRetryInterval.Duration.Seconds()
+	intervalSec := cfg.Collector.PoolRetryInterval.Seconds()
 	// Target: use 70% of checker capacity for re-probe, rest for collector
 	targetFraction := 0.7
 

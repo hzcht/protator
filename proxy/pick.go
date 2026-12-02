@@ -213,7 +213,7 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 	var best *Proxy
 	var bestFresh, bestHonest, bestFails, bestLat, bestLoad int64
 	for i := 0; i < probes; i++ {
-		p := pool[rand.IntN(n)]
+		p := pool[rand.IntN(n)] // #nosec G404 -- selection jitter, not cryptographic
 		// Both guards are folded behind their own precondition: an empty skip
 		// map is the common case (the first pick of a request has no failover
 		// history yet), and hashing p.Key() for a lookup that cannot reject

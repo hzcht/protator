@@ -65,8 +65,10 @@ type admin struct {
 
 	// rateLimiter bounds mutating requests per client IP. Created lazily from
 	// server.admin_rate_per_minute so tests that build an admin literal keep
-	// working without a config.
+	// working without a config. rateOnce publishes the lazy value; routes()
+	// may be built from more than one goroutine in tests.
 	rateLimiter *ipRateLimiter
+	rateOnce    sync.Once
 
 	// sitesMu serializes the editor's read-modify-write. Two POSTs racing on
 	// the same file would both read the old list and the second save would

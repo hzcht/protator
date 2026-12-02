@@ -172,15 +172,15 @@ func RevalidateSeeded(ctx context.Context, candidates chan<- Candidate, snap []*
 	if rate > 1000 {
 		rate = 1000
 	}
-	if maxSeeds > 0 && len(snap) > maxSeeds {
-		snap = snap[:maxSeeds]
-	}
 	if maxSeeds <= 0 {
 		// The documented contract ("0 = 5000") mirrors revalidate_seed_rate:
 		// an absent key or an explicit 0 must not mean "no cap", or the full
-		// 65k seed dump floods the checker — exactly the starvation this cap
+		// 65k seed dump floods the checker - exactly the starvation this cap
 		// exists to prevent.
 		maxSeeds = 5000
+	}
+	if len(snap) > maxSeeds {
+		snap = snap[:maxSeeds]
 	}
 	interval := time.Second / time.Duration(rate)
 	t := time.NewTicker(interval)

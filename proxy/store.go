@@ -291,11 +291,11 @@ func readLinesTail(path string, maxLines int) ([]string, error) {
 	if maxLines <= 0 {
 		return readLines(path)
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path comes from trusted config/data roots
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	ring := make([]string, maxLines)
 	n, next := 0, 0
 	sc := bufio.NewScanner(f)
@@ -328,11 +328,11 @@ func readLinesTail(path string, maxLines int) ([]string, error) {
 // countLines counts non-empty lines without retaining them (the audit file is
 // the one input that can be large on disk but must not be large in memory).
 func countLines(path string) int64 {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path comes from trusted config/data roots
 	if err != nil {
 		return 0
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	var n int64
@@ -348,11 +348,11 @@ func countLines(path string) int64 {
 }
 
 func readLines(path string) ([]string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path comes from trusted config/data roots
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var lines []string
 	sc := bufio.NewScanner(f)
 	// A 64 KB starting window, grown on demand. Every line read here is a

@@ -5,19 +5,12 @@
 // random, so this exists only as a stub. Do not grow it.
 package util
 
-import (
-	"math/rand"
-	"time"
-)
-
-func init() {
-	rand.Seed(time.Now().Unix())
-}
+import "math/rand"
 
 // RandInt returns a random int in [min, max). It panics when max <= min, the
 // same contract as rand.Intn.
 //
 // Deprecated: use math/rand/v2 directly; see the package comment.
 func RandInt(min int, max int) int {
-	return min + rand.Intn(max-min)
+	return min + rand.Intn(max-min) // #nosec G404 -- selection jitter, not cryptographic
 }

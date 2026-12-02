@@ -23,7 +23,7 @@ func TestFileLogSinkCategories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	defer sink.Close()
+	defer func() { _ = sink.Close() }()
 
 	for name, want := range map[string]string{
 		"collector.log": "collector: http://site.example",
@@ -46,7 +46,7 @@ func TestFileLogSinkCategories(t *testing.T) {
 func TestFileLogSinkDropsTLSHandshakeNoise(t *testing.T) {
 	dir := t.TempDir()
 	sink := newFileLogSink(proxy.LoggingConfig{Dir: dir, MaxBytes: 1 << 20, Keep: 2})
-	defer sink.Close()
+	defer func() { _ = sink.Close() }()
 	if _, err := sink.Write([]byte("2026/10/01 13:29:25 http: TLS handshake error from 127.0.0.1:63025: remote error: tls: bad certificate\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestFileLogSinkRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	defer sink.Close()
+	defer func() { _ = sink.Close() }()
 
 	// 8 x ~75 bytes into a 64-byte cap must force several rotations.
 	for _, name := range []string{"system.log", "system.log.1", "system.log.2"} {
@@ -93,7 +93,7 @@ func TestFileLogSinkDisabledDir(t *testing.T) {
 	if _, err := sink.Write([]byte("2026/09/26 00:11:50 queue: live proxies = 1\n")); err != nil {
 		t.Fatal(err)
 	}
-	sink.Close()
+	_ = sink.Close()
 }
 
 func contains(s, sub string) bool {

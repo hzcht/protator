@@ -34,8 +34,11 @@ func TestEmitBlockedCounters(t *testing.T) {
 	if got := Stats.CollectorEmitBlocked.Load() - beforeBlocked; got != 1 {
 		t.Fatalf("CollectorEmitBlocked delta = %d, want 1", got)
 	}
-	if got := Stats.CollectorEmitWaitNS.Load() - beforeWait; got < int64(50*time.Millisecond) {
-		t.Fatalf("CollectorEmitWaitNS delta = %d, want >= 50ms of nanos", got)
+	// time.Sleep(50ms) guarantees the receiver is late, but the sender may
+	// start a few hundred microseconds after the sleep began. Windows timer
+	// granularity made a strict 50ms bound flake at ~49.7ms.
+	if got := Stats.CollectorEmitWaitNS.Load() - beforeWait; got < int64(45*time.Millisecond) {
+		t.Fatalf("CollectorEmitWaitNS delta = %d, want >= 45ms of nanos", got)
 	}
 
 	// Fast path: room in the channel, nothing counted.

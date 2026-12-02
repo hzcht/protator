@@ -204,7 +204,7 @@ func TestPickFreshWindowMustOutlastRevalidation(t *testing.T) {
 	cfg := &Config{}
 	cfg.Server.PickFreshWindow = Duration{time.Minute}
 	cfg.Storage.RevalidateInterval = Duration{15 * time.Minute}
-	logged := captureLog(t, func() { cfg.fillDefaults() })
+	logged := captureLog(t, func() { _ = cfg.fillDefaults() })
 	if !strings.Contains(logged, "pick_fresh_window") {
 		t.Errorf("no warning about pick_fresh_window (1m) < revalidate_interval (15m); log was:\n%s", logged)
 	}
@@ -212,7 +212,7 @@ func TestPickFreshWindowMustOutlastRevalidation(t *testing.T) {
 	// The default pairing must be consistent, or the warning would fire on
 	// every normal start.
 	def := &Config{}
-	logged = captureLog(t, func() { def.fillDefaults() })
+	logged = captureLog(t, func() { _ = def.fillDefaults() })
 	if strings.Contains(logged, "pick_fresh_window") {
 		t.Errorf("the shipped defaults warn about themselves:\n%s", logged)
 	}

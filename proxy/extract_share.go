@@ -98,7 +98,7 @@ func parseVLESSURL(token string) (Candidate, bool) {
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
 		query, rest = rest[i+1:], rest[:i]
 	}
-	var typ, security, flow, sni, pbk, sid, spider string
+	var typ, security, flow, sni, pbk, sid, spider, fp string
 	if query != "" {
 		q, err := url.ParseQuery(query)
 		if err != nil {
@@ -111,6 +111,10 @@ func parseVLESSURL(token string) (Candidate, bool) {
 		pbk = q.Get("pbk")
 		sid = q.Get("sid")
 		spider = q.Get("spider")
+		if spider == "" {
+			spider = q.Get("spiderX")
+		}
+		fp = q.Get("fp")
 	}
 	switch typ {
 	case "", "tcp", "raw":
@@ -143,11 +147,15 @@ func parseVLESSURL(token string) (Candidate, bool) {
 	if !validShareHost(host) {
 		return Candidate{}, false
 	}
+	noTLS := security == "none"
+	if err := validateVLESSParams(uuid, flow, pbk, sid, fp, security, noTLS); err != nil {
+		return Candidate{}, false
+	}
 	return Candidate{
 		Schema: "vless", Host: host, Port: port,
 		VLESSUUID: uuid, VLESSFlow: flow, VLESSSNI: sni,
-		VLESSPbk: pbk, VLESSSid: sid, VLESSSpider: spider,
-		VLESSNoTLS: security == "none",
+		VLESSPbk: pbk, VLESSSid: sid, VLESSSpider: spider, VLESSFP: fp,
+		VLESSNoTLS: noTLS,
 	}, true
 }
 

@@ -31,7 +31,8 @@ type ProxyMeta struct {
 	vlessSNI    atomic.Pointer[string]
 	vlessPbk    atomic.Pointer[string] // REALITY public key
 	vlessSid    atomic.Pointer[string] // REALITY short ID
-	vlessSpider atomic.Pointer[string] // spider header (for vision)
+	vlessSpider atomic.Pointer[string] // REALITY spiderX path
+	vlessFP     atomic.Pointer[string] // uTLS ClientHello fingerprint
 	vlessNoTLS  atomic.Pointer[bool]   // security=none: plaintext, no TLS
 
 	trojanPassword atomic.Pointer[string] // as it appears in the URL (still
@@ -43,6 +44,12 @@ type ProxyMeta struct {
 
 	ssMethod   atomic.Pointer[string]
 	ssPassword atomic.Pointer[string]
+
+	hy2Auth     atomic.Pointer[string]
+	hy2SNI      atomic.Pointer[string]
+	hy2Insecure atomic.Pointer[bool]
+
+	tuic atomic.Pointer[TUICMeta]
 
 	// proxyAuth carries the raw userinfo ("user:pass", still percent-encoded)
 	// of a plain proxy (http/https/socks5): same lossless-round-trip contract
@@ -170,6 +177,30 @@ func (p *ProxyMeta) SSPassword() string {
 	return ""
 }
 
+// Hy2Auth returns Hysteria2 auth, or "".
+func (p *ProxyMeta) Hy2Auth() string {
+	if s := p.hy2Auth.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
+// Hy2SNI returns Hysteria2 TLS server name, or "".
+func (p *ProxyMeta) Hy2SNI() string {
+	if s := p.hy2SNI.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
+// Hy2Insecure reports disabled server certificate verification.
+func (p *ProxyMeta) Hy2Insecure() bool {
+	if b := p.hy2Insecure.Load(); b != nil {
+		return *b
+	}
+	return false
+}
+
 func (p *ProxyMeta) set(country, asn string) {
 	// Publish empty values too, so a reader never sees the pre-set state of a
 	// field that was explicitly cleared.
@@ -199,6 +230,12 @@ func (p *ProxyMeta) setTrojan(password, sni string, noTLS bool) {
 func (p *ProxyMeta) setSS(method, password string) {
 	p.ssMethod.Store(ptrTo(method))
 	p.ssPassword.Store(ptrTo(password))
+}
+
+func (p *ProxyMeta) setHy2(auth, sni string, insecure bool) {
+	p.hy2Auth.Store(ptrTo(auth))
+	p.hy2SNI.Store(ptrTo(sni))
+	p.hy2Insecure.Store(ptrToBool(insecure))
 }
 
 func (p *ProxyMeta) setProxyAuth(raw string) {
@@ -279,6 +316,23 @@ func (p *Proxy) GetVLESSSpider() string {
 	return p.meta.VLESSSpider()
 }
 
+// GetVLESSFP returns the uTLS ClientHello fingerprint, or "".
+func (p *Proxy) GetVLESSFP() string {
+	if p.meta == nil {
+		return ""
+	}
+	if fp := p.meta.vlessFP.Load(); fp != nil {
+		return *fp
+	}
+	return ""
+}
+
+// SetVLESSFP sets VLESS uTLS fingerprint.
+func (p *Proxy) SetVLESSFP(fp string) {
+	p.ensureMeta()
+	p.meta.vlessFP.Store(ptrTo(fp))
+}
+
 // SetVLESS sets VLESS-specific fields (called by checker after validation).
 func (p *Proxy) SetVLESS(uuid, flow, sni, pbk, sid, spider string, noTLS bool) {
 	p.ensureMeta()
@@ -344,6 +398,60 @@ func (p *Proxy) SetSS(method, password string) {
 	p.ensureMeta()
 	p.meta.setSS(method, password)
 }
+
+// GetHy2Auth returns Hysteria2 auth, or "".
+func (p *Proxy) GetHy2Auth() string {
+	if p.meta == nil {
+		return ""
+	}
+	return p.meta.Hy2Auth()
+}
+
+// GetHy2SNI returns Hysteria2 TLS server name, or "".
+func (p *Proxy) GetHy2SNI() string {
+	if p.meta == nil {
+		return ""
+	}
+	return p.meta.Hy2SNI()
+}
+
+// GetHy2Insecure reports disabled Hysteria2 server certificate verification.
+func (p *Proxy) GetHy2Insecure() bool {
+	if p.meta == nil {
+		return false
+	}
+	return p.meta.Hy2Insecure()
+}
+
+// SetHy2 sets Hysteria2 fields. Must run before keyCache is built.
+func (p *Proxy) SetHy2(auth, sni string, insecure bool) {
+	p.ensureMeta()
+	p.meta.setHy2(auth, sni, insecure)
+}
+
+// IsHy2 reports whether p uses Hysteria2.
+func (p *Proxy) IsHy2() bool { return isHy2Schema(p.Schema) }
+
+// GetTUIC returns an immutable copy of TUIC v5 metadata.
+func (p *Proxy) GetTUIC() TUICMeta {
+	if p.meta == nil {
+		return TUICMeta{}
+	}
+	if m := p.meta.tuic.Load(); m != nil {
+		return *m
+	}
+	return TUICMeta{}
+}
+
+// SetTUIC sets TUIC v5 fields. Must run before keyCache is built.
+func (p *Proxy) SetTUIC(m TUICMeta) {
+	p.ensureMeta()
+	copyMeta := tuicNormalizeMeta(m)
+	p.meta.tuic.Store(&copyMeta)
+}
+
+// IsTUIC reports whether p uses TUIC v5.
+func (p *Proxy) IsTUIC() bool { return isTUICSchema(p.Schema) }
 
 // GetProxyAuth returns the raw userinfo ("user:pass", still percent-encoded)
 // of a plain http/https/socks5 proxy, or "".
@@ -432,21 +540,17 @@ func (p *Proxy) IsSS() bool { return p.Schema == "ss" }
 
 func buildVLESSQuery(p *Proxy) string {
 	var params []string
-	if p.GetVLESSFlow() != "" {
-		params = append(params, "flow="+p.GetVLESSFlow())
+	add := func(key, value string) {
+		if value != "" {
+			params = append(params, key+"="+url.QueryEscape(value))
+		}
 	}
-	if p.GetVLESSSNI() != "" {
-		params = append(params, "sni="+p.GetVLESSSNI())
-	}
-	if p.GetVLESSPbk() != "" {
-		params = append(params, "pbk="+p.GetVLESSPbk())
-	}
-	if p.GetVLESSSid() != "" {
-		params = append(params, "sid="+p.GetVLESSSid())
-	}
-	if p.GetVLESSSpider() != "" {
-		params = append(params, "spider="+p.GetVLESSSpider())
-	}
+	add("flow", p.GetVLESSFlow())
+	add("sni", p.GetVLESSSNI())
+	add("pbk", p.GetVLESSPbk())
+	add("sid", p.GetVLESSSid())
+	add("spider", p.GetVLESSSpider())
+	add("fp", p.GetVLESSFP())
 	if p.GetVLESSNoTLS() {
 		params = append(params, "security=none")
 	}

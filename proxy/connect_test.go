@@ -20,7 +20,7 @@ func startBlackholeConnectProxy(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -34,7 +34,7 @@ func startBlackholeConnectProxy(t *testing.T) string {
 }
 
 func handleTestConnectBlackhole(client net.Conn) {
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	br := bufio.NewReader(client)
 	if _, err := br.ReadString('\n'); err != nil {
 		return
@@ -58,7 +58,7 @@ func startEchoServer(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -66,7 +66,7 @@ func startEchoServer(t *testing.T) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				_, _ = io.Copy(c, c)
 			}(c)
 		}
@@ -82,7 +82,7 @@ func serveConnectListener(t *testing.T, fwd *ForwardDialer, target string) (addr
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	ch := make(chan error, 8)
 	go func() {
 		for {
@@ -107,8 +107,8 @@ func connectAndEcho(addr, payload string) error {
 	if err != nil {
 		return err
 	}
-	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line := make([]byte, len(connectOKLine))
 	if _, err := io.ReadFull(c, line); err != nil {
 		return fmt.Errorf("read 200: %w", err)
@@ -139,7 +139,7 @@ func startTinyReplyServer(t *testing.T, reply string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -147,7 +147,7 @@ func startTinyReplyServer(t *testing.T, reply string) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				br := bufio.NewReader(c)
 				_, _ = br.ReadByte() // one request byte is enough
 				_, _ = c.Write([]byte(reply))
@@ -253,8 +253,8 @@ func TestServeConnectAllBlackholeFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line := make([]byte, len(connectOKLine))
 	if _, err := io.ReadFull(c, line); err != nil || string(line) != connectOKLine {
 		t.Fatalf("expected 200, got %q err=%v", line, err)
@@ -297,8 +297,8 @@ func TestServeConnectChargesLowVolumeTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line := make([]byte, len(connectOKLine))
 	if _, err := io.ReadFull(c, line); err != nil || string(line) != connectOKLine {
 		t.Fatalf("expected 200, got %q err=%v", line, err)
@@ -380,8 +380,8 @@ func TestServeConnectHalfCloseDrainsResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line := make([]byte, len(connectOKLine))
 	if _, err := io.ReadFull(c, line); err != nil || string(line) != connectOKLine {
 		t.Fatalf("expected 200, got %q err=%v", line, err)
@@ -422,7 +422,7 @@ func startReadUntilEOFCloseServer(t *testing.T, reply string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -430,7 +430,7 @@ func startReadUntilEOFCloseServer(t *testing.T, reply string) string {
 				return
 			}
 			go func(c net.Conn) {
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				if _, err := io.ReadAll(c); err != nil {
 					return
 				}

@@ -64,7 +64,7 @@ func (l *mixedListener) Accept() (net.Conn, error) {
 		_ = c.SetReadDeadline(time.Now().Add(sniffTimeout))
 		var b [1]byte
 		if _, err := io.ReadFull(pc, b[:]); err != nil {
-			c.Close()
+			_ = c.Close()
 			continue // vanished or stalled before saying hello: try the next
 		}
 		_ = c.SetReadDeadline(time.Time{})
@@ -282,11 +282,11 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 			log.Printf("admin: serve stopped on %s: %v", ln.Addr(), err)
 		}
 	}()
-	go func() {
+	go func() { // #nosec G118 -- shutdown must outlive the request-scoped context.
 		defer proxy.RecoverPanic("admin: shutdown")
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutCtx)
+		_ = srv.Shutdown(shutCtx)
 	}()
 }

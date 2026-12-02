@@ -46,7 +46,7 @@ if (-not $Check -and -not $NoBuild) {
     Push-Location $PSScriptRoot
     try {
         Write-Host "building..."
-        & go build -o main.exe .
+        & go build -tags with_utls -o main.exe .
         if ($LASTEXITCODE -ne 0) {
             Write-Error "go build failed (exit $LASTEXITCODE)"
             exit 1

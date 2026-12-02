@@ -225,11 +225,11 @@ moves. Their throughput is `reval_checked_total`.
 ### 3.1 VLESS validation
 
 For `schema="vless"` the checker:
-1. Uses `dialVLESS` transport (uTLS with Chrome fingerprint)
-2. If `pbk` present → REALITY handshake (x25519 + HKDF-SHA256)
-3. Standard VLESS handshake (UUID + command + target address)
+1. Uses `dialVLESS` transport (uTLS with the requested fingerprint)
+2. If `pbk` present -> REALITY handshake (x25519 + HKDF-SHA256 + Ed25519 HMAC)
+3. `sing-vmess` sends the VLESS header (UUID + addons + command + port + address) and consumes the response; `flow=xtls-rprx-vision` uses its padding/direct implementation (requires `-tags with_utls`)
 4. Content tests race through the established VLESS tunnel
-5. On success: `MarkAlive` + `SetGeoIP(exitIP)` + `SetVLESS(uuid, flow, sni, pbk, sid, spider)`
+5. On success: `MarkAlive` + `SetGeoIP(exitIP)` + `SetVLESS(uuid, flow, sni, pbk, sid, spider, noTLS)` + `SetVLESSFP(fp)`
 
 ### 3.2 Shadowsocks validation
 
@@ -243,6 +243,38 @@ key length; plugins, `rc4-md5`, stream ciphers and UDP-only variants are
 rejected at extraction so they never burn checks. `proxy/shadowsocks_test.go`
 pins both stream formats with a local server.
 
+### 3.3 Hysteria2 validation
+
+For `schema="hy2"` (input alias `hysteria2`) the checker calls
+`SetHy2(auth, sni, insecure)`, skips TCP pre-dial, and performs Hysteria2
+UDP/QUIC + HTTP/3 authentication in `dialHysteria2`. `hy2://` and
+`hysteria2://` links accept optional auth, `auth`, `sni`/`peer`, `insecure`,
+and no-auth servers. Salamander obfuscation, port hopping, `pinSHA256`, and
+UDP relay are rejected at extraction. The transport opens ordinary TCP
+streams to targets through a shared Hysteria2 client (cached per proxy key,
+released on stream close and closed on idle/shutdown) with context/timeout
+and a domain resolver that honours the dial context; it is not a CONNECT
+proxy. `proxy/hysteria2_test.go` includes
+unit, URL-round-trip, checker, concurrent stress, raw TCP e2e, HTTP transport
+e2e, and real `apernet/hysteria` local-server tests.
+
+### 3.4 TUIC v5 validation
+
+For `schema="tuic"` the checker calls `SetTUIC(TUICMeta)`, skips TCP
+pre-dial, and uses `dialTUIC` (`proxy/tuic_dial.go`) backed by
+`github.com/sagernet/sing-quic/tuic`. `tuic://uuid:password@host:port` links
+require TUIC `version=5`, UUID, and password, use UDP/QUIC with TLS
+keying-material exporter authentication, and open ordinary TCP target streams.
+Supported metadata is `sni`, `alpn`, `insecure`, `congestion_control`
+(`cubic`, `new_reno`, `bbr`), `udp_relay_mode`, `zero_rtt`, and `heartbeat`.
+UDP relay is not exposed. Canonical `tuic://` output round-trips all metadata;
+UUID/password, SNI, ALPN, congestion, relay mode, insecure, zero-RTT, and
+heartbeat join candidate identity. The transport uses a shared client per
+proxy key with an independent setup context, per-call timeout, cancellation,
+and idle/shutdown cleanup. `proxy/tuic_test.go` pins parser, URL, extraction, checker metadata, fuzz
+seeds, cancellation, concurrent stress, and a real local `tuic.Service`
+end-to-end server.
+
 ## 4. Components
 
 | Component | File | Role |
@@ -252,12 +284,13 @@ pins both stream formats with a local server.
 | ForwardDialer | `proxy/upstream.go` | `DialContext` with failover + passive feedback; `loop` set dials known-proxy addresses directly (anti self-loop); `NewTransport` (no keep-alives). |
 | ProxyTransport | `proxy/transport.go` | Request-level failover for plain HTTP (retries with a fresh transport, body rewound for retries), interstitial + block-page detection with a bounded `serve_sniff_timeout` sniff, device-junk/network-error classification. |
 | Sticky sessions | `proxy/sticky.go` | `PinPool`: pins a proxy to a stickiness key (`serve_pin_ttl`, LRU eviction + reverse index). The key is the client-supplied session header (`X-Sticky-Session`, alias `X-Proxy-Session`, both stripped before forwarding — a session outranks the connection, otherwise the header could never reach the table) or the connection identity shaped by `serve_pin_by`: `conn` (each client TCP connection) or `client` (client host only, so a browser's parallel connections share one exit IP — the only option for HTTPS, where the header would have to travel inside the tunnel). A pinned proxy's death remaps to a fresh pick; `pin_hits_total`/`pin_remaps_total`/`pin_evictions_total`/`pin_expired_total` make that visible. |
-| Dials | `proxy/dial.go` | `connectHTTPProxy` (CONNECT with Basic `Proxy-Authorization` when the URL carries userinfo; optional TLS for `https:` proxies), `socksDialTimeout` (hands h12.io/socks a `?timeout=` so the library bounds its own connect and handshake, then clears the socket deadlines it left armed and closes late connections; userinfo on the socks5 URL becomes RFC 1929 auth), `dialVLESS` (uTLS + REALITY + VLESS handshake; `security=none` runs it on raw TCP), `dialTrojan` (TLS-or-plaintext + SHA224 password handshake, password from the share-link userinfo), `dialShadowsocks` (`proxy/shadowsocks.go`: AEAD 2017/2022 TCP stream, target address in the first chunk, no CONNECT). |
+| Dials | `proxy/dial.go` | `connectHTTPProxy` (CONNECT with Basic `Proxy-Authorization` when the URL carries userinfo; optional TLS for `https:` proxies), `socksDialTimeout` (hands h12.io/socks a `?timeout=` so the library bounds its own connect and handshake, then clears the socket deadlines it left armed and closes late connections; userinfo on the socks5 URL becomes RFC 1929 auth), `dialVLESS` (uTLS + REALITY, then `sing-vmess` header/response/Vision; `security=none` runs it on raw TCP), `dialTrojan` (TLS-or-plaintext + SHA224 password handshake, password from the share-link userinfo), `dialShadowsocks` (`proxy/shadowsocks.go`: AEAD 2017/2022 TCP stream, target address in the first chunk, no CONNECT), `dialHysteria2` (`proxy/hysteria2.go`: UDP/QUIC + HTTP/3 auth, TCP target streams), `dialTUIC` (`proxy/tuic_dial.go`: UDP/QUIC + TLS keying-material auth, TCP target streams). |
+| Protocol clients | `proxy/clientcache.go` + `proxy/protocolclients.go` + `proxy/hysteria2.go` + `proxy/tuic_dial.go` | One QUIC client per proxy key, shared by streams with a refcount; idle timer closes it after `protocolClientIdle`; `CloseProtocolClients` drains the cache on shutdown. `hy2Conn`/`tuicConn` forward half-close (`CloseWrite`) when the stream supports it. |
 | Checker | `proxy/checker.go` + `proxy/checker_probe.go` + `proxy/checkstage.go` | Section 3: decisions (`Check`, `Revalidate`, `fullCheck`, the per-candidate `check_budget` clock, bogon/self-IP rules). The evidence probes against the outside world — exit IP, content/leak verdicts, the end-to-end serving probe, the exit-honesty TLS probe (verify the chain a known host presents; feeds the picker's honesty preference, never a verdict), the per-proxy transport, GeoIP (MaxMind MMDB) — are `checker_probe.go`. `checkstage.go` classifies *where* a validation died and *how long* it took (the `check_fail_*` / `check_duration_*` / `check_tcp_*` counters). |
 | Collector | `proxy/collector.go` + `proxy/collect_fetch.go` | Section 1 left side. Cycle/scheduling: cookie jar, browser-grade headers, per-site cooldown, priority-ordered site walk with `max_sites_per_cycle` / `max_candidates_per_site` caps, blocking `emit`. One fetch: 429/503 + `Retry-After`, binary content-type guard, captcha/block-page classification, per-proxy transport cache, JS-protection hints in logs. |
 | Site telemetry | `proxy/sitestats.go` | `SiteRegistry`: per-source emitted/found/alive/fails, cooldown, deterministic rotation of untried sources, bounded to 200k tracked URLs. |
-| Extractor | `proxy/extract.go` (+ `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`) | Universal `scheme://ip:port`, bare `ip:port`, `[ipv6]:port`, credentialed forms, spys XOR decoder, `document.write` JS reconstruction (`proxy/jswrite.go`), then `regexp.txt` patterns (2 groups either order, or 1 group + `portBefore`). Share links are `trojan://`, `vless://` (`extract_share.go`) and `ss://` (`shadowsocks.go`). Gates that may skip passes and the anchored fast path (probes at per-body quad offsets, budgeted at one body of window per pattern with a legacy `FindAll` fallback) are documented in `extract_gate.go`/`extract_anchor.go`; spys and the base64 pass each have their own file. |
-| Proxy model | `proxy/model.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`; `ss://` method+password as `ProxyMeta.ss*`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/SS/auth accessors plus the share-link query builders. |
+| Extractor | `proxy/extract.go` (+ `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`) | Universal `scheme://ip:port`, bare `ip:port`, `[ipv6]:port`, credentialed forms, spys XOR decoder, `document.write` JS reconstruction (`proxy/jswrite.go`), then `regexp.txt` patterns (2 groups either order, or 1 group + `portBefore`). Share links are `trojan://`, `vless://` (`extract_share.go`), `ss://` (`shadowsocks.go`), `hy2://`/`hysteria2://` (`hysteria2.go`) and `tuic://` (`tuic.go`). Gates that may skip passes and the anchored fast path (probes at per-body quad offsets, budgeted at one body of window per pattern with a legacy `FindAll` fallback) are documented in `extract_gate.go`/`extract_anchor.go`; spys and the base64 pass each have their own file. |
+| Proxy model | `proxy/model.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`; `ss://` method+password as `ProxyMeta.ss*`, Hysteria2 `ProxyMeta.hy2*`, TUIC `ProxyMeta.tuic`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/SS/Hysteria2/TUIC/auth accessors plus the share-link query builders. |
 | Storage | `proxy/store.go` + `proxy/store_write.go` + `proxy/provenidx.go` | `store.go` is the read side: `LoadSites` (BOM strip, normalize, dedup), `SiteList` (`LoadSiteList`/`Add`/`Remove`/`Render`), `ReadQueue`, `LoadRegexLines`, `readLinesTail`. `store_write.go` is the write side: `SaveSiteList` (`.bak` for the admin editor), `SaveBucketAtomic`, `AppendGood` (cap + atomic newest-half rotation), the debug-proxies writer, and the one atomic writer `writeFileAtomicTo` (temp + fsync + rename, pattern swept by `SweepOrphanTMP`) that every "replace this file" write goes through. `provenidx.go` saves and restores the warm tier (`storage.proven_file`): the queue stores URLs only, so proof of life, latency EMA, source and geo would otherwise die with the process. |
 | Candidate Pool | `proxy/pool.go` | Persisted failed candidates with source attribution (`addr\t<source-url>`). Rotating re-probe (`Batch`), `Good()` marks validated entries. Caps at `max_candidates`: the oldest line is evicted to make room (never a newly discovered one), the file is trimmed to the tail on load and periodically compacted so it cannot outgrow the cap. |
 | SOCKS5 front | `proxy/socks5_server.go` | Minimal RFC 1928 server, tunnels each session via `ForwardDialer`, idle-deadline relay. Volume-aware verdict (`relayCount`). |
@@ -411,21 +444,28 @@ trimmed to its freshest tail instead of refusing every subsequent `Add`.
 ```
 version (1) = 0
 uuid (16 bytes)
+addon_len (1) = 0, or the protobuf `flow=xtls-rprx-vision`
+addons (addon_len bytes)
 command (1) = 1 (TCP connect)
-addon_len (2) = 0
-address: type(1) + len(1) + data (IPv4=1/4B, Domain=2/len+name, IPv6=3/16B)
 port (2 bytes, big endian)
+address: type(1) + data (IPv4=1/4B, Domain=2/len+name, IPv6=3/16B)
 ```
+The order is Xray's: addons before the command, and the port before
+the address. The data plane (header, response, Vision padding/direct) is
+handled by `github.com/sagernet/sing-vmess/vless`; `-tags with_utls` is
+required for Vision over the `metacubex/utls` connection.
 
 ### 9.2 REALITY handshake
-1. Client generates ephemeral x25519 keypair
-2. Shared secret = X25519(priv_client, pbk_server)
-3. Keys = HKDF-SHA256(salt=sid, ikm=shared, info="reality")
-4. uTLS Client (Chrome HelloID) sends encrypted ClientHello using derived keys
-5. Server decrypts, validates, completes TLS handshake
+1. uTLS builds a TLS 1.3 ClientHello and its X25519 key share.
+2. Shared secret = X25519(client key-share private, pbk_server).
+3. auth key = HKDF-SHA256(ikm=shared, salt=ClientHello.random[:20], info="REALITY", len=32).
+4. Replace 32-byte `legacy_session_id`: version(4) + Unix seconds BE(4) + sid binary(1..8, zero padded); seal these 16 bytes with AES-GCM, nonce=ClientHello.random[20:32], 16-byte tag, AAD=original ClientHello with session ID cleared. The ciphertext must be copied into `hello.Raw[39:71]` as well as `hello.SessionId`: uTLS sends `Raw`, and only changing `SessionId` leaves the token off the wire.
+5. Server verifies token, `sid`, time and SNI, completes TLS 1.3; client verifies REALITY Ed25519 certificate signature `HMAC-SHA512(auth_key, ed25519_public_key)`.
+6. VLESS response (version=0 + one-byte addon length + addons) and `xtls-rprx-vision` are handled by `sing-vmess`: padding, `commandPaddingDirect`, direct splice and the TLS buffer drain are part of that implementation. The client advertises `fp`/`sni` and does not emit `spider`/`spiderX` as a data-stream prefix.
+`sid` is hexadecimal binary (0..8 bytes). Vision requires a build with `-tags with_utls`; without it, the dialer rejects `flow=xtls-rprx-vision` explicitly.
 
 ### 9.3 uTLS fingerprinting
-Uses `github.com/refraction-networking/utls` with `HelloChrome_Auto` to match
+Uses `github.com/metacubex/utls` with `HelloChrome_Auto` (default `fp=chrome`; `firefox`, `safari`, `edge`, `ios`, `android`, `360`, `qq`, `random`, `randomized` supported) to match
 real browser TLS fingerprint. REALITY servers validate the fingerprint before
 decrypting the ClientHello. `security=none` share links skip uTLS/REALITY and
 run the same handshake on raw TCP (`VLESSNoTLS`).
@@ -508,7 +548,7 @@ deliberately tuned for production and is **not** a verbatim copy of
 |-----|---------|-------------|
 | `workers` | 600 | Parallel validation workers |
 | `channel_size` | 10,000 | Candidate channel buffer |
-| `tcp_timeout` | 34s | TCP pre-dial timeout (one pre-dial per **candidate**, not per protocol) |
+| `tcp_timeout` | 34s | TCP pre-dial timeout (one pre-dial per **candidate**, not per protocol; skipped for UDP/QUIC `hy2`/`tuic`) |
 | `connect_timeout` | 30s | TLS handshake / proxy dial timeout |
 | `response_timeout` | 60s | HTTP response timeout |
 | `total_timeout` | 60s | Per-**attempt** ceiling: one protocol attempt may spend this much |
@@ -572,7 +612,7 @@ deliberately tuned for production and is **not** a verbatim copy of
 | `refresh_minutes` | 5 | Rebuild the served list every n minutes |
 | `list_size` | 1000 | Sample size == max proxies per request |
 
-`GET /?schema=http|https|socks4|socks5|vless|trojan|ss` filters the snapshot before
+`GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|tuic` filters the snapshot before
 `count` is applied; unknown values get 400. Filters compose with `format`, and
 the served list stays a stale-by-design random sample (no country/latency
 filtering — that is the admin's job).

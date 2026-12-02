@@ -38,11 +38,11 @@ func proxyThrough(t *testing.T) *Proxy {
 func TestLeakCheckRejectsForwardedIP(t *testing.T) {
 	p := proxyThrough(t)
 	leaky := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("Remote-Addr: 9.9.9.9 via proxy"))
+		_, _ = w.Write([]byte("Remote-Addr: 9.9.9.9 via proxy"))
 	}))
 	defer leaky.Close()
 	clean := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("{}"))
+		_, _ = w.Write([]byte("{}"))
 	}))
 	defer clean.Close()
 
@@ -70,13 +70,13 @@ func TestLeakCheckRejectsForwardedIP(t *testing.T) {
 func TestConfirmExitIPStability(t *testing.T) {
 	p := proxyThrough(t)
 	stable := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("5.6.7.8"))
+		_, _ = w.Write([]byte("5.6.7.8"))
 	}))
 	defer stable.Close()
 	// Always a different IP: the confirm re-probe must reject the proxy even
 	// though the first (simulated) probe saw 5.6.7.8.
 	rotating := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("6.7.8.9"))
+		_, _ = w.Write([]byte("6.7.8.9"))
 	}))
 	defer rotating.Close()
 
@@ -101,7 +101,7 @@ func TestConfirmExitIPStability(t *testing.T) {
 
 func TestE2EProbe(t *testing.T) {
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("5.6.7.8"))
+		_, _ = w.Write([]byte("5.6.7.8"))
 	}))
 	defer svc.Close()
 

@@ -77,12 +77,12 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 			log.Printf("export: serve stopped on %s: %v", ln.Addr(), err)
 		}
 	}()
-	go func() {
+	go func() { // #nosec G118 -- shutdown must outlive the request-scoped context.
 		defer proxy.RecoverPanic("export: shutdown")
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutCtx)
+		_ = srv.Shutdown(shutCtx)
 	}()
 
 	go svc.refreshLoop(ctx, time.Duration(cfg.Export.RefreshMinutes)*time.Minute)
@@ -128,7 +128,7 @@ func (s *exportService) rebuild() {
 // http entry into a socks5 one.
 func validExportSchema(s string) bool {
 	switch s {
-	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss":
+	case "http", "https", "socks4", "socks5", "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
 		return true
 	}
 	return false
@@ -181,8 +181,11 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	schema := q.Get("schema")
 	if schema != "" && !validExportSchema(schema) {
-		http.Error(w, "schema must be http, https, socks4, socks5, vless, trojan or ss", http.StatusBadRequest)
+		http.Error(w, "schema must be http, https, socks4, socks5, vless, trojan, ss, hy2 or tuic", http.StatusBadRequest)
 		return
+	}
+	if schema == "hysteria2" {
+		schema = "hy2"
 	}
 
 	snap := s.snap.Load()

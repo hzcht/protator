@@ -22,7 +22,7 @@ func TestRelayCountSplitsDirections(t *testing.T) {
 	wg.Add(2)
 	go func() { // client side: sends 5, receives 10
 		defer wg.Done()
-		defer c2.Close()
+		defer func() { _ = c2.Close() }()
 		if _, err := c2.Write([]byte("hello")); err != nil {
 			return
 		}
@@ -30,7 +30,7 @@ func TestRelayCountSplitsDirections(t *testing.T) {
 	}()
 	go func() { // upstream side: receives 5, sends 10
 		defer wg.Done()
-		defer u2.Close()
+		defer func() { _ = u2.Close() }()
 		if _, err := io.ReadFull(u2, make([]byte, 5)); err != nil {
 			return
 		}
@@ -55,14 +55,14 @@ func TestRelayCountPropagatesHalfClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer uln.Close()
+	defer func() { _ = uln.Close() }()
 	farGot := make(chan []byte, 1)
 	go func() {
 		c, err := uln.Accept()
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		req, _ := io.ReadAll(c) // ends on the propagated FIN
 		farGot <- req
 		_, _ = c.Write(reply)
@@ -73,14 +73,14 @@ func TestRelayCountPropagatesHalfClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cln.Close()
+	defer func() { _ = cln.Close() }()
 	clientGot := make(chan []byte, 1)
 	go func() {
 		c, err := cln.Accept()
 		if err != nil {
 			return
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		if _, err := c.Write([]byte("hello")); err != nil {
 			return
 		}
@@ -134,7 +134,7 @@ func TestSocks5HandshakeTunnelEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -149,7 +149,7 @@ func TestSocks5HandshakeTunnelEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(15 * time.Second))
 
 	// Greeting: version + 1 method (no auth).

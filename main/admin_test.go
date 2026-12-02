@@ -167,8 +167,8 @@ func TestMixedListenerServesHTTPAndHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second}
-	go srv.Serve(ln)
-	defer srv.Close()
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
 
 	addr := ln.Addr().String()
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -204,14 +204,14 @@ func TestMixedListenerSurvivesSilentClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := &http.Server{Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second}
-	go srv.Serve(ln)
-	defer srv.Close()
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
 
 	stalled, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	stalled.Close() // connected, then gone without a byte
+	_ = stalled.Close() // connected, then gone without a byte
 
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + ln.Addr().String() + "/health")
 	if err != nil {
@@ -557,7 +557,7 @@ func TestAdminSources(t *testing.T) {
 
 func readBody(t *testing.T, resp *http.Response) string {
 	t.Helper()
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
