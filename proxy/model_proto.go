@@ -22,34 +22,43 @@ import (
 // page, the dialer and revalidation from any other. Plain fields there are a
 // data race that -race would flag immediately and that can also hand a reader
 // a torn UTF-8 string.
+type vlessMeta struct {
+	UUID, Flow, SNI, Pbk, Sid, Spider, FP string
+	NoTLS                                 bool
+}
+
+type trojanMeta struct {
+	Password, SNI string
+	NoTLS         bool
+}
+
+type ssMeta struct {
+	Method, Password string
+}
+
+type hy2Meta struct {
+	Auth, SNI string
+	Insecure  bool
+}
+
+// ProxyMeta holds cold fields (admin/debug only) - not accessed on the hot
+// serving path. Keeping these separate reduces Proxy size from ~200B to ~120B,
+// reducing GC pressure.
+//
+// Each protocol is one immutable struct behind an atomic pointer. A checker
+// goroutine publishes a complete value (SetGeoIP / SetVLESS) and readers
+// (admin, dialer, revalidation) load it from any goroutine; replacing the
+// whole value keeps the fields mutually consistent and makes a new protocol
+// field a one-line struct change instead of another atomic pointer plus getter.
 type ProxyMeta struct {
 	country atomic.Pointer[string] // ISO 3166-1 alpha-2
 	asn     atomic.Pointer[string] // "AS12345 Provider Name"
 
-	vlessUUID   atomic.Pointer[string]
-	vlessFlow   atomic.Pointer[string]
-	vlessSNI    atomic.Pointer[string]
-	vlessPbk    atomic.Pointer[string] // REALITY public key
-	vlessSid    atomic.Pointer[string] // REALITY short ID
-	vlessSpider atomic.Pointer[string] // REALITY spiderX path
-	vlessFP     atomic.Pointer[string] // uTLS ClientHello fingerprint
-	vlessNoTLS  atomic.Pointer[bool]   // security=none: plaintext, no TLS
-
-	trojanPassword atomic.Pointer[string] // as it appears in the URL (still
-	// percent-encoded): the handshake decodes it once, and storing the raw
-	// form keeps URL()/ParseProxyLine a lossless round trip even when the
-	// password contains URL-significant bytes like # or @.
-	trojanSNI   atomic.Pointer[string]
-	trojanNoTLS atomic.Pointer[bool] // security=none: plaintext, no TLS
-
-	ssMethod   atomic.Pointer[string]
-	ssPassword atomic.Pointer[string]
-
-	hy2Auth     atomic.Pointer[string]
-	hy2SNI      atomic.Pointer[string]
-	hy2Insecure atomic.Pointer[bool]
-
-	tuic atomic.Pointer[TUICMeta]
+	vless  atomic.Pointer[vlessMeta]
+	trojan atomic.Pointer[trojanMeta]
+	ss     atomic.Pointer[ssMeta]
+	hy2    atomic.Pointer[hy2Meta]
+	tuic   atomic.Pointer[TUICMeta]
 
 	// proxyAuth carries the raw userinfo ("user:pass", still percent-encoded)
 	// of a plain proxy (http/https/socks5): same lossless-round-trip contract
@@ -58,11 +67,6 @@ type ProxyMeta struct {
 	// fields.
 	proxyAuth atomic.Pointer[string]
 }
-
-// Every accessor below returns the zero value when the field was never set, so
-// callers can use them without a nil check on Proxy.meta. Setters are
-// deliberately unexported: the metadata is written once by the checker and only
-// read afterwards (see ProxyMeta's field comments for the exact contract).
 
 // Country returns the ISO 3166-1 alpha-2 country code, or "".
 func (p *ProxyMeta) Country() string {
@@ -80,126 +84,79 @@ func (p *ProxyMeta) ASN() string {
 	return ""
 }
 
-// VLESSUUID returns the share-link UUID, or "".
-func (p *ProxyMeta) VLESSUUID() string {
-	if s := p.vlessUUID.Load(); s != nil {
-		return *s
+func (p *ProxyMeta) vlessValue() vlessMeta {
+	if m := p.vless.Load(); m != nil {
+		return *m
 	}
-	return ""
+	return vlessMeta{}
 }
+
+func (p *ProxyMeta) trojanValue() trojanMeta {
+	if m := p.trojan.Load(); m != nil {
+		return *m
+	}
+	return trojanMeta{}
+}
+
+func (p *ProxyMeta) ssValue() ssMeta {
+	if m := p.ss.Load(); m != nil {
+		return *m
+	}
+	return ssMeta{}
+}
+
+func (p *ProxyMeta) hy2Value() hy2Meta {
+	if m := p.hy2.Load(); m != nil {
+		return *m
+	}
+	return hy2Meta{}
+}
+
+// VLESSUUID returns the share-link UUID, or "".
+func (p *ProxyMeta) VLESSUUID() string { return p.vlessValue().UUID }
 
 // VLESSFlow returns the flow control value (e.g. "xtls-rprx-vision"), or "".
-func (p *ProxyMeta) VLESSFlow() string {
-	if s := p.vlessFlow.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) VLESSFlow() string { return p.vlessValue().Flow }
 
 // VLESSSNI returns the server name sent in the TLS handshake, or "".
-func (p *ProxyMeta) VLESSSNI() string {
-	if s := p.vlessSNI.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) VLESSSNI() string { return p.vlessValue().SNI }
 
 // VLESSPbk returns the REALITY public key, or "".
-func (p *ProxyMeta) VLESSPbk() string {
-	if s := p.vlessPbk.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) VLESSPbk() string { return p.vlessValue().Pbk }
 
 // VLESSSid returns the REALITY short ID, or "".
-func (p *ProxyMeta) VLESSSid() string {
-	if s := p.vlessSid.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) VLESSSid() string { return p.vlessValue().Sid }
 
 // VLESSSpider returns the spider header value (vision transport), or "".
-func (p *ProxyMeta) VLESSSpider() string {
-	if s := p.vlessSpider.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) VLESSSpider() string { return p.vlessValue().Spider }
 
 // VLESSNoTLS reports security=none: the link is plaintext with no TLS layer.
-func (p *ProxyMeta) VLESSNoTLS() bool {
-	if b := p.vlessNoTLS.Load(); b != nil {
-		return *b
-	}
-	return false
-}
+func (p *ProxyMeta) VLESSNoTLS() bool { return p.vlessValue().NoTLS }
 
 // TrojanPassword returns the trojan password as it appeared in the URL (still
 // percent-encoded), or "".
-func (p *ProxyMeta) TrojanPassword() string {
-	if s := p.trojanPassword.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) TrojanPassword() string { return p.trojanValue().Password }
 
 // TrojanSNI returns the trojan TLS server name, or "".
-func (p *ProxyMeta) TrojanSNI() string {
-	if s := p.trojanSNI.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) TrojanSNI() string { return p.trojanValue().SNI }
 
 // TrojanNoTLS reports security=none: the trojan payload is sent in plaintext.
-func (p *ProxyMeta) TrojanNoTLS() bool {
-	if b := p.trojanNoTLS.Load(); b != nil {
-		return *b
-	}
-	return false
-}
+func (p *ProxyMeta) TrojanNoTLS() bool { return p.trojanValue().NoTLS }
 
 // SSMethod returns the Shadowsocks cipher method, or "".
-func (p *ProxyMeta) SSMethod() string {
-	if s := p.ssMethod.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) SSMethod() string { return p.ssValue().Method }
 
 // SSPassword returns the Shadowsocks password (legacy) or base64 PSK (2022).
-func (p *ProxyMeta) SSPassword() string {
-	if s := p.ssPassword.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) SSPassword() string { return p.ssValue().Password }
 
 // Hy2Auth returns Hysteria2 auth, or "".
-func (p *ProxyMeta) Hy2Auth() string {
-	if s := p.hy2Auth.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) Hy2Auth() string { return p.hy2Value().Auth }
 
 // Hy2SNI returns Hysteria2 TLS server name, or "".
-func (p *ProxyMeta) Hy2SNI() string {
-	if s := p.hy2SNI.Load(); s != nil {
-		return *s
-	}
-	return ""
-}
+func (p *ProxyMeta) Hy2SNI() string { return p.hy2Value().SNI }
 
 // Hy2Insecure reports disabled server certificate verification.
-func (p *ProxyMeta) Hy2Insecure() bool {
-	if b := p.hy2Insecure.Load(); b != nil {
-		return *b
-	}
-	return false
-}
+func (p *ProxyMeta) Hy2Insecure() bool { return p.hy2Value().Insecure }
 
 func (p *ProxyMeta) set(country, asn string) {
 	// Publish empty values too, so a reader never sees the pre-set state of a
@@ -209,33 +166,21 @@ func (p *ProxyMeta) set(country, asn string) {
 }
 
 func (p *ProxyMeta) setVLESS(uuid, flow, sni, pbk, sid, spider string, noTLS bool) {
-	// A fresh local slot per field: readers concurrently Load the same
-	// pointer, and an atomic.Pointer cannot be copied, so the value has to be
-	// published through one that outlives this call.
-	p.vlessUUID.Store(ptrTo(uuid))
-	p.vlessFlow.Store(ptrTo(flow))
-	p.vlessSNI.Store(ptrTo(sni))
-	p.vlessPbk.Store(ptrTo(pbk))
-	p.vlessSid.Store(ptrTo(sid))
-	p.vlessSpider.Store(ptrTo(spider))
-	p.vlessNoTLS.Store(ptrToBool(noTLS))
+	p.vless.Store(&vlessMeta{
+		UUID: uuid, Flow: flow, SNI: sni, Pbk: pbk, Sid: sid, Spider: spider, NoTLS: noTLS,
+	})
 }
 
 func (p *ProxyMeta) setTrojan(password, sni string, noTLS bool) {
-	p.trojanPassword.Store(ptrTo(password))
-	p.trojanSNI.Store(ptrTo(sni))
-	p.trojanNoTLS.Store(ptrToBool(noTLS))
+	p.trojan.Store(&trojanMeta{Password: password, SNI: sni, NoTLS: noTLS})
 }
 
 func (p *ProxyMeta) setSS(method, password string) {
-	p.ssMethod.Store(ptrTo(method))
-	p.ssPassword.Store(ptrTo(password))
+	p.ss.Store(&ssMeta{Method: method, Password: password})
 }
 
 func (p *ProxyMeta) setHy2(auth, sni string, insecure bool) {
-	p.hy2Auth.Store(ptrTo(auth))
-	p.hy2SNI.Store(ptrTo(sni))
-	p.hy2Insecure.Store(ptrToBool(insecure))
+	p.hy2.Store(&hy2Meta{Auth: auth, SNI: sni, Insecure: insecure})
 }
 
 func (p *ProxyMeta) setProxyAuth(raw string) {
@@ -243,8 +188,6 @@ func (p *ProxyMeta) setProxyAuth(raw string) {
 }
 
 func ptrTo(s string) *string { return &s }
-
-func ptrToBool(b bool) *bool { return &b }
 
 // GetCountry returns the ISO 3166-1 alpha-2 country code.
 func (p *Proxy) GetCountry() string {
@@ -321,16 +264,24 @@ func (p *Proxy) GetVLESSFP() string {
 	if p.meta == nil {
 		return ""
 	}
-	if fp := p.meta.vlessFP.Load(); fp != nil {
-		return *fp
-	}
-	return ""
+	return p.meta.vlessValue().FP
 }
 
-// SetVLESSFP sets VLESS uTLS fingerprint.
+// SetVLESSFP sets VLESS uTLS fingerprint. It is copy-on-write: SetVLESS
+// publishes the immutable value, then the checker may refine the fingerprint.
 func (p *Proxy) SetVLESSFP(fp string) {
 	p.ensureMeta()
-	p.meta.vlessFP.Store(ptrTo(fp))
+	for {
+		old := p.meta.vless.Load()
+		next := vlessMeta{}
+		if old != nil {
+			next = *old
+		}
+		next.FP = fp
+		if p.meta.vless.CompareAndSwap(old, &next) {
+			return
+		}
+	}
 }
 
 // SetVLESS sets VLESS-specific fields (called by checker after validation).

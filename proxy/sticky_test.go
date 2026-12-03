@@ -98,3 +98,45 @@ func TestPinPoolExpirySweep(t *testing.T) {
 		t.Fatalf("expiry sweep left %d pins alive, want 1 (the fresh one)", n)
 	}
 }
+
+func TestPinPool(t *testing.T) {
+	p1 := mustProxy(t, "http://10.1.0.1:3128")
+	p2 := mustProxy(t, "http://10.1.0.2:3128")
+
+	pool := NewPinPool(50*time.Millisecond, 4)
+	pool.Set("k1", p1)
+	pool.Set("k2", p2)
+	if pool.Get("k1") != p1 {
+		t.Fatal("k1 pin lost")
+	}
+	if pool.Get("zzz") != nil {
+		t.Fatal("missing pin hit")
+	}
+	pool.Del("k2")
+	if pool.Get("k2") != nil {
+		t.Fatal("k2 pin not deleted")
+	}
+
+	pool.Set("k3", p2)
+	pool.Set("k4", p2)
+	pool.DropProxy(p2.Key())
+	if pool.Get("k3") != nil || pool.Get("k4") != nil {
+		t.Fatal("DropProxy did not release p2 pins")
+	}
+
+	time.Sleep(60 * time.Millisecond)
+	if pool.Get("k1") != nil {
+		t.Fatal("pin did not expire")
+	}
+
+	pool2 := NewPinPool(time.Minute, 2)
+	pool2.Set("a", p1)
+	pool2.Set("b", p1)
+	pool2.Set("c", p1) // must evict the LRU, "a"
+	if pool2.Get("a") != nil {
+		t.Fatal("LRU eviction failed")
+	}
+	if pool2.Get("b") == nil || pool2.Get("c") == nil {
+		t.Fatal("live pins evicted")
+	}
+}

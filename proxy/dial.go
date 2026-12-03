@@ -26,30 +26,40 @@ import (
 	"h12.io/socks"
 )
 
-// isSocks reports whether the schema is a SOCKS protocol.
-func isSocks(schema string) bool {
-	return schema == "socks4" || schema == "socks5"
+// proxyDialer is the common signature of every non-plain-HTTP tunnel dialer.
+type proxyDialer func(*Proxy, time.Duration, context.Context, string, string) (net.Conn, error)
+
+// proxyDialerFor returns the protocol-specific dialer and whether p needs a
+// custom dialer. http/https return false because net/http's ProxyURL already
+// handles CONNECT; keeping this table in one place means a new protocol adds
+// one case instead of editing dialProxy and checker_probe separately.
+func proxyDialerFor(schema string) (proxyDialer, bool) {
+	switch schema {
+	case "socks4", "socks5":
+		return socksDialTimeout, true
+	case "vless":
+		return dialVLESS, true
+	case "trojan":
+		return dialTrojan, true
+	case "ss":
+		return dialShadowsocks, true
+	case "hy2", "hysteria2":
+		return dialHysteria2, true
+	case "tuic":
+		return dialTUIC, true
+	default:
+		return nil, false
+	}
 }
 
 // dialProxy opens a TCP connection to addr tunnelling through proxy p.
-// Works for http/https (CONNECT), socks4/socks5, vless, trojan, shadowsocks and hysteria2.
+// Works for http/https (CONNECT), socks4/socks5, vless, trojan, shadowsocks,
+// hysteria2 and tuic.
 func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
-	switch p.Schema {
-	case "socks4", "socks5":
-		return socksDialTimeout(p, timeout, ctx, network, addr)
-	case "vless":
-		return dialVLESS(p, timeout, ctx, network, addr)
-	case "trojan":
-		return dialTrojan(p, timeout, ctx, network, addr)
-	case "ss":
-		return dialShadowsocks(p, timeout, ctx, network, addr)
-	case "hy2", "hysteria2":
-		return dialHysteria2(p, timeout, ctx, network, addr)
-	case "tuic":
-		return dialTUIC(p, timeout, ctx, network, addr)
-	default: // http, https
-		return connectHTTPProxy(p, timeout, ctx, network, addr)
+	if dial, ok := proxyDialerFor(p.Schema); ok {
+		return dial(p, timeout, ctx, network, addr)
 	}
+	return connectHTTPProxy(p, timeout, ctx, network, addr)
 }
 
 // connectHTTPProxy establishes a CONNECT tunnel through an http/https proxy.

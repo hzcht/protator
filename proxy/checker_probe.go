@@ -388,46 +388,11 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 		IdleConnTimeout:       30 * time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 	}
-	if isSocks(p.Schema) {
+	if dial, ok := proxyDialerFor(p.Schema); ok {
 		tr.Proxy = nil
 		to := c.cfg.Checker.ConnectT.Duration
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return socksDialTimeout(p, to, ctx, network, addr)
-		}
-	}
-	if p.IsVLESS() {
-		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialVLESS(p, to, ctx, network, addr)
-		}
-	}
-	if p.IsTrojan() {
-		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialTrojan(p, to, ctx, network, addr)
-		}
-	}
-	if p.IsSS() {
-		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialShadowsocks(p, to, ctx, network, addr)
-		}
-	}
-	if p.IsHy2() {
-		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialHysteria2(p, to, ctx, network, addr)
-		}
-	}
-	if p.IsTUIC() {
-		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialTUIC(p, to, ctx, network, addr)
+			return dial(p, to, ctx, network, addr)
 		}
 	}
 

@@ -21,6 +21,15 @@ type protocolClientCache[T any] struct {
 	mu      sync.Mutex
 	entries map[string]*protocolClientEntry[T]
 	close   func(T)
+	// idle overrides protocolClientIdle for tests; zero means the constant.
+	idle time.Duration
+}
+
+func (c *protocolClientCache[T]) idleTimeout() time.Duration {
+	if c.idle > 0 {
+		return c.idle
+	}
+	return protocolClientIdle
 }
 
 func (c *protocolClientCache[T]) acquire(key string, create func() (T, error)) (T, func(), error) {
@@ -31,11 +40,13 @@ func (c *protocolClientCache[T]) acquire(key string, create func() (T, error)) (
 			e.idle = nil
 		}
 		e.refs++
+		Stats.ProtocolClientHits.Add(1)
 		c.mu.Unlock()
 		return e.value, c.releaseFunc(key, e), nil
 	}
 	c.mu.Unlock()
 
+	Stats.ProtocolClientMisses.Add(1)
 	value, err := create()
 	if err != nil {
 		var zero T
@@ -58,6 +69,7 @@ func (c *protocolClientCache[T]) acquire(key string, create func() (T, error)) (
 	}
 	e := &protocolClientEntry[T]{value: value, refs: 1}
 	c.entries[key] = e
+	Stats.ProtocolClientsActive.Add(1)
 	c.mu.Unlock()
 	return value, c.releaseFunc(key, e), nil
 }
@@ -81,10 +93,12 @@ func (c *protocolClientCache[T]) release(key string, e *protocolClientEntry[T]) 
 	if e.idle != nil {
 		e.idle.Stop()
 	}
-	e.idle = time.AfterFunc(protocolClientIdle, func() {
+	e.idle = time.AfterFunc(c.idleTimeout(), func() {
 		c.mu.Lock()
 		if current := c.entries[key]; current == e && e.refs == 0 {
 			delete(c.entries, key)
+			Stats.ProtocolClientsActive.Add(-1)
+			Stats.ProtocolClientEvictions.Add(1)
 			c.mu.Unlock()
 			c.close(e.value)
 			return
@@ -111,6 +125,8 @@ func (c *protocolClientCache[T]) invalidate(key string, value T) {
 	if e.idle != nil {
 		e.idle.Stop()
 	}
+	Stats.ProtocolClientsActive.Add(-1)
+	Stats.ProtocolClientInvalidations.Add(1)
 	c.mu.Unlock()
 	c.close(value)
 }
@@ -119,6 +135,9 @@ func (c *protocolClientCache[T]) closeAll() {
 	c.mu.Lock()
 	entries := c.entries
 	c.entries = nil
+	if len(entries) > 0 {
+		Stats.ProtocolClientsActive.Add(-int64(len(entries)))
+	}
 	c.mu.Unlock()
 	for _, e := range entries {
 		if e.idle != nil {

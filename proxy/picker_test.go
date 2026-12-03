@@ -276,3 +276,29 @@ func TestPickerSpreadsLoadAcrossProvenPool(t *testing.T) {
 		t.Errorf("kept picking a saturated proxy (%d/100); load is not being spread", hits)
 	}
 }
+
+// TestPickHealthyPrefersLowestLoad verifies the load-aware term of the picker:
+// among equal-health proxies the one with fewer open tunnels wins.
+func TestPickHealthyPrefersLowestLoad(t *testing.T) {
+	p1 := mustProxy(t, "http://10.1.0.1:3128")
+	p2 := mustProxy(t, "http://10.1.0.2:3128")
+	b := NewBucket(16)
+	b.Add(p1)
+	b.Add(p2)
+	// identical health, but p1 already carries 3 tunnels
+	p1.MarkInFlight()
+	p1.MarkInFlight()
+	p1.MarkInFlight()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for i := 0; i < 20; i++ {
+		p, err := b.PickHealthy(ctx, 64, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p != p2 {
+			t.Fatalf("pick %d = %q, want p2 (under load)", i, p.Addr())
+		}
+	}
+}

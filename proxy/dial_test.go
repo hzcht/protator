@@ -106,3 +106,16 @@ func (c *closedConn) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+func TestProxyDialerForSchemas(t *testing.T) {
+	for _, schema := range []string{"socks4", "socks5", "vless", "trojan", "ss", "hy2", "hysteria2", "tuic"} {
+		if _, ok := proxyDialerFor(schema); !ok {
+			t.Errorf("proxyDialerFor(%q) = no dialer", schema)
+		}
+	}
+	for _, schema := range []string{"", "http", "https", "gopher"} {
+		if _, ok := proxyDialerFor(schema); ok {
+			t.Errorf("proxyDialerFor(%q) unexpectedly has a custom dialer", schema)
+		}
+	}
+}

@@ -11,6 +11,7 @@ go run -tags with_utls ./main -config config/config.toml
 ```
 
 The working directory must be the repo root — all config and data paths are relative. The binary logs a warning if it starts in a subdirectory of a git checkout (the old `main/` duplicate layout).
+By default the console and log files get startup, listener, one-minute stats, warning/error and shutdown lines. Add `-debug` (or `.\main\start.ps1 -Debug`) for per-site collector, per-candidate checker and per-dial serving lines.
 On start you will see `all listeners ready: http=... https=... socks5=... (queue=N)`.
 
 ## Listeners (defaults)

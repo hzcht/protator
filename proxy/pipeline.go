@@ -6,6 +6,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"protator/internal/logx"
 )
 
 // ExitReason reports why RunCheckLoop returned. The supervisor in main needs
@@ -127,7 +129,7 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 				Stats.CredentialedPooled.Add(1)
 			}
 			if *persisted%1000 == 0 {
-				log.Printf("checker: pool=%d candidates persisted", pool.Len())
+				logx.Debugf("checker: pool=%d candidates persisted", pool.Len())
 			}
 		}
 		return nil
@@ -141,7 +143,7 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 	if bucket.Add(p) {
 		AppendGood(cfg.Storage.GoodFile, p.URL(), cfg.Storage.GoodFileMaxLines)
 		if bucket.Len()%1000 == 0 {
-			log.Printf("checker: added %s queue=%d", p.URL(), bucket.Len())
+			logx.Debugf("checker: added %s queue=%d", p.URL(), bucket.Len())
 		}
 	}
 	return nil

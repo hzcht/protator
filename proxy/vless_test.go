@@ -326,3 +326,15 @@ func TestCheckVLESSEndToEnd(t *testing.T) {
 		t.Fatalf("validated proxy lost its UUID: %+v", p)
 	}
 }
+
+func TestSetVLESSFPKeepsVLESSFields(t *testing.T) {
+	p := &Proxy{Schema: "vless", Host: "example.com", Port: 443, meta: &ProxyMeta{}}
+	p.SetVLESS(testVLESSUUID, vlessFlowVision, "sni.example", "pbk", "sid", "/spider", false)
+	p.SetVLESSFP("firefox")
+	if p.GetVLESSFP() != "firefox" || p.GetVLESSUUID() != testVLESSUUID ||
+		p.GetVLESSFlow() != vlessFlowVision || p.GetVLESSSNI() != "sni.example" ||
+		p.GetVLESSPbk() != "pbk" || p.GetVLESSSid() != "sid" ||
+		p.GetVLESSSpider() != "/spider" || p.GetVLESSNoTLS() {
+		t.Fatalf("metadata lost after SetVLESSFP: %+v", p.GetTUIC())
+	}
+}

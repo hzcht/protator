@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"protator/internal/logx"
 )
 
 // Collector scrapes proxy-list pages (HTTP first, browser as fallback) and
@@ -266,7 +268,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 			if len(r.cands) > 0 {
 				p.MarkServeOK(0)
 				c.bucket.Promote(p) // served a genuine fetch: earn the hot tail
-				log.Printf("collector: %s ok via %s attempt %d", site, p.URL(), attempt+1)
+				logx.Debugf("collector: %s ok via %s attempt %d", site, p.URL(), attempt+1)
 				n := c.emit(ctx, site, r.cands, out)
 				c.record(site, true, len(r.cands), n, r.note)
 				return n
@@ -370,10 +372,10 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 		for i := 0; i < len(cands) && len(sampled) < n; i += step {
 			sampled = append(sampled, cands[i])
 		}
-		log.Printf("collector: %s capped %d -> sampled %d candidates", site, len(cands), len(sampled))
+		logx.Debugf("collector: %s capped %d -> sampled %d candidates", site, len(cands), len(sampled))
 		cands = sampled
 	}
-	log.Printf("collector: %s -> %d candidates", site, len(cands))
+	logx.Debugf("collector: %s -> %d candidates", site, len(cands))
 	// Protocol-tagged list URLs (socks5.txt, http.txt, protocol=..., type=...)
 	// hint the probe order so the common case checks one protocol instead of
 	// four. The hint is advisory only — Check falls back to the rest.

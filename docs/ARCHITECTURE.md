@@ -1,6 +1,6 @@
 # Architecture
 
-Principled block scheme of the application. Code map: entrypoint `main/proxy.go`, all logic in `proxy/`.
+Principled block scheme of the application. Code map: entrypoint `main/main.go` (calls `internal/app.Run`), service wiring in `internal/app/proxy.go`, all proxy logic in `proxy/`.
 
 ## 1. Whole system
 
@@ -254,7 +254,10 @@ UDP relay are rejected at extraction. The transport opens ordinary TCP
 streams to targets through a shared Hysteria2 client (cached per proxy key,
 released on stream close and closed on idle/shutdown) with context/timeout
 and a domain resolver that honours the dial context; it is not a CONNECT
-proxy. `proxy/hysteria2_test.go` includes
+proxy. Cache activity is visible as `protocol_client_hits_total`,
+`protocol_client_misses_total`, `protocol_clients_active`,
+`protocol_client_evictions_total` and `protocol_client_invalidations_total`.
+`proxy/hysteria2_test.go` includes
 unit, URL-round-trip, checker, concurrent stress, raw TCP e2e, HTTP transport
 e2e, and real `apernet/hysteria` local-server tests.
 
@@ -271,7 +274,8 @@ UDP relay is not exposed. Canonical `tuic://` output round-trips all metadata;
 UUID/password, SNI, ALPN, congestion, relay mode, insecure, zero-RTT, and
 heartbeat join candidate identity. The transport uses a shared client per
 proxy key with an independent setup context, per-call timeout, cancellation,
-and idle/shutdown cleanup. `proxy/tuic_test.go` pins parser, URL, extraction, checker metadata, fuzz
+and idle/shutdown cleanup; it shares the `protocol_client_*` cache counters.
+`proxy/tuic_test.go` pins parser, URL, extraction, checker metadata, fuzz
 seeds, cancellation, concurrent stress, and a real local `tuic.Service`
 end-to-end server.
 
@@ -279,9 +283,9 @@ end-to-end server.
 
 | Component | File | Role |
 |-----------|------|------|
-| Entrypoint | `main/proxy.go` | Loads config, seeds bucket, starts the supervised checker worker pool, collector, revalidator, saver, stats logger, 3 listeners + admin. Helpers: `buildGoproxy`, `saveQueue`. The validation pipeline itself (`RunCheckLoop`, `RevalidateSeeded`) lives in `proxy/pipeline.go`. |
+| Entrypoint | `main/main.go` + `internal/app/proxy.go` | `main` is the executable stub; `app.Run` loads config, seeds bucket, starts the supervised checker worker pool, collector, revalidator, saver, stats logger, 3 listeners + admin. Helpers: `buildGoproxy`, `saveQueue`. The validation pipeline itself (`RunCheckLoop`, `RevalidateSeeded`) lives in `proxy/pipeline.go`. |
 | Bucket | `proxy/bucket.go` + `proxy/pick.go` + `proxy/bucket_live.go` | Concurrency-safe live queue (dedup by full URL, `Random`, `Subscribe` change notifications — a subscriber list: the forward dialer and the admin WebSocket both register, neither replaces the other), curated `hot` tail plus the cached proven pool (`freshPool`), per-source counts, `PickHealthy`/`Random`. The serving-path policy (proof tiers, `rankPick`, `betterPick`) is `pick.go`; the admin rendering surface (`LiveList`/`LiveListPage`, hot/served/checked/all) is `bucket_live.go`. |
-| ForwardDialer | `proxy/upstream.go` | `DialContext` with failover + passive feedback; `loop` set dials known-proxy addresses directly (anti self-loop); `NewTransport` (no keep-alives). |
+| ForwardDialer | `proxy/upstream.go` + `proxy/upstream_conn.go` + `proxy/upstream_serve.go` | `DialContext` with failover + passive feedback; `loop` set dials known-proxy addresses directly (anti self-loop); `NewTransport` (no keep-alives). |
 | ProxyTransport | `proxy/transport.go` | Request-level failover for plain HTTP (retries with a fresh transport, body rewound for retries), interstitial + block-page detection with a bounded `serve_sniff_timeout` sniff, device-junk/network-error classification. |
 | Sticky sessions | `proxy/sticky.go` | `PinPool`: pins a proxy to a stickiness key (`serve_pin_ttl`, LRU eviction + reverse index). The key is the client-supplied session header (`X-Sticky-Session`, alias `X-Proxy-Session`, both stripped before forwarding — a session outranks the connection, otherwise the header could never reach the table) or the connection identity shaped by `serve_pin_by`: `conn` (each client TCP connection) or `client` (client host only, so a browser's parallel connections share one exit IP — the only option for HTTPS, where the header would have to travel inside the tunnel). A pinned proxy's death remaps to a fresh pick; `pin_hits_total`/`pin_remaps_total`/`pin_evictions_total`/`pin_expired_total` make that visible. |
 | Dials | `proxy/dial.go` | `connectHTTPProxy` (CONNECT with Basic `Proxy-Authorization` when the URL carries userinfo; optional TLS for `https:` proxies), `socksDialTimeout` (hands h12.io/socks a `?timeout=` so the library bounds its own connect and handshake, then clears the socket deadlines it left armed and closes late connections; userinfo on the socks5 URL becomes RFC 1929 auth), `dialVLESS` (uTLS + REALITY, then `sing-vmess` header/response/Vision; `security=none` runs it on raw TCP), `dialTrojan` (TLS-or-plaintext + SHA224 password handshake, password from the share-link userinfo), `dialShadowsocks` (`proxy/shadowsocks.go`: AEAD 2017/2022 TCP stream, target address in the first chunk, no CONNECT), `dialHysteria2` (`proxy/hysteria2.go`: UDP/QUIC + HTTP/3 auth, TCP target streams), `dialTUIC` (`proxy/tuic_dial.go`: UDP/QUIC + TLS keying-material auth, TCP target streams). |
@@ -290,17 +294,17 @@ end-to-end server.
 | Collector | `proxy/collector.go` + `proxy/collect_fetch.go` | Section 1 left side. Cycle/scheduling: cookie jar, browser-grade headers, per-site cooldown, priority-ordered site walk with `max_sites_per_cycle` / `max_candidates_per_site` caps, blocking `emit`. One fetch: 429/503 + `Retry-After`, binary content-type guard, captcha/block-page classification, per-proxy transport cache, JS-protection hints in logs. |
 | Site telemetry | `proxy/sitestats.go` | `SiteRegistry`: per-source emitted/found/alive/fails, cooldown, deterministic rotation of untried sources, bounded to 200k tracked URLs. |
 | Extractor | `proxy/extract.go` (+ `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`) | Universal `scheme://ip:port`, bare `ip:port`, `[ipv6]:port`, credentialed forms, spys XOR decoder, `document.write` JS reconstruction (`proxy/jswrite.go`), then `regexp.txt` patterns (2 groups either order, or 1 group + `portBefore`). Share links are `trojan://`, `vless://` (`extract_share.go`), `ss://` (`shadowsocks.go`), `hy2://`/`hysteria2://` (`hysteria2.go`) and `tuic://` (`tuic.go`). Gates that may skip passes and the anchored fast path (probes at per-body quad offsets, budgeted at one body of window per pattern with a legacy `FindAll` fallback) are documented in `extract_gate.go`/`extract_anchor.go`; spys and the base64 pass each have their own file. |
-| Proxy model | `proxy/model.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`; `ss://` method+password as `ProxyMeta.ss*`, Hysteria2 `ProxyMeta.hy2*`, TUIC `ProxyMeta.tuic`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/SS/Hysteria2/TUIC/auth accessors plus the share-link query builders. |
+| Proxy model | `proxy/model.go` + `proxy/model_url.go` + `proxy/model_parse.go` + `proxy/model_candidate.go` + `proxy/model_proto.go` | `Proxy` + lock-free (`sync/atomic`) health stats: `consecFails`, `okTotal`/`failTotal`, latency EMA, `lastCheck`/`lastOK`, `source`. `Candidate`, `ParseProxyLine` (userinfo on `http`/`https`/`socks5` kept raw percent-encoded as `ProxyMeta.proxyAuth`; `ss://` method+password as `ProxyMeta.ss*`, Hysteria2 `ProxyMeta.hy2*`, TUIC `ProxyMeta.tuic`). `model_proto.go` holds the cold `ProxyMeta` and its GeoIP/VLESS/trojan/SS/Hysteria2/TUIC/auth accessors plus the share-link query builders. |
 | Storage | `proxy/store.go` + `proxy/store_write.go` + `proxy/provenidx.go` | `store.go` is the read side: `LoadSites` (BOM strip, normalize, dedup), `SiteList` (`LoadSiteList`/`Add`/`Remove`/`Render`), `ReadQueue`, `LoadRegexLines`, `readLinesTail`. `store_write.go` is the write side: `SaveSiteList` (`.bak` for the admin editor), `SaveBucketAtomic`, `AppendGood` (cap + atomic newest-half rotation), the debug-proxies writer, and the one atomic writer `writeFileAtomicTo` (temp + fsync + rename, pattern swept by `SweepOrphanTMP`) that every "replace this file" write goes through. `provenidx.go` saves and restores the warm tier (`storage.proven_file`): the queue stores URLs only, so proof of life, latency EMA, source and geo would otherwise die with the process. |
 | Candidate Pool | `proxy/pool.go` | Persisted failed candidates with source attribution (`addr\t<source-url>`). Rotating re-probe (`Batch`), `Good()` marks validated entries. Caps at `max_candidates`: the oldest line is evicted to make room (never a newly discovered one), the file is trimmed to the tail on load and periodically compacted so it cannot outgrow the cap. |
 | SOCKS5 front | `proxy/socks5_server.go` | Minimal RFC 1928 server, tunnels each session via `ForwardDialer`, idle-deadline relay. Volume-aware verdict (`relayCount`). |
 | TLS | `proxy/tlsutil.go` | Load cert/key from disk or generate ephemeral self-signed; `CertNotAfter` also feeds `/health`'s certificate view. |
 | Browser fallback | `proxy/browser.go` | Lazy headless Chromium via playwright (off by default). |
-| Admin | `main/admin.go`, `main/adminapi.go`, `main/admin_sources.go`, `main/adminproxies.go`, `main/adminhealth.go`, `main/adminlive.go`, `main/adminws.go`, `main/adminassets.go` (embed of `adminweb/`), `main/adminrate.go` | `mixedListener` (0x16 sniffing, one port for HTTP and HTTPS), `routes`, source/live/site handlers, embedded page, WebSocket `/ws`; mutating routes are token-first, then per-IP rate-limited and body-capped. |
-| Alerts | `main/alerts.go` | Optional `[alerts]` webhook: the four stats-loop watchdogs POST a per-kind-cooldown JSON event; sends/failures are `proxy.Stats` counters, never a log of the URL. |
-| List service | `main/export.go` | Read-only distribution channel (opt-in via `[export]`): `GET /?count=N&format=txt\|json&schema=…` hands out a random proven-tier sample, rebuilt every `export.refresh_minutes`. Loopback default; no token, no editing. |
-| Logging | `main/logfiles.go`, `main/logging.go` | Per-category rotating sinks + `noiseWriter` (drops stdlib TLS-handshake noise, coalesces the goproxy dial-warn flood). `fileLogSink` backstop drops TLS handshake noise. |
-| Config | `proxy/config.go` | TOML structs + `fillDefaults` + `LoadTests`. |
+| Admin | `internal/app/admin.go`, `internal/app/adminapi.go`, `internal/app/admin_sources.go`, `internal/app/adminproxies.go`, `internal/app/adminhealth.go`, `internal/app/adminlive.go`, `internal/app/adminws.go`, `internal/app/adminassets.go` (embed of `adminweb/`), `internal/app/adminrate.go` | `mixedListener` (0x16 sniffing, one port for HTTP and HTTPS), `routes`, source/live/site handlers, embedded page, WebSocket `/ws`; mutating routes are token-first, then per-IP rate-limited and body-capped. |
+| Alerts | `internal/app/alerts.go` | Optional `[alerts]` webhook: the four stats-loop watchdogs POST a per-kind-cooldown JSON event; sends/failures are `proxy.Stats` counters, never a log of the URL. |
+| List service | `internal/app/export.go` | Read-only distribution channel (opt-in via `[export]`): `GET /?count=N&format=txt\|json&schema=…` hands out a random proven-tier sample, rebuilt every `export.refresh_minutes`. Loopback default; no token, no editing. |
+| Logging | `internal/app/logfiles.go`, `internal/app/logging.go` | Per-category rotating sinks + `noiseWriter` (drops stdlib TLS-handshake noise, coalesces the goproxy dial-warn flood). `fileLogSink` backstop drops TLS handshake noise. |
+| Config | `proxy/config.go` + `proxy/config_defaults.go` | TOML structs, load/validation and per-section `fillDefaults` helpers; `LoadTests` lives in `config.go`. |
 
 ## 5. Data lifecycle
 
@@ -409,14 +413,14 @@ never been proven. `Bucket.LiveList` implements the same scopes for code.
 
 | Loop | File | Interval | Purpose |
 |------|------|----------|---------|
-| `saveLoop` | `main/loops.go` | `storage.save_interval` (1m) | Atomic rewrite of `proxy.lst`, only while the queue is dirty (the dirty flag is set by `Add`/`Remove`). |
-| `statsLoop` | `main/loops.go` | 1 min | Log the queue counts **and** the per-second rates (serve, dial-fail, eviction, checks) from `proxy.Stats`. After 2 empty minutes → emergency collector wake. Also watches the queue **trend**: a 25% drop against the size an hour ago (base ≥200) logs one line an hour and bumps `queue_shrink_warnings_total` — the empty-queue alarm only fires at zero, which is far too late. All four watchdog events are also sent through `main/alerts.go` when `[alerts].webhook_url` is set. |
+| `saveLoop` | `internal/app/loops.go` | `storage.save_interval` (1m) | Atomic rewrite of `proxy.lst`, only while the queue is dirty (the dirty flag is set by `Add`/`Remove`). |
+| `statsLoop` | `internal/app/loops.go` | 1 min | Log the queue counts **and** the per-second rates (serve, dial-fail, eviction, checks) from `proxy.Stats`. After 2 empty minutes → emergency collector wake. Also watches the queue **trend**: a 25% drop against the size an hour ago (base ≥200) logs one line an hour and bumps `queue_shrink_warnings_total` — the empty-queue alarm only fires at zero, which is far too late. All four watchdog events are also sent through `internal/app/alerts.go` when `[alerts].webhook_url` is set. |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Emit up to `collector.pool_retry_batch` candidates (1000 in the shipped config) from the pool, non-blocking, with an adaptive room check. |
 | `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Stale-first revalidation of bucket, capped at `revalidate_max_per_pass` (30k). Skips recently-served (`revalidate_fresh_servers`). |
-| `statsRecorder` (admin) | `main/adminapi.go` | 1 min | Ring buffer of 1440 samples (queue counts + rates) for `/api/stats/history`, the 24h graph and the WebSocket state message. |
-| `beatTracker` | `main/beats.go` | 5s | Stamps the last time each subsystem made progress, from its counter delta. |
-| `startWSNotifier` | `main/adminws.go` | 1 s tick | Coalesced WebSocket delta: bucket-change flags become at most one broadcast per tick, skipped entirely when no client is connected. |
-| `exportService.refreshLoop` | `main/export.go` | `export.refresh_minutes` (5m) | Re-randomizes the served list: unranked scan of the proven tier (`LiveListUnranked` scope=checked in the 15m window), shuffle, trim to `export.list_size`. Bumps `export_list_rebuilds_total`, the beat source for `/health`. |
+| `statsRecorder` (admin) | `internal/app/adminapi.go` | 1 min | Ring buffer of 1440 samples (queue counts + rates) for `/api/stats/history`, the 24h graph and the WebSocket state message. |
+| `beatTracker` | `internal/app/beats.go` | 5s | Stamps the last time each subsystem made progress, from its counter delta. |
+| `startWSNotifier` | `internal/app/adminws.go` | 1 s tick | Coalesced WebSocket delta: bucket-change flags become at most one broadcast per tick, skipped entirely when no client is connected. |
+| `exportService.refreshLoop` | `internal/app/export.go` | `export.refresh_minutes` (5m) | Re-randomizes the served list: unranked scan of the proven tier (`LiveListUnranked` scope=checked in the 15m window), shuffle, trim to `export.list_size`. Bumps `export_list_rebuilds_total`, the beat source for `/health`. |
 
 ## 8. Candidate Pool persistence
 

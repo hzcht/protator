@@ -772,3 +772,10 @@ VLESS `xtls-rprx-vision` requires a build with `-tags with_utls`.
 Without the tag the dialer rejects Vision with an explicit error; VLESS/REALITY
 without Vision still works. Hysteria2 upstream is vendored in `third_party/hysteria`
 with a `go.mod` replace so govulncheck audits the built source.
+
+## 2026-12-03: -debug
+
+Default console/file output is quiet: startup, listeners, one-minute stats,
+warnings/errors and shutdown. Run `main.exe -debug` or
+`main\start.ps1 -Debug` to add per-site collector, per-candidate checker,
+per-proxy revalidation and per-dial serving lines.

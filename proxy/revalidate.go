@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"protator/internal/logx"
 )
 
 // RevalidateLoop periodically re-checks every live proxy and drops the dead ones.
@@ -149,7 +151,7 @@ func RevalidateMany(ctx context.Context, checker *Checker, bucket *Bucket, snap 
 					continue
 				}
 				if err := revalidateOne(ctx, checker, bucket, debug, p); err != nil {
-					log.Printf("revalidate: %s: %v", p.URL(), err)
+					logx.Debugf("revalidate: %s: %v", p.URL(), err)
 				}
 				done.Add(1)
 			}

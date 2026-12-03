@@ -36,33 +36,39 @@ third_party/hysteria/  # vendored v2.14.0, pinned by a go.mod replace
 │   ├── candidates.lst     # Failed candidates pool
 │   ├── debug_proxies.txt   # Last N validated proxies
 │   └── logs/               # Rotating log files
-├── main/                    # Entrypoint & admin
-│   ├── proxy.go            # main() + wiring (buildPipeline, startCollector)
-│   ├── doc.go              # Package documentation
-│   ├── servers.go          # HTTP/HTTPS/SOCKS5 listeners
-│   ├── export.go           # List distribution service: GET /?count=N&format=txt|json&schema=…, proven sample
-│   ├── loops.go            # Wiring + housekeeping loops (save, stats, watchdogs)
-│   ├── alerts.go           # Optional watchdog webhook (per-kind cooldown, counted)
-│   ├── workers.go          # checkerWorkers: validation pool + supervisor
-│   ├── beats.go            # Subsystem heartbeats (last cycle/pass/save) + exposure warning
-│   ├── admin.go            # Admin listener (mixed HTTP/HTTPS) + routes
-│   ├── adminapi.go         # Shared admin struct + stats ring + wake/shutdown + JSON helpers
-│   ├── admin_sources.go    # /api/sources rows, cooldown reset, /api/sites editor
-│   ├── adminproxies.go     # /api/proxies list+exports, revalidate, drop
-│   ├── adminhealth.go      # /health, /ready, /api/metrics, /api/logs, /api/config, token, cert view
-│   ├── adminrate.go        # Per-IP admin rate limit + body cap on mutating routes
-│   ├── adminlive.go        # liveRow, live page, delta, CSV/text exporters
-│   ├── adminws.go          # wsHub: WebSocket connections, diff, coalesced notifier
-│   ├── adminassets.go      # //go:embed of adminweb/{index.html,admin.css,admin.js}
-│   ├── adminweb/           # The real UI files (HTML/CSS/JS)
-│   ├── logfiles.go         # Per-category rotating log sinks + in-memory tail
-│   ├── logging.go          # noiseWriter (TLS noise filter + goproxy WARN coalesce)
-│   ├── OPS.md              # Operator manual (Russian)
-│   ├── start.ps1           # Ops: start/restart
-│   └── stop.ps1            # Ops: graceful stop
+├── main/                    # Command entrypoint (one file)
+│   ├── main.go              # app.Run() stub
+│   ├── OPS.md               # Operator manual (Russian)
+│   ├── start.ps1            # Ops: start/restart
+│   └── stop.ps1             # Ops: graceful stop
+├── internal/app/            # Service wiring, admin, listeners
+│   ├── proxy.go             # Run(): flags + wiring (buildPipeline, startCollector)
+│   ├── doc.go               # Package documentation
+│   ├── servers.go           # HTTP/HTTPS/SOCKS5 listeners
+│   ├── export.go            # List distribution service
+│   ├── loops.go             # Housekeeping loops (save, stats, watchdogs)
+│   ├── alerts.go            # Optional watchdog webhook
+│   ├── workers.go           # checkerWorkers: validation pool + supervisor
+│   ├── beats.go             # Subsystem heartbeats + exposure warning
+│   ├── admin.go             # Admin listener (mixed HTTP/HTTPS) + routes
+│   ├── adminapi.go          # Shared admin struct, stats ring, JSON helpers
+│   ├── admin_sources.go     # /api/sources, /api/sites
+│   ├── adminproxies.go      # /api/proxies, revalidate, drop
+│   ├── adminhealth.go       # /health, /ready, /api/metrics, /api/logs, /api/config
+│   ├── adminrate.go         # Per-IP admin rate limit + body cap
+│   ├── adminlive.go         # liveRow + CSV/text exporters
+│   ├── adminws.go           # WebSocket hub
+│   ├── adminassets.go       # //go:embed of adminweb/
+│   ├── adminweb/            # Real UI files (HTML/CSS/JS)
+│   ├── logfiles.go          # Rotating log sinks + in-memory tail
+│   └── logging.go           # noiseWriter (TLS noise filter + goproxy WARN coalesce)
+├── internal/logx/           # -debug gate (Debugf)
 ├── proxy/                   # Core logic
 │   ├── doc.go              # Package documentation
-│   ├── model.go            # Proxy, Candidate, atomic health stats, URL/Key/parse
+│   ├── model.go            # Proxy, Candidate, atomic health stats
+model_url.go        # Addr/URL/URLLen/AppendURL/Key
+model_parse.go      # ParseProxyLine + host/port helpers
+model_candidate.go  # Candidate.HasCredentials + identity key
 │   ├── model_proto.go      # ProxyMeta + GeoIP/VLESS/trojan/SS accessors + query builders
 │   ├── bucket.go           # Live queue, hot tail, Subscribe, PickHealthy
 │   ├── bucket_live.go      # LiveList / LiveListPage + liveness scopes (admin surface)
@@ -75,7 +81,9 @@ third_party/hysteria/  # vendored v2.14.0, pinned by a go.mod replace
 │   ├── checkstage.go       # Where a validation died + how long it took (check_fail_*/check_duration_*)
 │   ├── collector.go        # Site scraping: rotation, cycles, emit, dedup
 │   ├── collect_fetch.go    # One fetch: transport cache + response classification
-│   ├── upstream.go         # ForwardDialer with failover + passive feedback
+│   ├── upstream.go         # ForwardDialer: failover, pick, transport
+upstream_conn.go    # first-byte / proxyConn half-close wrappers
+upstream_serve.go   # CONNECT supervision + relay
 │   ├── dial.go             # CONNECT, SOCKS, VLESS (uTLS + REALITY), Shadowsocks
 │   ├── shadowsocks.go      # ss:// parser + AEAD 2017/2022 TCP dialer
 vless_reality.go    # REALITY TLS 1.3 ClientHello auth + cert verification
@@ -97,7 +105,8 @@ protocolclients.go  # cached-client shutdown release
 │   ├── sitestats.go        # SiteRegistry (telemetry + cooldown + priority)
 │   ├── stats.go            # Process-wide counter registry (proxy.Stats)
 │   ├── guard.go            # RecoverPanic / GuardedSend (panic -> log + counter)
-│   ├── config.go           # TOML config structs + fillDefaults
+│   ├── config.go           # TOML config structs + load/validate
+config_defaults.go  # per-section default helpers
 │   ├── store.go            # File readers (sites, queue, regex) + line helpers
 │   ├── store_write.go      # Atomic writers: sites, queue, good-file rotation, temp sweep
 │   ├── provenidx.go        # Warm-tier sidecar: save/restore proof of life on restart
@@ -168,15 +177,15 @@ go test ./proxy/ -run TestCandidatePoolKeepsSource -v
 go test ./proxy/ -run TestPipeline -v
 
 # Admin tests
-go test ./main/ -run TestAdmin -v
+go test ./internal/app/ -run TestAdmin -v
 ```
 
 ### Test Conventions
 - Use `t.TempDir()` for all file I/O
 - No network access in unit tests (use in-test CONNECT proxy from `proxy/pipeline_test.go`)
-- Loop contracts are pinned by dedicated test files (`proxy/revalidate_test.go`, `proxy/poolloop_test.go`, `proxy/collector_test.go`, `proxy/bucket_wait_test.go`, the admin WS token gate in `main/admin_test.go`) — extend the matching file instead of inventing a parallel one
+- Loop contracts are pinned by dedicated test files (`proxy/revalidate_test.go`, `proxy/poolloop_test.go`, `proxy/collector_test.go`, `proxy/bucket_wait_test.go`, the admin WS token gate in `internal/app/adminws_test.go`) — extend the matching file instead of inventing a parallel one
 - Parser fuzz targets live in `proxy/fuzz_test.go` (proxy lines, credential columns, share links); a new hostile-seed corpus belongs there, never in a log message with a credential value
-- `main/adminrate_test.go` covers the real limiter; `newTestAdminBucket` deliberately raises the per-minute budget so the 700-line admin suite does not trip it
+- `internal/app/adminrate_test.go` covers the real limiter; `newTestAdminBucket` deliberately raises the per-minute budget so the admin suite does not trip it
 - `go test -race` does not build on the Windows box itself (no gcc/cgo) — run it through WSL, see "Race detector via WSL" below
 
 ### Race detector via WSL
@@ -219,7 +228,7 @@ every push to master and every PR:
 - **ubuntu** — `go test -tags with_utls ./... -race -count=1`: the race detector now runs
   automatically on every change; the WSL workflow above is for local
   iterations only.
-- **quality** - `go mod verify`, `golangci-lint`, `gosec` over `./main/... ./proxy/... ./util/...` (vendored third_party excluded), and `govulncheck ./...` on Go 1.27.4. Findings block the merge.
+- **quality** - `go mod verify`, `golangci-lint`, `gosec` over `./main/... ./internal/... ./proxy/... ./util/...` (vendored third_party excluded), and `govulncheck ./...` on Go 1.27.4. Findings block the merge.
 - **windows** - the local gate verbatim: `go build ./...`, `go vet ./...`,
   `gofmt -l main proxy util` (must stay silent), plus `go test ./... -count=1`.
   The gofmt step prints the offending files instead of failing on a bare
@@ -245,6 +254,12 @@ the toolchain.
 
 ## 6. Logging Conventions
 
+The default log level is quiet: startup/wiring, listeners, the one-minute
+queue stats, warnings/errors and shutdown. Per-site collector lines,
+per-candidate checker lines, revalidation per-proxy failures and per-dial
+serve failures use `logx.Debugf` (`internal/logx`) and appear only with
+`-debug` / `start.ps1 -Debug`.
+
 Prefix every log line with component:
 ```go
 log.Printf("collector: %s -> %d candidates", site, len(cands))
@@ -253,13 +268,13 @@ log.Printf("serve: CONNECT %s via %s dial failed: %v", addr, p.URL(), err)
 log.Printf("revalidate: dropped %s (%v)", p.URL(), err)
 ```
 
-`noiseWriter` (in `main/logging.go`) filters:
+`noiseWriter` (in `internal/app/logging.go`) filters:
 - Stdlib `TLS handshake error from` → dropped entirely
 - Goproxy `[n] WARN: Error dialing to host:port` → coalesced (1 line per 30s per target)
 
 ## 7. Configuration
 
-Defaults live in `Config.fillDefaults()` (`proxy/config.go`); `config/config.toml` mirrors them with comments. **Change both** when adding new tunables.
+Defaults live in `Config.fillDefaults()` (`proxy/config_defaults.go`); `config/config.toml` mirrors them with comments. **Change both** when adding new tunables.
 
 ### Key configs for developers
 ```toml
@@ -500,7 +515,7 @@ cancellation, concurrent stress, and real local `tuic.Service` e2e.
 
 ## 11. Admin UI Development
 
-The UI lives in real files — `main/adminweb/{index.html,admin.css,admin.js}` — embedded by `main/adminassets.go` (`indexHTML`/`adminCSS`/`adminJS` are the embedded vars, not the source). Edit the files and rebuild the binary; no external assets/CDN.
+The UI lives in real files — `internal/app/adminweb/{index.html,admin.css,admin.js}` — embedded by `internal/app/adminassets.go` (`indexHTML`/`adminCSS`/`adminJS` are the embedded vars, not the source). Edit the files and rebuild the binary; no external assets/CDN.
 
 ### Adding a new tab
 1. Add `<section id="newtab" class="panel">` + the tab button in `<nav class="tabs">` in `adminweb/index.html`
@@ -537,7 +552,7 @@ go vet ./...
 go test ./... -count=1
 go build ./...
 
-# Update version in main/proxy.go if needed
+# Update version in internal/app/proxy.go if needed
 # Tag: git tag vX.Y.Z && git push --tags
 ```
 

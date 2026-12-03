@@ -285,6 +285,11 @@ nobody can find.
   WebSocket admin-token gate (401 before the hijack; pass-through when no
   token is configured). Coverage: proxy 69.8% → 73.1%, main 49.3% → 50.0%;
   221 test/bench/fuzz functions.
+- **QUIC client-cache telemetry.** The Hysteria2/TUIC client cache now reports
+  `protocol_client_hits_total`, `protocol_client_misses_total`,
+  `protocol_clients_active`, `protocol_client_evictions_total` and
+  `protocol_client_invalidations_total` through `proxy.Stats`, so a
+  re-handshake storm is visible instead of looking like a slow upstream.
 
 ### Changed
 

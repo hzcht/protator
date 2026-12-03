@@ -8,7 +8,8 @@
 param(
     [string]$Config = "config/config.toml",
     [switch]$Check,
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$Debug
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,8 +75,10 @@ if ($Check) {
 # directory must be the repo root — ".." resolved against the invoker's CWD
 # (the old bug) put those paths outside the repo and started with an empty
 # queue and no sites every time the script was run from elsewhere.
+$argList = @("-config", (Join-Path $root $Config))
+if ($Debug) { $argList += "-debug" }
 Start-Process -FilePath $exe `
-    -ArgumentList "-config", (Join-Path $root $Config) `
+    -ArgumentList $argList `
     -WorkingDirectory $root `
     -WindowStyle Hidden `
     -RedirectStandardError (Join-Path $root "data/instance_err.log")
