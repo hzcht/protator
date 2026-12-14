@@ -61,17 +61,22 @@ type runOptions struct {
 	debug       bool
 }
 
-func parseRunOptions() runOptions {
-	cfgPath := flag.String("config", "config/config.toml", "path to TOML config")
-	checkOnly := flag.Bool("check", false, "validate config and required files, then exit")
-	showVersion := flag.Bool("version", false, "print the build version and exit")
-	debugLog := flag.Bool("debug", false, "verbose per-site/per-candidate/per-dial logging")
-	flag.Parse()
+// parseRunOptions parses the command line into runOptions. It uses a private
+// FlagSet so tests can drive it without touching the global flag.CommandLine
+// (and so two runs in one process would not registry-conflict). Parse errors
+// keep the standard command-line behaviour: usage on stderr, exit 2.
+func parseRunOptions(args []string) runOptions {
+	fs := flag.NewFlagSet("protator", flag.ExitOnError)
+	cfgPath := fs.String("config", "config/config.toml", "path to TOML config")
+	checkOnly := fs.Bool("check", false, "validate config and required files, then exit")
+	showVersion := fs.Bool("version", false, "print the build version and exit")
+	debugLog := fs.Bool("debug", false, "verbose per-site/per-candidate/per-dial logging")
+	_ = fs.Parse(args)
 	return runOptions{config: *cfgPath, checkOnly: *checkOnly, showVersion: *showVersion, debug: *debugLog}
 }
 
 func Run() {
-	opts := parseRunOptions()
+	opts := parseRunOptions(os.Args[1:])
 	logx.SetDebug(opts.debug)
 
 	if opts.showVersion {

@@ -73,11 +73,14 @@ jobs:
       # Name the offenders instead of failing on a bare `test -z`: this gate
       # once failed for months with no visible reason (CRLF checkout, see
       # .gitattributes) because the list was swallowed by the -z test.
-      - name: gofmt
+      # gofumpt, not gofmt: the local gate is gofumpt -l main internal proxy
+      # util, and internal/ must be covered too.
+      - name: gofumpt
         run: |
-          files=$(gofmt -l main proxy util)
+          go install mvdan.cc/gofumpt@v0.12.0
+          files=$(gofumpt -l main internal proxy util)
           if [ -n "$files" ]; then
-            echo "gofmt wants to rewrite:"
+            echo "gofumpt wants to rewrite:"
             echo "$files"
             exit 1
           fi

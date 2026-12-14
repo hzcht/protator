@@ -300,41 +300,9 @@ func TestLiveVLESSThroughChecker(t *testing.T) {
 		VLESSNoTLS:  prof.noTLS,
 	}
 
-	cfg := &Config{}
-	cfg.Checker.SelfIPURLs = []string{"https://api.ipify.org"}
-	cfg.Checker.E2EProbe = true
-	cfg.Checker.TCPTimeout = Duration{8 * time.Second}
-	cfg.Checker.ConnectT = Duration{10 * time.Second}
-	cfg.Checker.TLSHandshake = Duration{8 * time.Second}
-	cfg.Checker.ResponseT = Duration{15 * time.Second}
-	cfg.Checker.TotalT = Duration{30 * time.Second}
-	cfg.Checker.Budget = Duration{60 * time.Second}
-	checker := &Checker{
-		cfg:        cfg,
-		selfIP:     net.ParseIP("203.0.113.1"),
-		ipRe:       reAnyIP,
-		allowBogon: true, // the test server is on the LAN; never in production
-	}
-	checker.tests = []ContentTest{{
-		Name:        "httpbin.org/ip",
-		URL:         "https://httpbin.org/ip",
-		MustContain: []string{`"origin":`},
-	}}
-	// Public probe services (and the shared upstream) can hiccup; one retry
-	// keeps the opt-in test honest without turning a service blip into red.
-	var found *Proxy
-	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		found, err = checker.Check(cand)
-		if err == nil {
-			break
-		}
-	}
-	if err != nil {
-		t.Fatalf("%s: Check: %v", prof.remarks, err)
-	}
-	if found == nil || found.Schema != "vless" || found.GetVLESSUUID() != prof.uuid {
-		t.Fatalf("%s: Check returned %+v", prof.remarks, found)
+	found := checkLive(t, newLiveChecker(), cand)
+	if found.Schema != "vless" || found.GetVLESSUUID() != prof.uuid {
+		t.Fatalf("%s: Check returned a different proxy", prof.remarks)
 	}
 	if found.Latency() <= 0 {
 		t.Fatalf("%s: Check did not record a latency", prof.remarks)

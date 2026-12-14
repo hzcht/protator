@@ -60,9 +60,9 @@ func TestExtractCachedBounds(t *testing.T) {
 			t.Fatalf("body %d: got %d candidates", i, len(got))
 		}
 	}
-	e.cacheMu.Lock()
-	entries, order, cands := len(e.cache), len(e.cacheOrder), e.cacheCandidates
-	e.cacheMu.Unlock()
+	e.cache.mu.Lock()
+	entries, order, cands := len(e.cache.entries), len(e.cache.order), e.cache.candidates
+	e.cache.mu.Unlock()
 	if entries > extractCacheEntries || order != entries || cands > extractCacheCandidates {
 		t.Fatalf("cache bounds broken: entries=%d order=%d candidates=%d", entries, order, cands)
 	}

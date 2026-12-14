@@ -74,21 +74,70 @@ func requiresIPv4Sub(re *syntax.Regexp, canon *syntax.Regexp) bool {
 	return false
 }
 
-// skips reports whether pattern i provably cannot match a body without a
-// dotted quad. Split out of extract so the one invariant that matters is
+// patternRequiredLiteral returns the longest literal substring that every
+// match of src must contain, or "" when none can be proven. It walks the
+// parsed tree with the same one-sided contract as patternRequiresIPv4: a concat
+// requires every child (so any child's required literal is required), a
+// capture/plus/`{n,}` keeps its child's requirement, and an alternation or a
+// min-0 repeat claims nothing. Case-folded literals are refused because the
+// gate is a byte-exact strings.Contains. The literal is not necessarily at the
+// head — this is not the rejected literal-prefix gate; it fires only when the
+// engine has no literal prefix to jump to (NewExtractor checks LiteralPrefix).
+func patternRequiredLiteral(src string) string {
+	tree, err := syntax.Parse(src, syntax.Perl)
+	if err != nil {
+		return ""
+	}
+	best := ""
+	var walk func(*syntax.Regexp)
+	walk = func(re *syntax.Regexp) {
+		switch re.Op {
+		case syntax.OpLiteral:
+			if re.Flags&syntax.FoldCase != 0 || len(re.Rune) < 3 {
+				return
+			}
+			if lit := string(re.Rune); len(lit) > len(best) {
+				best = lit
+			}
+		case syntax.OpCapture:
+			walk(re.Sub[0])
+		case syntax.OpConcat:
+			for _, sub := range re.Sub {
+				walk(sub)
+			}
+		case syntax.OpPlus:
+			walk(re.Sub[0])
+		case syntax.OpRepeat:
+			if re.Min >= 1 {
+				walk(re.Sub[0])
+			}
+		}
+	}
+	walk(tree)
+	return best
+}
+
+// skips reports whether pass i provably cannot match text: a body without its
+// required literal, or one without a dotted quad for a pattern that requires
+// the canonical quad. Split out of extract so the one invariant that matters is
 // testable: a gate may only ever skip a pass that would have found nothing
 // (TestExtractGatesNeverDropMatches runs the pattern anyway and asserts it
 // comes back empty).
 //
-// ipv4 is the body's hasIPv4Token result, computed once per body. The gate is
-// structural — startsIPv4 proves the head, needsIPv4 proves a *required*
-// group anywhere in the parse — both derived from the pattern's own source.
-func (e *Extractor) skips(i int, ipv4 bool) bool {
-	if ipv4 || i < 0 || i >= len(e.passes) {
+// ipv4 is the body's hasIPv4Token result, computed once per body. Both rules
+// are structural — startsIPv4/needsIPv4 prove a required quad from the parse,
+// literal is a proven required substring — and derived from the pattern's own
+// source. The literal gate only exists for patterns with no literal prefix (the
+// engine already jumps those; a prefix gate measured as noise).
+func (e *Extractor) skips(i int, ipv4 bool, text string) bool {
+	if i < 0 || i >= len(e.passes) {
 		return false
 	}
 	p := &e.passes[i]
-	return p.startsIPv4 || p.needsIPv4
+	if !ipv4 && (p.startsIPv4 || p.needsIPv4) {
+		return true
+	}
+	return p.literal != "" && !strings.Contains(text, p.literal)
 }
 
 // hasAtDigit reports whether any '@' in s is immediately followed by an

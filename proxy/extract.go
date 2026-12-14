@@ -1,12 +1,10 @@
 package proxy
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"net"
 	"regexp"
 	"strings"
-	"sync"
 )
 
 // ipv4RE matches a single IPv4 octet (0-255). Building block of the universal
@@ -126,6 +124,10 @@ type sitePass struct {
 	// its tail is bounded (buildQuadHint, extract_anchor.go); nil keeps the
 	// legacy full-body pass.
 	hint *probeHint
+	// literal is a required substring proven from the parse
+	// (patternRequiredLiteral) when the regexp has no literal prefix for the
+	// engine to jump to; a body without it skips the pass.
+	literal string
 }
 
 // Extractor pulls host:port candidates out of scraped page bodies using the
@@ -140,21 +142,9 @@ type Extractor struct {
 	// TestExtractGatesNeverDropMatches).
 	passes []sitePass
 
-	// ExtractCached memoization state (zero-value usable).
-	cacheMu         sync.Mutex
-	cache           map[[sha256.Size]byte][]Candidate
-	cacheOrder      [][sha256.Size]byte
-	cacheCandidates int
+	// cache is the ExtractCached memo (zero-value usable, extract_cache.go).
+	cache extractCache
 }
-
-// Bounds for ExtractCached: a source without ETag/Last-Modified re-fetches the
-// same page every cycle, so a small FIFO of body hashes turns a repeat into a
-// hash + copy. Entries are bounded both by count and by stored candidate
-// records so one huge page cannot pin the heap.
-const (
-	extractCacheEntries    = 64
-	extractCacheCandidates = 50_000
-)
 
 // NewExtractor compiles the extra regexes from regexp.txt.
 func NewExtractor(regexLines []string) (*Extractor, error) {
@@ -165,11 +155,16 @@ func NewExtractor(regexLines []string) (*Extractor, error) {
 			return nil, fmt.Errorf("bad regex %q: %w", line, err)
 		}
 		starts := startsWithIPv4Group(line)
+		literal := ""
+		if prefix, _ := re.LiteralPrefix(); prefix == "" {
+			literal = patternRequiredLiteral(line)
+		}
 		e.passes = append(e.passes, sitePass{
 			re:         re,
 			startsIPv4: starts,
 			needsIPv4:  starts || patternRequiresIPv4(line),
 			hint:       buildQuadHint(line),
+			literal:    literal,
 		})
 	}
 	return e, nil
@@ -186,55 +181,6 @@ func (e *Extractor) Extract(body []byte) []Candidate {
 	if decoded := tryBase64Text(body); decoded != "" {
 		out = mergeCandidates(out, e.extract(decodeJSWrites(decoded)))
 	}
-	return out
-}
-
-// ExtractCached is Extract with a bounded body-hash memo. Extract is a pure
-// function of the body and the compiled patterns, so an unchanged body always
-// yields the same candidates. Callers mutate the returned slice (the collector
-// stamps Source/Prefer into it), so both hit and miss paths return independent
-// copies and the cache never shares its slice.
-func (e *Extractor) ExtractCached(body []byte) []Candidate {
-	key := sha256.Sum256(body)
-	e.cacheMu.Lock()
-	if cached, ok := e.cache[key]; ok {
-		out := cloneCandidates(cached)
-		e.cacheMu.Unlock()
-		return out
-	}
-	e.cacheMu.Unlock()
-
-	out := e.Extract(body)
-	if len(out) > extractCacheCandidates {
-		return out
-	}
-	e.cacheMu.Lock()
-	if e.cache == nil {
-		e.cache = make(map[[sha256.Size]byte][]Candidate, extractCacheEntries)
-	}
-	if _, exists := e.cache[key]; !exists {
-		e.cache[key] = cloneCandidates(out)
-		e.cacheOrder = append(e.cacheOrder, key)
-		e.cacheCandidates += len(out)
-		for len(e.cache) > extractCacheEntries || e.cacheCandidates > extractCacheCandidates {
-			oldest := e.cacheOrder[0]
-			e.cacheOrder = e.cacheOrder[1:]
-			if evicted, ok := e.cache[oldest]; ok {
-				e.cacheCandidates -= len(evicted)
-				delete(e.cache, oldest)
-			}
-		}
-	}
-	e.cacheMu.Unlock()
-	return out
-}
-
-func cloneCandidates(in []Candidate) []Candidate {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]Candidate, len(in))
-	copy(out, in)
 	return out
 }
 
@@ -514,7 +460,7 @@ func (e *Extractor) extract(text string) []Candidate {
 	// TestSiteAnchoredPathMatchesFindAll.
 	for i := range e.passes {
 		p := &e.passes[i]
-		if e.skips(i, ipv4) {
+		if e.skips(i, ipv4, text) {
 			continue
 		}
 		idxs := findAtQuadTokens(p.re, text, tokens, p.hint)

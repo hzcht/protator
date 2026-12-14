@@ -443,7 +443,7 @@ func (a *admin) applyDirtyWS(truncated bool) {
 			delete(a.ws.prevProxies, url)
 			continue
 		}
-		row := newLiveRow(p, now)
+		row := newLiveRowWithURL(p, now, url)
 		if !row.Served && !row.Checked {
 			// Proof of life slipped past the window without a bucket
 			// event: same verdict a full render would reach.
@@ -471,7 +471,7 @@ func (a *admin) applyDirtyWS(truncated bool) {
 			if p == nil {
 				continue
 			}
-			row := newLiveRow(p, now)
+			row := newLiveRowWithURL(p, now, url)
 			if !row.Served && !row.Checked {
 				continue
 			}

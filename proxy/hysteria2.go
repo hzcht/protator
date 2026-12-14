@@ -183,7 +183,7 @@ func dialHysteria2(p *Proxy, timeout time.Duration, ctx context.Context, network
 		release()
 		return nil, fmt.Errorf("hysteria2: open target stream: %w", err)
 	}
-	return &hy2Conn{Conn: stream, release: release}, nil
+	return &hy2Conn{Conn: &eofDataConn{Conn: stream}, release: release}, nil
 }
 
 // resolveHy2Server resolves with the caller's context; net.ResolveUDPAddr has

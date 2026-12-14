@@ -129,8 +129,11 @@ port-([0-9]{1,5})[^0-9]{0,200}([0-9]{1,3}(?:\.[0-9]{1,3}){3})
 # JavaScript object literal: {ip:"1.2.3.4",port:8080}
 \{[^}]*ip\s*:\s*"([0-9]{1,3}(?:\.[0-9]{1,3}){3})"[^}]*port\s*:\s*([0-9]{1,5})[^}]*\}
 
-# SOCKS/HTTP/HTTPS protocol in nearby text (schemaNear will catch, but explicit helps)
-(?:socks?5?|http|https)\s*[:=]\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*[:=]\s*([0-9]{1,5})
+# SOCKS/HTTP/HTTPS protocol in nearby text (schemaNear will catch, but explicit helps).
+# Split by scheme branch so each line has a literal prefix ("sock"/"http") the
+# regexp engine can jump to; the alternation form scanned every byte.
+socks?5?\s*[:=]\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*[:=]\s*([0-9]{1,5})
+https?\s*[:=]\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*[:=]\s*([0-9]{1,5})
 
 # Free proxy world style
 <div[^>]*class="[^"]*proxy[^"]*"[^>]*>\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*[:\-]\s*([0-9]{1,5})\s*</div>
@@ -167,8 +170,12 @@ port-([0-9]{1,5})[^0-9]{0,200}([0-9]{1,3}(?:\.[0-9]{1,3}){3})
 # proxyhub.me / proxifly.io style JSON lines (one per line)
 ^\s*\{\s*"ip"\s*:\s*"([0-9]{1,3}(?:\.[0-9]{1,3}){3})"\s*,\s*"port"\s*:\s*([0-9]{1,5})\s*\}\s*$
 
-# 3proxy/DeleGate config style: "1.2.3.4 8080" or "socks5 1.2.3.4 1080"
-(?:socks?5?|http|https)?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9]{1,5})\b
+# 3proxy/DeleGate config style: "1.2.3.4 8080" or "socks5 1.2.3.4 1080".
+# Split: the scheme branches get a literal prefix ("sock"/"http"); the
+# scheme-less branch keeps the whitespace-led full pass.
+socks?5?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9]{1,5})\b
+https?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9]{1,5})\b
+\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9]{1,5})\b
 
 # NOTE on credentialed URLs (ss://, trojan://, vless://): they used to live
 # here as host:port extractors, but a credential shape without its credential

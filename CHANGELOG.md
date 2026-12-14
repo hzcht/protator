@@ -39,6 +39,12 @@ nobody can find.
 - **Toolchain and x/net advisory bump.** `toolchain go1.27.5`,
   `golang.org/x/net v0.64.0` and `golang.org/x/crypto v0.60.0`; clears the
   `GO-2026-7037`..`GO-2026-7052` stdlib/x-net advisories on `govulncheck`.
+- **QUIC streams no longer lose the last TLS record.** TUIC/Hysteria2 streams
+  can return the final bytes and `io.EOF` in one `Read`; `crypto/tls` treated
+  that as a plain error and dropped the payload, so HTTPS through TUIC
+  failed/hung while plain HTTP worked. Both dialers now wrap the stream in
+  `eofDataConn` (delays EOF to the next `Read`, forwards `CloseWrite`). Found
+  by the live TUIC test; `TestEOFDataConnDelaysCoalescedEOF` pins it.
 
 ### Added
 
@@ -299,6 +305,15 @@ nobody can find.
   WebSocket admin-token gate (401 before the hijack; pass-through when no
   token is configured). Coverage: proxy 69.8% → 73.1%, main 49.3% → 50.0%;
   221 test/bench/fuzz functions.
+- **Opt-in live protocol tests.** `proxy/live_links_test.go` (skipped unless
+  `PROTATOR_LIVE_LINKS` names a link list) runs VLESS+TLS/Vision, VLESS+REALITY,
+  Trojan, Shadowsocks, Hysteria2 and TUIC through extraction, URL round trip,
+  the serving transport over HTTPS and the full checker against a real sing-box
+  harness on `go-srv` (`/opt/proj/.live`, ports 19443–19448; see
+  `docs/DEVELOPER.md` §5).
+- **CI gofumpt gate over everything.** The Windows job now installs
+  `gofumpt@v0.12.0` and checks `main internal proxy util`, matching the local
+  gate (it used `gofmt` and skipped `internal/`).
 - **Opt-in live VLESS e2e test.** `proxy/vless_live_test.go` (skipped unless
   `PROTATOR_LIVE_VLESS_SUB` points at an Xray client subscription JSON) drives
   every profile through extraction, `ParseProxyLine`/URL round trip, the
@@ -413,6 +428,19 @@ nobody can find.
   records) and returns an independent copy on every call, so collector
   fetches of sources without ETag/Last-Modified pay a hash + copy (~1 ms,
   1 alloc on the 130 KB fixture) instead of the ~140 ms scan.
+- **Extractor first fetch: 105 → 81 ms on the 130 KB fixture.** The SOCKS/HTTP
+  scheme patterns are split into literal-prefix branches (`#33`, `#44`: the
+  engine jumps to `sock`/`http` instead of scanning every byte), and a
+  structural required-literal gate skips patterns whose proven literal (e.g.
+  `port=`) is absent (`#51`). Pattern count 59 → 62; the gate is derived from
+  the parse tree and contract-tested by `TestExtractGatesNeverDropMatches`.
+- **Admin WebSocket tick: 1.3 ms / 1024 allocs → ~0.75 ms / 122 allocs.**
+  `applyDirtyWS` reuses the tracked map key as the row URL (it is `p.Key()`,
+  built from `p.URL()`) instead of re-rendering URL for every unchanged row.
+- **`URLLen` is a single renderer again.** It renders through `AppendURL` into
+  a stack buffer instead of duplicating the schema dispatch (~72 ns vs ~43 ns
+  arithmetic, 0 allocs; fsync dominates a save), removing the last place the
+  queue save's length and bytes could disagree.
 - **Extractor pre-gates stopped scanning bodies they cannot match.**
   `containsFoldASCII` seeds candidates with `IndexByte`; the share-link passes
   skip a body without `://`; the spys pass skips unless ASCII-case

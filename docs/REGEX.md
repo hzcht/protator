@@ -66,6 +66,13 @@ write them in deliberately:
   costs a scan; `(?:^|,|\r?\n|;)` pays an alternation walk at every byte of
   the body. The class form is also additive (it tolerates a lone `\r`, which
   no current exporter emits), so it is the safe direction to change in.
+- **Split a leading alternation into one line per literal branch when each
+  branch starts with a literal.** Go's regexp cannot extract a literal prefix
+  from `(?:socks?5?|http|https)` and falls back to a byte-by-byte scan; two
+  lines (`socks?5?...`, `https?...`) let the engine jump to `sock`/`http`.
+  `#33` (SOCKS/HTTP `host:port=`) and `#44` (3proxy `scheme ip port`) are
+  split this way: their first fetch went from 9.5/17.8 ms to <0.1/9.4 ms.
+  Keep one scheme-less line when the original scheme was optional.
 
 ## Gates and the anchored fast path
 
@@ -90,6 +97,14 @@ own source at startup, never guessed:
   `IndexByte`) and can only ever be wrong in the slow direction because the
   regexes use the identical ASCII grammar. `hasIPv4Token` skips a dotless
   body through one `IndexByte` before its byte walk.
+- **Required-literal gate (`patternRequiredLiteral`).** For a pattern with
+  no literal prefix for the engine to jump to, the parse tree proves the
+  longest literal every match must contain (a concat requires all children;
+  alternation and min-0 repeats prove nothing; FoldCase literals are
+  refused). A body without `port=` skips the JSON-style `ip=...port=`
+  pattern (`#51`, ~6 ms on the fixture); this is not the rejected
+  literal-prefix gate — it only runs where the engine has no prefix, and
+  the gate contract test asserts skipped patterns match nothing.
 - **Anchored fast path (`extract_anchor.go`).** Patterns that open with the
   quad are probed at the quad offsets inside a window their parse-derived
   tail plan cannot escape: each tail child advances by its maximum match
@@ -98,14 +113,15 @@ own source at startup, never guessed:
   legacy `FindAll` — same matches, same spans, same order — and
   `TestSiteAnchoredPathMatchesFindAll` runs both over every fixture body,
   including dense-digit pages that turn the anchored path off by a sparsity
-  rule. Measured: an IP-leading pattern ~9 → ~0.5 ms on a 130 KB page;
-  whole extraction 241 → ~130 ms on the proxynova fixture, and ~140 ms after
-  the share-link/spys/dot pre-gates (min of three `-cpu=1` runs on the same
-  fixture, 2026-12-14; junk page 5.4 → ~1.5 ms). The remaining bill is five
-  non-leading-quad site patterns still on the legacy full-body pass — see
-  `problems.md` §32 before attempting them. A repeat fetch of an unchanged
-  body takes the `ExtractCached` path: SHA-256 + copy of the parsed result
-  (~1 ms, 1 alloc) instead of the full scan.
+  rule. Measured on the clean build server (`go-srv`): an IP-leading pattern
+  ~9 → ~0.5 ms on a 130 KB page; whole extraction 241 → ~130 ms, then
+  ~105 ms after the share-link/spys/dot pre-gates, then **~81 ms** after
+  splitting `#33`/`#44` and the `#51` required-literal gate (min of runs,
+  `-cpu=1`; junk page ~1.0 ms). The remaining bill is `#20` (~26 ms, the
+  alternation-over-stars `<td>` wrapper) and `#52` (~13 ms) on the legacy
+  full-body pass — see `problems.md` §32 before attempting them. A repeat
+  fetch of an unchanged body takes the `ExtractCached` path: SHA-256 + copy
+  of the parsed result (~1 ms, 1 alloc) instead of the full scan.
 
 Restrictions the tests pin, so nobody "generalizes" them wrongly:
 

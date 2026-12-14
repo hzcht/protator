@@ -61,13 +61,22 @@ type liveRow struct {
 // through its atomic accessor, so this is safe to run while the checker and
 // the serving path mutate the same proxy.
 func newLiveRow(p *proxy.Proxy, now time.Time) liveRow {
+	return newLiveRowWithURL(p, now, p.URL())
+}
+
+// newLiveRowWithURL is newLiveRow when the caller already holds the proxy's
+// URL identity (the bucket key / tracked map key, both built from p.Key(),
+// which is p.URL() at publication). The delta tick renders every tracked row
+// just to detect field changes; reusing the key skips one URL string
+// allocation per unchanged row without changing the rendered row.
+func newLiveRowWithURL(p *proxy.Proxy, now time.Time, url string) liveRow {
 	served, checked := p.LastServed(), p.LastCheck()
 	age := now.Sub(served)
 	if served.IsZero() || (!checked.IsZero() && checked.After(served)) {
 		age = now.Sub(checked)
 	}
 	return liveRow{
-		URL:      p.URL(),
+		URL:      url,
 		Schema:   p.Schema,
 		Host:     p.Host,
 		Port:     p.Port,

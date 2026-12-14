@@ -189,6 +189,8 @@ go test ./internal/app/ -run TestAdmin -v
 - `go test -race` does not build on the Windows box itself (no gcc/cgo) — run it on the build server or through WSL, see below
 - Live VLESS e2e tests (`proxy/vless_live_test.go`) are opt-in and skip unless `PROTATOR_LIVE_VLESS_SUB` names an Xray client subscription JSON (file path or http URL). They validate extraction, URL round trip, the serving transport and the full checker against a real server; nothing prints the subscription's credentials. Run them from the build server:
   `PROTATOR_LIVE_VLESS_SUB=http://192.168.31.137:8080/vpn1.json go test -tags with_utls ./proxy -run TestLiveVLESS -v`
+- Live protocol tests (`proxy/live_links_test.go`) are opt-in via `PROTATOR_LIVE_LINKS` (path or URL to one share link per line, `#safe-label` names the subtest; links carry real secrets and are never printed). Against the server test harness (`/opt/proj/.live/links.txt`, sing-box on `127.0.0.1:19443–19448`: VLESS+TLS/Vision, VLESS+REALITY, Trojan, Shadowsocks, Hysteria2, TUIC):
+  `PROTATOR_LIVE_LINKS=/opt/proj/.live/links.txt go test -tags with_utls ./proxy -run '^TestLiveLinks$' -v`
 
 ### Build/test server (`go-srv`)
 
@@ -201,6 +203,7 @@ golangci-lint, gosec, govulncheck and the running VLESS server (sing-box on
 ```bash
 rsync -az --delete --exclude 'bk/' --exclude '.opencode/' --exclude 'data/' \
   --exclude '*.exe' --exclude '*.log' --exclude 'config/sites_legacy.txt' \
+  --exclude '.live/' \
   /mnt/i/proj/protator/ go-srv:/opt/proj/
 ssh go-srv 'cd /opt/proj && go test -tags with_utls -race ./... -count=1'
 ```
@@ -208,6 +211,22 @@ ssh go-srv 'cd /opt/proj && go test -tags with_utls -race ./... -count=1'
 The module cache is preloaded under `/home/serge/go/pkg/mod`; `go mod verify`,
 `golangci-lint run`, `gosec ./main/... ./internal/... ./proxy/... ./util/...`
 and `govulncheck ./...` all run there exactly as CI does.
+
+The live protocol harness lives in `/opt/proj/.live/` (excluded from the
+rsync delete, mode 700 because it holds generated keys/credentials):
+`sing-box.json`, `cert.pem`/`key.pem` (self-signed `live.test`), `links.txt`
+and `pid`. It is a separate sing-box instance on loopback ports
+19443–19448 and does not touch production (`/etc/sing-box/config.json`,
+:8443). Restart it with:
+
+```bash
+ssh go-srv 'cd /opt/proj/.live && { kill "$(cat pid)" 2>/dev/null || true; }; \
+  setsid nohup /usr/local/bin/sing-box run -c sing-box.json \
+  >sing-box.log 2>&1 </dev/null & echo $! > /opt/proj/.live/pid'
+```
+
+The production sing-box refreshes on a timer; if a live test hits that restart
+window, retry once.
 
 ### Race detector via WSL
 
@@ -332,6 +351,7 @@ max_candidates_per_site = 1000
 | Let the connection key outrank the session key | `X-Sticky-Session` is read, then silently ignored: every front sets a connection key on every request, so the header never reaches `PinPool` | `pinKeyFrom` prefers the session; a named session is the only key that survives connection churn |
 | Forward a client `X-Proxy-*` header | It names the tool (and the session id) in the target's own logs | `stripControlHeaders` removes the whole family before the request is forwarded, on both the plain and the CONNECT path |
 | Hardcode ports in tests | Flaky on CI | Use `net.Listen("tcp", "127.0.0.1:0")` |
+| Unwrap a QUIC stream before returning it as `net.Conn` | quic-go may return `(n>0, io.EOF)` when FIN arrives with the last bytes; `crypto/tls` treats that as a plain error and drops the record (HTTPS through TUIC/Hysteria2 failed with EOF) | TUIC and Hysteria2 wrap the stream in `eofDataConn` (`proxy/upstream_conn.go`): data first, EOF on the next Read, `CloseWrite` forwarded |
 | Let a Windows checkout pick its own EOL (`core.autocrlf=true`) | Files land as CRLF, `gofmt -l` lists every Go file, the CI `build-windows` gofmt gate goes red while `build`/`vet` stay green | `.gitattributes` pins `* text=auto eol=lf`; never give Go files `eol=crlf` |
 | Launch `start.ps1` through a pipe (`\| Out-File`, `Tee-Object`) from a background shell | The daemon inherits the pipe's stdout, so the shell never exits; when the harness kills it on timeout it takes `main.exe` with it — a silent hard kill with **no** `stop.ps1` line and nothing in `instance_err.log` | Detach the launcher: `Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','main\start.ps1' -WindowStyle Hidden -RedirectStandardOutput <file> -RedirectStandardError <file>` |
 

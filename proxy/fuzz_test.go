@@ -19,7 +19,11 @@ func FuzzParseProxyLine(f *testing.F) {
 		"1.2.3.4:8080:user:pass",
 		"tuic://00112233-4455-6677-8899-aabbccddeeff:secret@1.2.3.4:443?version=5#tag",
 		"trojan://pa%23ss@1.2.3.4:443?sni=example.com#tag",
+		"trojan://p#ss@1.2.3.4:443?security=none#node",
 		"vless://uuid@1.2.3.4:443?security=reality&pbk=x#tag",
+		"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@1.2.3.4:8443?encryption=none&security=none&type=tcp#home-phone-1",
+		"http://user:pass@1.2.3.4:8080#US",
+		"1.2.3.4:8080#US",
 		"ss://YWVzLTI1Ni1nY206c2VjcmV0@1.2.3.4:8388#tag",
 		"hy2://secret@1.2.3.4:443?insecure=1#tag",
 		"[::1]:1080:u:p",
@@ -49,6 +53,19 @@ func FuzzParseProxyLine(f *testing.F) {
 		}
 		if a := p.GetProxyAuth(); strings.HasPrefix(a, "://") {
 			t.Fatal("nonsense credential shape survived parsing")
+		}
+		// The canonical renderers must agree, and the rendered URL must parse
+		// back to the same proxy: this is the class of bug where a credential
+		// or #fragment was dropped on one side of the parse/render pair.
+		if p.URLLen() != len(p.URL()) || string(p.AppendURL(nil)) != p.URL() {
+			t.Fatal("URL renderers disagree for an accepted proxy")
+		}
+		q, err := ParseProxyLine(p.URL())
+		if err != nil || q == nil {
+			t.Fatal("accepted proxy's URL no longer parses")
+		}
+		if q.Key() != p.Key() || q.Schema != p.Schema || q.Host != p.Host || q.Port != p.Port {
+			t.Fatal("URL round trip changed the proxy identity")
 		}
 	})
 }

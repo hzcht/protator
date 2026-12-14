@@ -113,7 +113,7 @@ func TestExtractGatesNeverDropMatches(t *testing.T) {
 
 		// Every site pattern the gate skipped must really be empty.
 		for i := range e.passes {
-			if !e.skips(i, ipv4) {
+			if !e.skips(i, ipv4, text) {
 				continue
 			}
 			p := &e.passes[i]
@@ -250,6 +250,64 @@ func TestContainsFoldASCII(t *testing.T) {
 	} {
 		if got := containsFoldASCII(tc.s, tc.pat); got != tc.want {
 			t.Errorf("containsFoldASCII(%q, %q) = %v, want %v", tc.s, tc.pat, got, tc.want)
+		}
+	}
+}
+
+// TestPatternRequiredLiteralShapes pins the one-sided literal analysis: a
+// literal in a required concat/capture/plus/repeat child is required, anything
+// under an alternation, a min-0 repeat, or FoldCase proves nothing.
+func TestPatternRequiredLiteralShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"mid literal", `[?&]ip=([0-9]{1,3}(?:\.[0-9]{1,3}){3})[^0-9]{0,40}[?&]port=([0-9]{1,5})`, "port="},
+		{"concat literal", `\s+proxy=(quad)`, "proxy="},
+		{"capture", `(?:ab)(longlit)`, "longlit"},
+		{"plus keeps literal", `(?:abc)+`, "abc"},
+		{"repeat min 1", `(?:abcd){1,3}`, "abcd"},
+		{"repeat min 0", `(?:abcd){0,3}`, ""},
+		{"star", `(?:abcd)*`, ""},
+		{"quest", `(?:abcd)?`, ""},
+		{"alternation", `(?:abcd|efgh)`, ""},
+		{"alternation with required sibling", `(?:ab|cd)port=([0-9]{1,5})`, "port="},
+		{"fold case", `(?i)port=([0-9]{1,5})`, ""},
+		{"short literal ignored", `x=([0-9]{1,5})`, ""},
+		{"class only", `[a-z]+([0-9]{1,5})`, ""},
+	}
+	for _, tc := range cases {
+		if got := patternRequiredLiteral(tc.src); got != tc.want {
+			t.Errorf("%s: patternRequiredLiteral(%q) = %q, want %q", tc.name, tc.src, got, tc.want)
+		}
+	}
+}
+
+// TestExtractSplitSchemePatterns covers the two split patterns in
+// config/regexp.txt: both scheme branches and the scheme-less form must still
+// yield the same candidate as before the split.
+func TestExtractSplitSchemePatterns(t *testing.T) {
+	e := liveExtractor(t)
+	body := "5.6.7.8:3128\n" +
+		"socks5 1.2.3.4 1080\n" +
+		"http 2.3.4.5 8080\n" +
+		"3.4.5.6 9090\n" +
+		"socks5=4.5.6.7:1080\n" +
+		"https:5.6.7.8:8443\n"
+	byHost := map[string]int{}
+	for _, c := range e.Extract([]byte(body)) {
+		byHost[c.Host] = c.Port
+	}
+	for host, port := range map[string]int{
+		"1.2.3.4": 1080,
+		"2.3.4.5": 8080,
+		"3.4.5.6": 9090,
+		"4.5.6.7": 1080,
+		"5.6.7.8": 8443,
+	} {
+		if byHost[host] != port {
+			t.Errorf("host %s -> port %d, want %d (all=%v)", host, byHost[host], port, byHost)
 		}
 	}
 }

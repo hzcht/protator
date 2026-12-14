@@ -1,10 +1,45 @@
 package proxy
 
 import (
+	"errors"
+	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// eofDataConn normalizes a QUIC stream Read that returns the last bytes and
+// io.EOF together. quic-go delivers FIN this way when it arrives with the
+// final data; crypto/tls treats (n>0, io.EOF) as a plain error and discards
+// the bytes, so a TLS server response was lost and the request failed with
+// EOF even though every record had arrived. The EOF is remembered and
+// returned on the next Read, which is the shape every caller expects.
+type eofDataConn struct {
+	net.Conn
+	eof atomic.Bool
+}
+
+func (c *eofDataConn) Read(p []byte) (int, error) {
+	if c.eof.Load() {
+		return 0, io.EOF
+	}
+	n, err := c.Conn.Read(p)
+	if n > 0 && errors.Is(err, io.EOF) {
+		c.eof.Store(true)
+		return n, nil
+	}
+	return n, err
+}
+
+// CloseWrite forwards a half-close through the wrapper, like firstByteConn and
+// proxyConn: embedding net.Conn does not promote CloseWrite.
+func (c *eofDataConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
 
 // firstByteConn enforces a first-response-byte deadline on a plain-HTTP
 // upstream. A proxy that accepts the connection and then never answers is a

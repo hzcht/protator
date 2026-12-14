@@ -128,7 +128,7 @@ func dialTUIC(p *Proxy, timeout time.Duration, ctx context.Context, network, add
 			release()
 			return nil, fmt.Errorf("tuic: open target stream: %w", r.err)
 		}
-		return &tuicConn{Conn: r.conn, release: release}, nil
+		return &tuicConn{Conn: &eofDataConn{Conn: r.conn}, release: release}, nil
 	case <-dialCtx.Done():
 		dialCancel()
 		tuicClients.invalidate(p.Key(), cached)
