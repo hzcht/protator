@@ -30,11 +30,12 @@ usernames, and no boundary separates every word from every credential. Treat
 bare credentials as a hint, prefer the scheme form when certainty matters, and
 let validation reject credentials a proxy does not accept.
 
-URI schemes are ASCII-case-insensitive. Universal scheme regexes spell this
-with explicit byte classes (`[vV]`, `[sS]`, ...), and their pre-gates use the
-same ASCII folding. Do not replace one side independently with Go's `(?i)`:
+URI schemes — and the JS source literals (`<script>`, `document.write`) the
+spys pass matches — are ASCII-case-insensitive. Those regexes spell it with
+explicit byte classes (`[vV]`, `[sS]`, ...), and their pre-gates use the same
+ASCII folding. Do not replace one side independently with Go's `(?i)`:
 Unicode simple folding also admits LONG S and KELVIN SIGN, while URI scheme
-syntax and the downstream dispatch/serialization are ASCII.
+syntax, JS source and the downstream dispatch/serialization are ASCII.
 
 The per-site patterns in `regexp.txt` exist for the shapes where the address and
 the port are **not adjacent** — tables, JSON records, path-style links. Groups
@@ -79,12 +80,16 @@ own source at startup, never guessed:
   dotted quad — one byte scan, `hasIPv4Token` — every gated pattern is
   skipped. All shipped patterns except the IPv6 table one are gated; that is
   where the junk-page cost went (165 → 2.6 ms).
-- **Pass filters.** The spys pass and `reBareV4` run only when a quad
-  exists; the credentialed passes run only when an `'@'` is followed by a
-  digit (the quad starts right after the `'@'`); the scheme passes run only
-  when the body contains ASCII-case "http" or "socks". Each filter is one
-  linear scan and can only ever be wrong in the slow direction because the
-  regexes use the identical ASCII grammar.
+- **Pass filters.** The spys pass runs only when a quad exists *and* the
+  body contains ASCII-case `document.write`; `reBareV4` runs only when a
+  quad exists; the share-link passes run only when the body contains `://`
+  and their scheme literal; the credentialed passes run only when an `'@'`
+  is followed by a digit (the quad starts right after the `'@'`); the scheme
+  passes run only when the body contains ASCII-case "http" or "socks". Each
+  filter is one linear scan (the fold search seeds candidates with
+  `IndexByte`) and can only ever be wrong in the slow direction because the
+  regexes use the identical ASCII grammar. `hasIPv4Token` skips a dotless
+  body through one `IndexByte` before its byte walk.
 - **Anchored fast path (`extract_anchor.go`).** Patterns that open with the
   quad are probed at the quad offsets inside a window their parse-derived
   tail plan cannot escape: each tail child advances by its maximum match
@@ -94,7 +99,13 @@ own source at startup, never guessed:
   `TestSiteAnchoredPathMatchesFindAll` runs both over every fixture body,
   including dense-digit pages that turn the anchored path off by a sparsity
   rule. Measured: an IP-leading pattern ~9 → ~0.5 ms on a 130 KB page;
-  whole extraction 241 → ~130 ms on the proxynova fixture.
+  whole extraction 241 → ~130 ms on the proxynova fixture, and ~140 ms after
+  the share-link/spys/dot pre-gates (min of three `-cpu=1` runs on the same
+  fixture, 2026-12-14; junk page 5.4 → ~1.5 ms). The remaining bill is five
+  non-leading-quad site patterns still on the legacy full-body pass — see
+  `problems.md` §32 before attempting them. A repeat fetch of an unchanged
+  body takes the `ExtractCached` path: SHA-256 + copy of the parsed result
+  (~1 ms, 1 alloc) instead of the full scan.
 
 Restrictions the tests pin, so nobody "generalizes" them wrongly:
 

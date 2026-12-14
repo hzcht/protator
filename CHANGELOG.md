@@ -25,6 +25,20 @@ nobody can find.
 - **Vendored Hysteria2 core.** `third_party/hysteria` pins v2.14.0 with the
   advisory length limits; the root `go.mod` replaces the upstream module so
   `govulncheck` audits the built source and no longer flags `GO-2026-5288`.
+- **Credentialed plain proxies survived the queue save.** `Proxy.AppendURL`
+  (what `SaveBucketAtomic` writes) omitted the userinfo for `http`, `https`
+  and `socks5` proxies, so a restart resurrected them without the password
+  and collapsed two credentials on one host:port into one anonymous line.
+  `URL()` now builds through `AppendURL` (one renderer cannot drift), and
+  `TestSaveBucketAtomicPreservesCredentials` pins the save/reload round trip.
+- **`#remarks` fragments no longer poison link parsing.** `ParseProxyLine`
+  kept the `#name` fragment on VLESS/Trojan query parameters (so
+  `type=tcp#home-phone-1` was rejected as an unknown transport) and on plain
+  lines (rejected as a bad port). The fragment is stripped after the userinfo
+  split, so a raw `#` inside a Trojan password still survives.
+- **Toolchain and x/net advisory bump.** `toolchain go1.27.5`,
+  `golang.org/x/net v0.64.0` and `golang.org/x/crypto v0.60.0`; clears the
+  `GO-2026-7037`..`GO-2026-7052` stdlib/x-net advisories on `govulncheck`.
 
 ### Added
 
@@ -285,6 +299,11 @@ nobody can find.
   WebSocket admin-token gate (401 before the hijack; pass-through when no
   token is configured). Coverage: proxy 69.8% → 73.1%, main 49.3% → 50.0%;
   221 test/bench/fuzz functions.
+- **Opt-in live VLESS e2e test.** `proxy/vless_live_test.go` (skipped unless
+  `PROTATOR_LIVE_VLESS_SUB` points at an Xray client subscription JSON) drives
+  every profile through extraction, `ParseProxyLine`/URL round trip, the
+  serving transport over HTTPS and the full checker pipeline against a real
+  VLESS server; no credential is ever printed.
 - **QUIC client-cache telemetry.** The Hysteria2/TUIC client cache now reports
   `protocol_client_hits_total`, `protocol_client_misses_total`,
   `protocol_clients_active`, `protocol_client_evictions_total` and
@@ -389,6 +408,25 @@ nobody can find.
   and problems-archive.md §21. Case-folded literals reserve four UTF-8 bytes per rune,
   a probe plan is capped by its **total** window (not per step), and
   `FuzzAnchoredMatchesFindAll` adds arbitrary-body equivalence coverage.
+- **Repeat fetches skip extraction.** `ExtractCached` memoizes `Extract`'s
+  result by body SHA-256 in a bounded FIFO (64 entries / 50k candidate
+  records) and returns an independent copy on every call, so collector
+  fetches of sources without ETag/Last-Modified pay a hash + copy (~1 ms,
+  1 alloc on the 130 KB fixture) instead of the ~140 ms scan.
+- **Extractor pre-gates stopped scanning bodies they cannot match.**
+  `containsFoldASCII` seeds candidates with `IndexByte`; the share-link passes
+  skip a body without `://`; the spys pass skips unless ASCII-case
+  `document.write` is present (its regexes now spell ASCII case classes so
+  the gate matches their language); `hasIPv4Token` skips dotless bodies.
+  `BenchmarkExtractPage` (min of three `-cpu=1` runs, same session):
+  real page 165 → 140 ms, junk page 5.4 → 1.5 ms.
+- **`Proxy.URL()` builds through `AppendURL`.** One renderer instead of two,
+  and a 1000-row admin WebSocket tick drops from 1.8 ms / 4878 allocs to
+  1.3 ms / 1024 allocs because the URL no longer goes through `Addr()` +
+  `fmt.Sprintf` per row.
+- **One lowercase pass per fetch.** The captcha check and `jsHint` share the
+  `lowerBody` copy, so a zero-candidate page no longer lowercases its first
+  128 KB twice.
 
 ### Documentation
 

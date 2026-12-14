@@ -10,6 +10,13 @@ import "strings"
 // each document.write("..."+(a^b)+(c^d)...) term after an IP evaluates to one
 // port digit, with the variables defined in script blocks on the same page.
 func extractSpys(text string, emit func(Candidate) bool) {
+	// Gate: reSpysWrite requires a literal document.write (spelled with ASCII
+	// case classes in the regex, so this ASCII-fold search covers every
+	// spelling the regex accepts). Most pages have no such call at all; on
+	// the 130 KB fixture the scan alone was the pass's whole cost.
+	if !containsFoldASCII(text, "document.write") {
+		return
+	}
 	writes := reSpysWrite.FindAllStringSubmatchIndex(text, -1)
 	if len(writes) == 0 {
 		return

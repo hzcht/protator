@@ -186,7 +186,28 @@ go test ./internal/app/ -run TestAdmin -v
 - Loop contracts are pinned by dedicated test files (`proxy/revalidate_test.go`, `proxy/poolloop_test.go`, `proxy/collector_test.go`, `proxy/bucket_wait_test.go`, the admin WS token gate in `internal/app/adminws_test.go`) — extend the matching file instead of inventing a parallel one
 - Parser fuzz targets live in `proxy/fuzz_test.go` (proxy lines, credential columns, share links); a new hostile-seed corpus belongs there, never in a log message with a credential value
 - `internal/app/adminrate_test.go` covers the real limiter; `newTestAdminBucket` deliberately raises the per-minute budget so the admin suite does not trip it
-- `go test -race` does not build on the Windows box itself (no gcc/cgo) — run it through WSL, see "Race detector via WSL" below
+- `go test -race` does not build on the Windows box itself (no gcc/cgo) — run it on the build server or through WSL, see below
+- Live VLESS e2e tests (`proxy/vless_live_test.go`) are opt-in and skip unless `PROTATOR_LIVE_VLESS_SUB` names an Xray client subscription JSON (file path or http URL). They validate extraction, URL round trip, the serving transport and the full checker against a real server; nothing prints the subscription's credentials. Run them from the build server:
+  `PROTATOR_LIVE_VLESS_SUB=http://192.168.31.137:8080/vpn1.json go test -tags with_utls ./proxy -run TestLiveVLESS -v`
+
+### Build/test server (`go-srv`)
+
+The LAN server at `192.168.31.137` (ssh host `go-srv` from WSL, key auth) is
+the preferred Linux build/race/live-test host: go1.27.5, gcc, gofumpt,
+golangci-lint, gosec, govulncheck and the running VLESS server (sing-box on
+:8443, subscription behind nginx on :8080) are all there. All code lives in
+`/opt/proj` on that host; sync the working tree from Windows/WSL with:
+
+```bash
+rsync -az --delete --exclude 'bk/' --exclude '.opencode/' --exclude 'data/' \
+  --exclude '*.exe' --exclude '*.log' --exclude 'config/sites_legacy.txt' \
+  /mnt/i/proj/protator/ go-srv:/opt/proj/
+ssh go-srv 'cd /opt/proj && go test -tags with_utls -race ./... -count=1'
+```
+
+The module cache is preloaded under `/home/serge/go/pkg/mod`; `go mod verify`,
+`golangci-lint run`, `gosec ./main/... ./internal/... ./proxy/... ./util/...`
+and `govulncheck ./...` all run there exactly as CI does.
 
 ### Race detector via WSL
 
@@ -197,7 +218,7 @@ OracleLinux_7_9 (WSL1) distro runs the full race suite:
 wsl -d OracleLinux_7_9 -u root -- bash -lc 'cd /mnt/i/proj/protator && go test -race ./... -count=1'
 ```
 
-- Toolchain: go1.27.4 in `/usr/local/go` (shims in `/usr/local/bin`), side by
+- Toolchain: go1.27.5 on the build server, go1.27.3 in WSL `/usr/local/go` (shims in `/usr/local/bin`), side by
   side with yum's go1.20.12 — the latter is too old even to parse the module's
   `go 1.26.1` directive, don't let `go version` inside WSL fool you. gcc
   4.8.5 / glibc 2.17 are enough for TSAN; verified on WSL1.
@@ -228,7 +249,7 @@ every push to master and every PR:
 - **ubuntu** — `go test -tags with_utls ./... -race -count=1`: the race detector now runs
   automatically on every change; the WSL workflow above is for local
   iterations only.
-- **quality** - `go mod verify`, `golangci-lint`, `gosec` over `./main/... ./internal/... ./proxy/... ./util/...` (vendored third_party excluded), and `govulncheck ./...` on Go 1.27.4. Findings block the merge.
+- **quality** - `go mod verify`, `golangci-lint`, `gosec` over `./main/... ./internal/... ./proxy/... ./util/...` (vendored third_party excluded), and `govulncheck ./...` on Go 1.27.5. Findings block the merge.
 - **windows** - the local gate verbatim: `go build ./...`, `go vet ./...`,
   `gofmt -l main proxy util` (must stay silent), plus `go test ./... -count=1`.
   The gofmt step prints the offending files instead of failing on a bare

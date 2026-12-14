@@ -2,7 +2,7 @@ module protator
 
 go 1.26.1
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -15,8 +15,8 @@ require (
 	github.com/sagernet/sing-quic v0.7.1
 	github.com/sagernet/sing-vmess v0.2.9-0.20261130040717-f97239c0f17e
 	github.com/zeebo/blake3 v0.2.4
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	h12.io/socks v1.0.3
 )
 

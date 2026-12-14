@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"encoding/base64"
-	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -16,30 +15,13 @@ func (p *Proxy) Addr() string {
 // URL returns e.g. "socks5://host:port" or "vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...&spider=...".
 // Plain proxies with credentials render "scheme://user:pass@host:port" (raw,
 // still percent-encoded — same lossless round trip as the trojan password).
+//
+// It builds through AppendURL so URL() and the queue writer can never drift:
+// they used to be two hand-maintained renderers, and AppendURL's plain-credential
+// branch was missing, so every queue save silently dropped the password.
 func (p *Proxy) URL() string {
-	s := p.Schema
-	if s == "" {
-		s = "http"
-	}
-	if s == "vless" && p.GetVLESSUUID() != "" {
-		return fmt.Sprintf("vless://%s@%s", p.GetVLESSUUID(), p.Addr()) + buildVLESSQuery(p)
-	}
-	if s == "trojan" && p.GetTrojanPassword() != "" {
-		return fmt.Sprintf("trojan://%s@%s", p.GetTrojanPassword(), p.Addr()) + buildTrojanQuery(p)
-	}
-	if s == "ss" && p.GetSSMethod() != "" {
-		return "ss://" + ssUserinfo(p.GetSSMethod(), p.GetSSPassword()) + "@" + p.Addr()
-	}
-	if isHy2Schema(s) {
-		return hy2URL(p)
-	}
-	if isTUICSchema(s) {
-		return tuicURL(p)
-	}
-	if a := p.GetProxyAuth(); a != "" {
-		return fmt.Sprintf("%s://%s@%s", s, a, p.Addr())
-	}
-	return fmt.Sprintf("%s://%s", s, p.Addr())
+	var buf [64]byte
+	return string(p.AppendURL(buf[:0]))
 }
 
 // URLLen returns the length of URL() without building it.
@@ -93,9 +75,8 @@ func digits(n int) int {
 }
 
 // AppendURL appends URL() to buf without the intermediate string. The queue
-// save writes millions of these; URL() allocates through fmt.Sprintf for every
-// entry (5 allocations each), which is the difference between a cheap save and
-// a 5 MB garbage spike per cycle.
+// save writes millions of these, and URL() itself builds through this function
+// into a stack buffer, so the two renderers cannot drift apart.
 func (p *Proxy) AppendURL(buf []byte) []byte {
 	s := p.Schema
 	if s == "" {
@@ -136,6 +117,13 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 	}
 	buf = append(buf, s...)
 	buf = append(buf, "://"...)
+	if a := p.GetProxyAuth(); a != "" {
+		// Plain credentialed proxies: the auth is part of Key(), so omitting
+		// it here dropped the password on every queue save and collapsed two
+		// credentials on one host:port into the same anonymous line on load.
+		buf = append(buf, a...)
+		buf = append(buf, '@')
+	}
 	return p.appendAddr(buf)
 }
 

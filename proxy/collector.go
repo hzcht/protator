@@ -301,7 +301,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 	// Last resort: browser.
 	if c.browser != nil {
 		if body, err := c.browser.text(ctx, site); err == nil && len(body) > 0 {
-			cands := c.ext.Extract([]byte(body))
+			cands := c.ext.ExtractCached([]byte(body))
 			if len(cands) > 0 {
 				n := c.emit(ctx, site, cands, out)
 				c.record(site, true, len(cands), n, "browser")

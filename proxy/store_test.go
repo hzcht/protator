@@ -294,6 +294,39 @@ func TestSaveBucketAtomicKeepsNewestTail(t *testing.T) {
 	}
 }
 
+// Credentials on a plain http/https/socks5 proxy must survive the queue save:
+// SaveBucketAtomic writes AppendURL, and a save that drops the userinfo
+// resurrects the proxy without its password on the next start.
+func TestSaveBucketAtomicPreservesCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "q.lst")
+	lines := []string{
+		"http://user:pass@1.2.3.4:8080",
+		"http://u%40er:p%3Ass@1.2.3.4:8080",
+		"https://user:pass@1.2.3.4:8443",
+		"socks5://user:pass@1.2.3.4:1080",
+	}
+	var all []*Proxy
+	for _, line := range lines {
+		p, err := ParseProxyLine(line)
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		all = append(all, p)
+	}
+	if err := SaveBucketAtomic(path, all, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	loaded := ReadQueue(path)
+	if len(loaded) != len(lines) {
+		t.Fatalf("loaded %d entries, want %d", len(loaded), len(lines))
+	}
+	for i, p := range loaded {
+		if got := p.URL(); got != lines[i] {
+			t.Errorf("entry %d: save/reload changed the line: %q -> %q", i, lines[i], got)
+		}
+	}
+}
+
 // A budget smaller than a single entry keeps the newest entry anyway. The
 // forced-keep clamp in the tail walk used to be undone by the per-line budget
 // check in the render loop, which broke on the first oversized line and

@@ -126,6 +126,11 @@ func hasAnySchemeToken(s string) bool {
 // pattern expects the dot, so it cannot match either. False positives are
 // harmless (the regex then finds nothing); false negatives are impossible.
 func hasIPv4Token(s string) bool {
+	// A dotted quad needs a dot; pages without one (the common junk body)
+	// skip the byte walk through the SIMD IndexByte search.
+	if strings.IndexByte(s, '.') < 0 {
+		return false
+	}
 	for i := 0; i+7 <= len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
 			continue
@@ -180,20 +185,50 @@ func containsFoldASCII(s, pat string) bool {
 	if m > n {
 		return false
 	}
-	first, firstUp := pat[0], asciiUpperByte(pat[0])
-	for i := 0; i+m <= n; i++ {
-		if c := s[i]; c != first && c != firstUp {
-			continue
+	// Seed candidate positions with IndexByte instead of inspecting every
+	// byte: the six share-link gates alone scan the whole body once each, and
+	// a byte loop dominated Extract on junk pages. Both spellings of the first
+	// byte keep a cached next occurrence, so a failed candidate never rescans
+	// the tail for the other spelling (the common byte stays untouched).
+	lc, uc := asciiLowerByte(pat[0]), asciiUpperByte(pat[0])
+	var nextLower, nextUpper int
+	haveLower, haveUpper := false, false
+	search := func(ch byte, from int) int {
+		if j := strings.IndexByte(s[from:], ch); j >= 0 {
+			return from + j
+		}
+		return -1
+	}
+	for i := 0; i+m <= n; {
+		if !haveLower {
+			nextLower, haveLower = search(lc, i), true
+		}
+		if lc != uc && !haveUpper {
+			nextUpper, haveUpper = search(uc, i), true
+		}
+		pos := nextLower
+		if lc != uc && (pos < 0 || (nextUpper >= 0 && nextUpper < pos)) {
+			pos = nextUpper
+		}
+		if pos < 0 || pos+m > n {
+			return false
 		}
 		j := 1
 		for ; j < m; j++ {
-			c := s[i+j]
+			c := s[pos+j]
 			if c != pat[j] && c != asciiLowerByte(pat[j]) && c != asciiUpperByte(pat[j]) {
 				break
 			}
 		}
 		if j == m {
 			return true
+		}
+		i = pos + 1
+		if nextLower >= 0 && nextLower < i {
+			haveLower = false
+		}
+		if nextUpper >= 0 && nextUpper < i {
+			haveUpper = false
 		}
 	}
 	return false

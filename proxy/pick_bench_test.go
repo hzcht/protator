@@ -185,6 +185,24 @@ func BenchmarkExtractPage(b *testing.B) {
 	}
 }
 
+// BenchmarkExtractCachedPage is the repeat-fetch bill: a source that sends no
+// validators is re-fetched and re-extracted every cycle, and the memo turns an
+// unchanged body into a hash + copy of the parsed result.
+func BenchmarkExtractCachedPage(b *testing.B) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "proxynova.html"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	e := liveExtractor(b)
+	_ = e.ExtractCached(raw) // warm
+	b.ReportAllocs()
+	b.SetBytes(int64(len(raw)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = e.ExtractCached(raw)
+	}
+}
+
 // BenchmarkExtractBase64Body guards the new base64 pass: it runs on every
 // fetched body, so the guard has to reject plain pages quickly.
 func BenchmarkExtractBase64Body(b *testing.B) {

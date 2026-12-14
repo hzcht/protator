@@ -81,6 +81,12 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			vlessUUID = rest[:at]
 			rest = rest[at+1:]
 		}
+		// Drop the #remarks fragment before parsing the query: share links
+		// carry it after the params, and without this the last param's value
+		// became "tcp#name" and rejected the whole link.
+		if h := strings.IndexByte(rest, '#'); h >= 0 {
+			rest = rest[:h]
+		}
 		// Parse query parameters
 		if q := strings.Index(rest, "?"); q >= 0 {
 			query := rest[q+1:]
@@ -138,6 +144,9 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			trojanPassword = rest[:at]
 			rest = rest[at+1:]
 		}
+		if h := strings.IndexByte(rest, '#'); h >= 0 {
+			rest = rest[:h]
+		}
 		if q := strings.Index(rest, "?"); q >= 0 {
 			query := rest[q+1:]
 			rest = rest[:q]
@@ -170,6 +179,12 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			proxyAuth = rest[:at]
 		}
 		rest = rest[at+1:]
+	}
+	// A raw #fragment on a plain line is a remarks label, not part of the
+	// host:port; strip it after the userinfo split so a raw '#' in a password
+	// stays untouched.
+	if h := strings.IndexByte(rest, '#'); h >= 0 {
+		rest = rest[:h]
 	}
 
 	// host:port:user:pass exports (spys-style columns) carry neither a

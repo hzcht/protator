@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // ipv4RE matches a single IPv4 octet (0-255). Building block of the universal
@@ -24,6 +26,13 @@ const (
 	hy2SchemeRE       = `[hH][yY]2`
 	hysteria2SchemeRE = `[hH][yY][sS][tT][eE][rR][iI][aA]2`
 	tuicSchemeRE      = `[tT][uU][iI][cC]`
+
+	// JS source literals that the spys pass matches case-insensitively. ASCII
+	// classes for the same reason as the schemes: the document.write gate is
+	// an ASCII-fold search and must not be narrower than the regex (or a
+	// Unicode-folded spelling would match the regex while the gate skipped).
+	scriptTagFoldRE     = `[sS][cC][rR][iI][pP][tT]`
+	documentWriteFoldRE = `[dD][oO][cC][uU][mM][eE][nN][tT]\.[wW][rR][iI][tT][eE]`
 )
 
 // Universal patterns always applied by the extractor (in this order).
@@ -44,8 +53,10 @@ var (
 	//   1.2.3.4<script>document.write("..."+(varA^varB)+(varC^varD)...)</script>
 	// with the variables defined in another script block on the same page
 	// (plain ints or digit^var expressions). Each (a^b) term evaluates to
-	// one port digit.
-	reSpysWrite  = regexp.MustCompile(`(?i)\b(` + ipv4RE + `(?:\.` + ipv4RE + `){3})\s*<script[^>]*>\s*document\.write\(\s*"[^"]*"\s*((?:\+\s*\(\s*[A-Za-z][A-Za-z0-9]*\s*\^\s*[A-Za-z][A-Za-z0-9]*\s*\)){1,5})\s*\)`)
+	// one port digit. The literals are spelled as ASCII case classes (like
+	// the scheme patterns) instead of (?i), so the document.write gate in
+	// extractSpys covers exactly the language the regex accepts.
+	reSpysWrite  = regexp.MustCompile(`\b(` + ipv4RE + `(?:\.` + ipv4RE + `){3})\s*<` + scriptTagFoldRE + `[^>]*>\s*` + documentWriteFoldRE + `\(\s*"[^"]*"\s*((?:\+\s*\(\s*[A-Za-z][A-Za-z0-9]*\s*\^\s*[A-Za-z][A-Za-z0-9]*\s*\)){1,5})\s*\)`)
 	reSpysTerm   = regexp.MustCompile(`\(\s*([A-Za-z][A-Za-z0-9]*)\s*\^\s*([A-Za-z][A-Za-z0-9]*)\s*\)`)
 	reSpysAssign = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9]*)\s*=\s*([0-9]+|[A-Za-z][A-Za-z0-9]*\s*\^\s*[A-Za-z0-9]+|[0-9]+\s*\^\s*[A-Za-z][A-Za-z0-9]*)\s*;`)
 	// Bounded gap: an unbounded (.*?) over an 8 MB adversarial body keeps a
@@ -53,7 +64,7 @@ var (
 	// catastrophic backtracking, but the linear scan per page is enough to
 	// pin workers when a handful of pages cooperate). Real spys.as XOR
 	// blocks are a few hundred bytes; 1000 is the RE2 per-repeat cap.
-	reSpysScript = regexp.MustCompile(`(?is)<script[^>]*>(.{0,1000})</script>`)
+	reSpysScript = regexp.MustCompile(`(?s)<` + scriptTagFoldRE + `[^>]*>(.{0,1000})</` + scriptTagFoldRE + `>`)
 
 	// trojan://password@host:port?params#remarks share links. One repeat,
 	// capped at the RE2 per-repeat limit: real entries run 100–350 chars
@@ -77,6 +88,25 @@ var (
 	reHysteria2URL = regexp.MustCompile(`\b` + hysteria2SchemeRE + `://[^\s"'<>]{1,1000}`)
 	reTUICURL      = regexp.MustCompile(`\b` + tuicSchemeRE + `://[^\s"'<>]{1,1000}`)
 )
+
+// shareLinkPasses are the share-link families extracted before the generic
+// passes, in emission order. Each row carries the ASCII-folded gate literal
+// (all of them contain "://"), the token regexp and its parser; the token is
+// blanked after the pass whether or not the parser accepted it, because an
+// unparsable share link is still a credential shape the anonymous passes must
+// not read as a bare host:port.
+var shareLinkPasses = []struct {
+	scheme string
+	re     *regexp.Regexp
+	parse  func(string) (Candidate, bool)
+}{
+	{"trojan://", reTrojanURL, parseTrojanURL},
+	{"vless://", reVLESSURL, parseVLESSURL},
+	{"ss://", reSSURL, parseSSURL},
+	{"hy2://", reHy2URL, parseHysteria2URL},
+	{"hysteria2://", reHysteria2URL, parseHysteria2URL},
+	{"tuic://", reTUICURL, parseTUICURL},
+}
 
 // sitePass is one compiled line of regexp.txt together with the facts
 // NewExtractor derives from that same source at startup. One record per pass
@@ -109,7 +139,22 @@ type Extractor struct {
 	// candidate with no log line (extract_gate.go,
 	// TestExtractGatesNeverDropMatches).
 	passes []sitePass
+
+	// ExtractCached memoization state (zero-value usable).
+	cacheMu         sync.Mutex
+	cache           map[[sha256.Size]byte][]Candidate
+	cacheOrder      [][sha256.Size]byte
+	cacheCandidates int
 }
+
+// Bounds for ExtractCached: a source without ETag/Last-Modified re-fetches the
+// same page every cycle, so a small FIFO of body hashes turns a repeat into a
+// hash + copy. Entries are bounded both by count and by stored candidate
+// records so one huge page cannot pin the heap.
+const (
+	extractCacheEntries    = 64
+	extractCacheCandidates = 50_000
+)
 
 // NewExtractor compiles the extra regexes from regexp.txt.
 func NewExtractor(regexLines []string) (*Extractor, error) {
@@ -141,6 +186,55 @@ func (e *Extractor) Extract(body []byte) []Candidate {
 	if decoded := tryBase64Text(body); decoded != "" {
 		out = mergeCandidates(out, e.extract(decodeJSWrites(decoded)))
 	}
+	return out
+}
+
+// ExtractCached is Extract with a bounded body-hash memo. Extract is a pure
+// function of the body and the compiled patterns, so an unchanged body always
+// yields the same candidates. Callers mutate the returned slice (the collector
+// stamps Source/Prefer into it), so both hit and miss paths return independent
+// copies and the cache never shares its slice.
+func (e *Extractor) ExtractCached(body []byte) []Candidate {
+	key := sha256.Sum256(body)
+	e.cacheMu.Lock()
+	if cached, ok := e.cache[key]; ok {
+		out := cloneCandidates(cached)
+		e.cacheMu.Unlock()
+		return out
+	}
+	e.cacheMu.Unlock()
+
+	out := e.Extract(body)
+	if len(out) > extractCacheCandidates {
+		return out
+	}
+	e.cacheMu.Lock()
+	if e.cache == nil {
+		e.cache = make(map[[sha256.Size]byte][]Candidate, extractCacheEntries)
+	}
+	if _, exists := e.cache[key]; !exists {
+		e.cache[key] = cloneCandidates(out)
+		e.cacheOrder = append(e.cacheOrder, key)
+		e.cacheCandidates += len(out)
+		for len(e.cache) > extractCacheEntries || e.cacheCandidates > extractCacheCandidates {
+			oldest := e.cacheOrder[0]
+			e.cacheOrder = e.cacheOrder[1:]
+			if evicted, ok := e.cache[oldest]; ok {
+				e.cacheCandidates -= len(evicted)
+				delete(e.cache, oldest)
+			}
+		}
+	}
+	e.cacheMu.Unlock()
+	return out
+}
+
+func cloneCandidates(in []Candidate) []Candidate {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Candidate, len(in))
+	copy(out, in)
 	return out
 }
 
@@ -184,14 +278,15 @@ func (e *Extractor) extract(text string) []Candidate {
 		return true
 	}
 
-	// 0) trojan://, vless:// and ss:// share links, before everything else. The
-	// tokens are blanked out of the text the remaining passes see (same
+	// 0) Share links (trojan://, vless://, ss://, hy2://, hysteria2://, tuic://),
+	// before everything else. The tokens are blanked out of the text the remaining passes see (same
 	// length, so all indices stay valid): a bare 1.2.3.4:443 inside a share
 	// link is the same socket, and emitting it as an unknown-schema
 	// candidate burns a full multi-protocol check for an entry that can
 	// never validate without its credential. The credentialed entry already
 	// covers it.
 	var buf []byte // lazily the blanked copy; nil when no share links found
+	dirty := false // buf holds blanks not yet copied back into text
 	blank := func(from, to int) {
 		if buf == nil {
 			buf = []byte(text)
@@ -199,61 +294,28 @@ func (e *Extractor) extract(text string) []Candidate {
 		for i := from; i < to; i++ {
 			buf[i] = ' '
 		}
+		dirty = true
 	}
-	// Gate 0: the share-link patterns are ASCII-case-insensitive
-	// "scheme://…" forms, so the matching ASCII-folded literal decides
-	// whether they can match at all. This runs before blanking — blanking is
-	// what removes them from the text the later passes see.
-	if containsFoldASCII(text, "trojan://") {
-		for _, loc := range reTrojanURL.FindAllStringIndex(text, -1) {
-			if c, ok := parseTrojanURL(text[loc[0]:loc[1]]); ok {
-				emit(c)
+	// Gate 0: every share-link pattern requires a literal "://" plus its own
+	// ASCII-case-insensitive scheme, so the matching ASCII-folded literals
+	// decide whether a pass can match at all. This runs before blanking —
+	// blanking is what removes them from the text the later passes see.
+	if strings.Contains(text, "://") {
+		for _, sp := range shareLinkPasses {
+			if !containsFoldASCII(text, sp.scheme) {
+				continue
 			}
-			blank(loc[0], loc[1])
+			for _, loc := range sp.re.FindAllStringIndex(text, -1) {
+				if c, ok := sp.parse(text[loc[0]:loc[1]]); ok {
+					emit(c)
+				}
+				blank(loc[0], loc[1])
+			}
 		}
 	}
-	if containsFoldASCII(text, "vless://") {
-		for _, loc := range reVLESSURL.FindAllStringIndex(text, -1) {
-			if c, ok := parseVLESSURL(text[loc[0]:loc[1]]); ok {
-				emit(c)
-			}
-			blank(loc[0], loc[1])
-		}
-	}
-	if containsFoldASCII(text, "ss://") {
-		for _, loc := range reSSURL.FindAllStringIndex(text, -1) {
-			if c, ok := parseSSURL(text[loc[0]:loc[1]]); ok {
-				emit(c)
-			}
-			blank(loc[0], loc[1])
-		}
-	}
-	if containsFoldASCII(text, "hy2://") {
-		for _, loc := range reHy2URL.FindAllStringIndex(text, -1) {
-			if c, ok := parseHysteria2URL(text[loc[0]:loc[1]]); ok {
-				emit(c)
-			}
-			blank(loc[0], loc[1])
-		}
-	}
-	if containsFoldASCII(text, "hysteria2://") {
-		for _, loc := range reHysteria2URL.FindAllStringIndex(text, -1) {
-			if c, ok := parseHysteria2URL(text[loc[0]:loc[1]]); ok {
-				emit(c)
-			}
-			blank(loc[0], loc[1])
-		}
-	}
-	if containsFoldASCII(text, "tuic://") {
-		for _, loc := range reTUICURL.FindAllStringIndex(text, -1) {
-			if c, ok := parseTUICURL(text[loc[0]:loc[1]]); ok {
-				emit(c)
-			}
-			blank(loc[0], loc[1])
-		}
-	}
-	if buf != nil {
+	if dirty {
 		text = string(buf)
+		dirty = false
 	}
 
 	// Pre-scan before the credentialed pass: userinfo precedes the quad in
@@ -277,6 +339,7 @@ func (e *Extractor) extract(text string) []Candidate {
 	// condition is tightened to '@'-followed-by-a-digit (hasAtDigit): the
 	// quad starts right after the '@' and its first octet is a digit, so a
 	// page of email addresses never starts the engine (extract_gate.go).
+	recheck := false // the 0b passes blanked text after the pre-scan
 	if ipv4 && hasAtDigit(text) {
 		if hasAnySchemeToken(text) {
 			for _, m := range reSchemeCredV4.FindAllStringSubmatchIndex(text, -1) {
@@ -300,8 +363,10 @@ func (e *Extractor) extract(text string) []Candidate {
 				emit(Candidate{Host: text[m[6]:m[7]], Port: port, Schema: schema, ProxyAuth: auth})
 				blank(m[0], m[1])
 			}
-			if buf != nil {
+			if dirty {
 				text = string(buf)
+				dirty = false
+				recheck = true
 			}
 		}
 		for _, m := range reBareCredV4.FindAllStringSubmatchIndex(text, -1) {
@@ -326,8 +391,10 @@ func (e *Extractor) extract(text string) []Candidate {
 			emit(Candidate{Host: text[m[4]:m[5]], Port: port, ProxyAuth: userinfo})
 			blank(m[0], m[1])
 		}
-		if buf != nil {
+		if dirty {
 			text = string(buf)
+			dirty = false
+			recheck = true
 		}
 	}
 
@@ -335,7 +402,11 @@ func (e *Extractor) extract(text string) []Candidate {
 	// (reBareV4, reSchemeV4, the spys pass and every pattern whose parse
 	// requires the canonical IPv4 group). Computed after blanking: blanking
 	// only ever removes text, so a quad seen before it might already be gone.
-	ipv4 = hasIPv4Token(text)
+	// When 0b blanked nothing the text is unchanged and the pre-0b scan still
+	// holds — no second linear walk over the body.
+	if recheck {
+		ipv4 = hasIPv4Token(text)
+	}
 
 	// Token offsets for the anchored fast path. They serve every pass whose
 	// pattern can start on a quad: reBareV4 and the site hints. A sparse

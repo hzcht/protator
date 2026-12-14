@@ -89,11 +89,11 @@ func retryAfterSecs(h string, maxWait time.Duration) time.Duration {
 	return d
 }
 
-// lowerBody returns the first 128 KB of body lowercased. jsHint and
-// isCaptchaBody used to lowercase the same body independently, so every
-// fetched page paid the copy and the ASCII folding twice; sharing one copy
-// halves it. The signature list lives here too, because the two functions
-// also allocated their string slices per call.
+// lowerBody returns the first 128 KB of body lowercased. A fetch computes it
+// once and hands the same copy to the captcha check and (on a zero-candidate
+// page) jsHint; each used to lowercase the body independently. The signature
+// list lives here too, because the two checks also allocated their string
+// slices per call.
 var bodySigs = []string{
 	"captcha", "recaptcha", "cf-browser-verification", "challenge-platform",
 	"hcaptcha", "are you a human", "please verify you are human",
@@ -109,12 +109,12 @@ func lowerBody(body []byte) string {
 	return strings.ToLower(string(body))
 }
 
-// jsHint guesses why a sizable body yielded nothing (for operator logs).
-func jsHint(body []byte) string {
-	if len(body) < 2000 {
+// jsHint guesses why a sizable body yielded nothing (for operator logs). lower
+// is the shared lowerBody copy and size the original body length.
+func jsHint(lower string, size int) string {
+	if size < 2000 {
 		return ""
 	}
-	lower := lowerBody(body)
 	switch {
 	case strings.Contains(lower, "document.write"):
 		return "js-obfuscated?"
@@ -198,10 +198,11 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	if err != nil {
 		return fetchResult{note: "read: " + shortErr(err)}
 	}
-	if isCaptchaBody(body) {
+	lower := lowerBody(body)
+	if isCaptchaLower(lower) {
 		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body))}
 	}
-	cands := c.ext.Extract(body)
+	cands := c.ext.ExtractCached(body)
 
 	// Update cached validators on successful fetch (200)
 	newETag := resp.Header.Get("ETag")
@@ -212,7 +213,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 
 	note := fmt.Sprintf("200 %d bytes %d cands", len(body), len(cands))
 	if len(cands) == 0 {
-		if h := jsHint(body); h != "" {
+		if h := jsHint(lower, len(body)); h != "" {
 			note += " " + h
 		}
 	}
@@ -311,10 +312,10 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	if err != nil {
 		return fetchResult{note: "read: " + shortErr(err), proxyFault: true}
 	}
-	if isCaptchaBody(body) {
+	if isCaptchaLower(lowerBody(body)) {
 		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr())}
 	}
-	cands := c.ext.Extract(body)
+	cands := c.ext.ExtractCached(body)
 
 	// Update cached validators on successful fetch (200)
 	newETag := resp.Header.Get("ETag")
@@ -420,9 +421,9 @@ func isHealthyResponse(resp *http.Response) bool {
 	return true
 }
 
-// isCaptchaBody inspects a fetched HTML body for known captcha/challenge signatures.
-func isCaptchaBody(body []byte) bool {
-	lower := lowerBody(body)
+// isCaptchaLower inspects the shared lowerBody copy for known captcha/challenge
+// signatures.
+func isCaptchaLower(lower string) bool {
 	for _, s := range bodySigs {
 		if strings.Contains(lower, s) {
 			return true

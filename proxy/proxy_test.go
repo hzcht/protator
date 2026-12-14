@@ -51,6 +51,57 @@ func TestParseProxyLine(t *testing.T) {
 	}
 }
 
+// Share links and list lines routinely end in #remarks. The fragment is a
+// label, not part of the address or a query value; it used to stick to the
+// last VLESS query parameter ("tcp#name") and reject real subscription links.
+func TestParseProxyLineDropsFragment(t *testing.T) {
+	const uuid = "d342d11e-d424-4583-b36e-524ab1f0afa4"
+	cases := []struct {
+		name     string
+		line     string
+		schema   string
+		host     string
+		port     int
+		password string
+		auth     string
+	}{
+		{"vless plain", "vless://" + uuid + "@1.2.3.4:8443?encryption=none&security=none&type=tcp#home-phone-1", "vless", "1.2.3.4", 8443, "", ""},
+		{"vless tls", "vless://" + uuid + "@1.2.3.4:443?security=tls&sni=example.com&type=tcp#node", "vless", "1.2.3.4", 443, "", ""},
+		{"trojan", "trojan://pass@1.2.3.4:443?security=none#node", "trojan", "1.2.3.4", 443, "pass", ""},
+		{"trojan raw hash in password", "trojan://p#ss@1.2.3.4:443?security=none#node", "trojan", "1.2.3.4", 443, "p#ss", ""},
+		{"http credentialed", "http://user:pass@1.2.3.4:8080#US", "http", "1.2.3.4", 8080, "", "user:pass"},
+		{"bare", "1.2.3.4:8080#US", "http", "1.2.3.4", 8080, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := ParseProxyLine(tc.line)
+			if err != nil {
+				t.Fatalf("%q: %v", tc.line, err)
+			}
+			if p.Schema != tc.schema || p.Host != tc.host || p.Port != tc.port {
+				t.Fatalf("got %s://%s:%d, want %s://%s:%d", p.Schema, p.Host, p.Port, tc.schema, tc.host, tc.port)
+			}
+			if tc.password != "" && p.GetTrojanPassword() != tc.password {
+				t.Fatalf("trojan password = %q, want %q", p.GetTrojanPassword(), tc.password)
+			}
+			if tc.auth != "" && p.GetProxyAuth() != tc.auth {
+				t.Fatalf("auth = %q, want %q", p.GetProxyAuth(), tc.auth)
+			}
+			if tc.schema == "vless" && strings.HasSuffix(tc.line, "#home-phone-1") && !p.GetVLESSNoTLS() {
+				t.Fatal("security=none lost on a fragmented VLESS link")
+			}
+			// The canonical renderer drops the label, so a re-parse is stable.
+			p2, err := ParseProxyLine(p.URL())
+			if err != nil {
+				t.Fatalf("re-parse %q: %v", p.URL(), err)
+			}
+			if p2.Key() != p.Key() {
+				t.Fatalf("round trip changed the key: %q vs %q", p.Key(), p2.Key())
+			}
+		})
+	}
+}
+
 // AppendURL is what every queue save writes; URL() is what every dial and
 // picker call uses. They must render the same string for every schema —
 // AppendURL's VLESS branch once omitted host:port, so the save wrote
@@ -63,6 +114,10 @@ func TestAppendURLMatchesURL(t *testing.T) {
 		"https://1.2.3.4:8443",
 		"socks4://1.2.3.4:4145",
 		"socks5://1.2.3.4:1080",
+		"http://user:pass@1.2.3.4:8080",
+		"http://u%40er:p%3Ass@1.2.3.4:8080",
+		"https://user:pass@1.2.3.4:8443",
+		"socks5://user:pass@1.2.3.4:1080",
 		"[2001:db8::1]:1080",
 		"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@1.2.3.4:443?flow=xtls-rprx-vision&sni=example.com",
 	}
