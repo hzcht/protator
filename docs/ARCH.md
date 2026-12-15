@@ -1,9 +1,11 @@
 # Package map
 
-`go list ./...` returns three packages. Regenerate this list after a package split.
+`go list ./...` returns five packages:
 
-- `protator/main` — service wiring: config, bucket seed, supervised checker workers, collector/revalidator/saver loops, the three forward-proxy fronts, admin API/UI/WS and the export listener.
-- `protator/proxy` — engine: collection/extraction, checker probes, tiered bucket and pick policy, protocol dialers (HTTP/HTTPS/SOCKS4/5, trojan, VLESS/REALITY), atomic persistence, GeoIP/site telemetry and stats.
-- `protator/util` — deprecated legacy helper; nothing in the current tree imports it.
+- `protator/main` — executable stub (`main.go` calls `internal/app.Run`).
+- `protator/internal/app` — service wiring: config check, forward/admin/export listeners, admin UI/API/WebSocket, background loops, alerts, log sinks.
+- `protator/internal/logx` — debug log gate (`SetDebug`, `Debugf`).
+- `protator/proxy` — engine: collector, extractor, subscription import, checker probes, bucket/pick, protocol dialers, persistence, GeoIP/site telemetry and stats.
+- `protator/util` — legacy stub; not imported by the current tree.
 
-Details per file live in `docs/ARCHITECTURE.md`.
+Per-file details are in `docs/ARCHITECTURE.md`.
