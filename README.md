@@ -26,6 +26,8 @@ On start you will see `all listeners ready: http=... https=... socks5=... (queue
 
 Point any scraper at one of the first three as its proxy. By default each client TCP connection keeps one upstream (so keep-alive requests from that connection share an exit IP) until it has been idle for `serve_pin_ttl = 10m`; a new connection draws a fresh pick. Send `X-Sticky-Session: <id>` (or `X-Proxy-Session`) to pin across connections — the header is stripped before forwarding. Dead upstreams are retried transparently and evicted.
 
+The forward fronts are open by default, and the daemon logs a loud warning when any of them binds a non-loopback address without `server.proxy_auth`; set `require_proxy_auth = true` to turn that misconfiguration into a startup error. `server.proxy_auth = ["user:pass"]` enables HTTP Basic auth (`Proxy-Authorization`) on HTTP/HTTPS/CONNECT and RFC 1929 username/password on SOCKS5 (failures are counted as `front_auth_failures_total`). `server.deny_destinations` blocks tunnel targets by literal IP/CIDR and `localhost` (defaults to the private/bogon ranges; explicit `[]` disables the ACL; refuses are counted as `destination_denied_total`).
+
 Consumers who want the proxy list itself (not a proxy to route through) use the list service:
 
 ```sh
@@ -50,6 +52,9 @@ tier `/ready` actually tests) rather than `live`.
 
 ## Highlights
 
+- **Subscription import and static upstreams** — besides HTML/text lists and share links, the extractor understands client-config subscription documents: Xray/V2Ray JSON (including arrays of per-device configs like a `vpn.json`), sing-box JSON and Clash JSON/YAML `proxies:` lists. Outbounds for VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC become normal validated candidates; unsupported protocols/transports are skipped rather than guessed. `collector.static_links_file` re-reads a local file (share links or any of those subscription formats) every cycle with source `static://<path>`, so private upstreams need no network scrape.
+- **Forward-front access control** — optional `server.proxy_auth` for HTTP/HTTPS and SOCKS5, an exposure warning (or hard error with `require_proxy_auth`) on non-loopback open fronts, and `server.deny_destinations` CIDR ACL for tunnel targets.
+- **Deploy artifacts** — `deploy/protator.service` (systemd, hardened, writes limited to `data/` and `config/`) and `deploy/deploy.sh` (build, atomic binary replace, config check, restart, optional `/ready` probe).
 - **VLESS + REALITY support** — full VLESS protocol with REALITY handshake (x25519 + HKDF-SHA256), uTLS fingerprinting, and `xtls-rprx-vision` via `sing-vmess` (build with `-tags with_utls`). Config via `vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...`; `security=none` (plaintext, no uTLS) supported too. Invalid UUID/flow/pbk/sid/fp combinations are rejected during extraction instead of consuming a check.
 - **Hysteria2 support** — `hy2://` / `hysteria2://` share links parsed, validated, served and persisted end to end over UDP/QUIC + HTTP/3 auth. Supports `auth`, `sni`/`peer`, `insecure`, no-auth servers, and per-stream TCP targets; Salamander obfuscation, port hopping, `pinSHA256`, and UDP relay are rejected. The checker skips TCP pre-dial because Hysteria2 is UDP. QUIC clients are shared per proxy and released on idle/shutdown.
 - **TUIC v5 support** — `tuic://uuid:password@host:port` share links parsed, validated, served and persisted end to end over UDP/QUIC with TLS keying-material auth. Supports `version=5`, `sni`, `alpn`, `insecure`, `congestion_control=cubic|new_reno|bbr`, `udp_relay_mode`, `zero_rtt`, and `heartbeat`; ordinary TCP targets are used. UDP relay and invalid options are not accepted. The checker skips TCP pre-dial; QUIC clients are cached per proxy.

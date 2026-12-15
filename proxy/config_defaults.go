@@ -26,10 +26,51 @@ func (c *Config) fillDefaults() error {
 	c.fillCollectorDefaults()
 	c.fillStorageDefaults()
 	c.fillLoggingDefaults()
+	return c.validateFrontSecurity()
+}
+
+func defaultDenyDestinations() []string {
+	return []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+		"169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+		"::1/128", "fc00::/7", "fe80::/10",
+	}
+}
+
+// validateFrontSecurity validates the forward-front auth/ACL knobs after all
+// defaults are filled, and refuses an open non-loopback front when the
+// operator explicitly required auth.
+func (c *Config) validateFrontSecurity() error {
+	if c.Server.DenyDestinations == nil {
+		return fmt.Errorf("internal: deny_destinations default not applied")
+	}
+	if _, err := ParseDestinationDenylist(c.Server.DenyDestinations); err != nil {
+		return fmt.Errorf("server.deny_destinations: %w", err)
+	}
+	if _, err := ProxyAuthMap(c.Server.ProxyAuth); err != nil {
+		return fmt.Errorf("server.proxy_auth: %w", err)
+	}
+	if c.Server.RequireProxyAuth && len(c.Server.ProxyAuth) == 0 {
+		listeners := []struct{ name, addr string }{
+			{"server.listen", c.Server.Listen},
+			{"server.listen_https", c.Server.ListenHTTPS},
+		}
+		if c.Socks5.Enabled {
+			listeners = append(listeners, struct{ name, addr string }{"socks5.listen", c.Socks5.Listen})
+		}
+		for _, l := range listeners {
+			if l.addr != "" && !ListenAddrLoopback(l.addr) {
+				return fmt.Errorf("server.require_proxy_auth is true but %s=%s is not loopback and server.proxy_auth is empty", l.name, l.addr)
+			}
+		}
+	}
 	return nil
 }
 
 func (c *Config) fillServerDefaults() error {
+	if c.Server.DenyDestinations == nil {
+		c.Server.DenyDestinations = defaultDenyDestinations()
+	}
 	if c.Server.AdminRatePerMinute <= 0 {
 		c.Server.AdminRatePerMinute = 60
 	}

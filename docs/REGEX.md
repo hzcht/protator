@@ -21,6 +21,7 @@ always run first:
 | `ss://` share links | `proxy/shadowsocks.go`; SIP002 and legacy forms, AEAD 2017/2022 TCP only |
 | `hy2://` / `hysteria2://` share links | `proxy/hysteria2.go`; UDP/QUIC + HTTP/3 auth, `auth`/`sni`/`peer`/`insecure`, no-auth; Salamander/port-hopping/pinSHA256 rejected |
 | `tuic://uuid:password@ip:port` share links | `proxy/tuic.go`; TUIC v5 UDP/QUIC, `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay not exposed |
+| client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, ws/grpc transports and Clash obfs are skipped. Recognised documents bypass regex extraction; ordinary API JSON falls through. A local `collector.static_links_file` may contain share links or any of these documents and is emitted as source `static://<path>` |
 
 The bare credential form is deliberately best-effort. Its userinfo class has no
 leading boundary and permits hyphens, so a token glued to prose

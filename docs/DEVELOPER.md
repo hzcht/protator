@@ -228,6 +228,20 @@ ssh go-srv 'cd /opt/proj/.live && { kill "$(cat pid)" 2>/dev/null || true; }; \
 The production sing-box refreshes on a timer; if a live test hits that restart
 window, retry once.
 
+### Deployment (`deploy/`)
+
+- `deploy/protator.service` — hardened systemd unit for the `/opt/proj` layout
+  (working dir `/opt/proj`, binary `/opt/proj/bin/protator`, writes limited to
+  `data/` and `config/`). On `go-srv` port `8443` belongs to sing-box, so set
+  `server.listen_https` to a free port before enabling it.
+- `deploy/deploy.sh` — builds with `-tags with_utls`, atomically replaces
+  `bin/protator`, runs `-check` against the config, restarts the unit when it
+  is enabled, and optionally waits for `READY_URL`:
+  `REPO=/opt/proj READY_URL=http://127.0.0.1:9090/ready ./deploy/deploy.sh`.
+  First install: `sudo install -m 0644 deploy/protator.service
+  /etc/systemd/system/protator.service && sudo systemctl daemon-reload &&
+  sudo systemctl enable --now protator`.
+
 ### Race detector via WSL
 
 The Windows box has no gcc, so `-race` cannot compile there. The
@@ -351,6 +365,8 @@ max_candidates_per_site = 1000
 | Let the connection key outrank the session key | `X-Sticky-Session` is read, then silently ignored: every front sets a connection key on every request, so the header never reaches `PinPool` | `pinKeyFrom` prefers the session; a named session is the only key that survives connection churn |
 | Forward a client `X-Proxy-*` header | It names the tool (and the session id) in the target's own logs | `stripControlHeaders` removes the whole family before the request is forwarded, on both the plain and the CONNECT path |
 | Hardcode ports in tests | Flaky on CI | Use `net.Listen("tcp", "127.0.0.1:0")` |
+| Bind forward fronts on a non-loopback address with no `proxy_auth` | The daemon warns loudly; `require_proxy_auth = true` makes it a startup error | Set `server.proxy_auth = ["user:pass"]` or bind loopback; `deny_destinations` blocks literal private/loopback targets (`destination_denied_total`) |
+| Add a new subscription format in the collector | The extractor already routes recognised documents through `ParseSubscription` | Extend `proxy/subscription.go` (return `ok=false` for unrelated JSON) and add a case to `proxy/subscription_test.go` |
 | Unwrap a QUIC stream before returning it as `net.Conn` | quic-go may return `(n>0, io.EOF)` when FIN arrives with the last bytes; `crypto/tls` treats that as a plain error and drops the record (HTTPS through TUIC/Hysteria2 failed with EOF) | TUIC and Hysteria2 wrap the stream in `eofDataConn` (`proxy/upstream_conn.go`): data first, EOF on the next Read, `CloseWrite` forwarded |
 | Let a Windows checkout pick its own EOL (`core.autocrlf=true`) | Files land as CRLF, `gofmt -l` lists every Go file, the CI `build-windows` gofmt gate goes red while `build`/`vet` stay green | `.gitattributes` pins `* text=auto eol=lf`; never give Go files `eol=crlf` |
 | Launch `start.ps1` through a pipe (`\| Out-File`, `Tee-Object`) from a background shell | The daemon inherits the pipe's stdout, so the shell never exits; when the harness kills it on timeout it takes `main.exe` with it — a silent hard kill with **no** `stop.ps1` line and nothing in `instance_err.log` | Detach the launcher: `Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','main\start.ps1' -WindowStyle Hidden -RedirectStandardOutput <file> -RedirectStandardError <file>` |

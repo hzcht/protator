@@ -24,6 +24,10 @@ type Socks5Server struct {
 	// pinBy mirrors server.serve_pin_by so this front derives the same
 	// stickiness key as the HTTP ones.
 	pinBy ServerConfig
+	// authUsers enables RFC 1929 username/password auth when non-empty.
+	// authBroken fails closed on an unparseable proxy_auth list.
+	authUsers  map[string]string
+	authBroken bool
 
 	mu sync.Mutex
 	ln net.Listener
@@ -31,6 +35,7 @@ type Socks5Server struct {
 
 // NewSocks5Server builds the front-end from config.
 func NewSocks5Server(cfg *Config, dialer *ForwardDialer) *Socks5Server {
+	users, err := ProxyAuthMap(cfg.Server.ProxyAuth)
 	return &Socks5Server{
 		dialer:     dialer,
 		dialTO:     cfg.Socks5.DialTimeout.Duration,
@@ -39,8 +44,10 @@ func NewSocks5Server(cfg *Config, dialer *ForwardDialer) *Socks5Server {
 		// The HTTP front bounds a whole request by serve_total_timeout; the
 		// SOCKS5 handshake has no equivalent, so one slow upstream per retry
 		// could hold a client for dial_timeout × serve_retries with no cap.
-		totalTO: cfg.Server.ServeTotalTimeout.Duration,
-		pinBy:   cfg.Server,
+		totalTO:    cfg.Server.ServeTotalTimeout.Duration,
+		pinBy:      cfg.Server,
+		authUsers:  users,
+		authBroken: err != nil,
 	}
 }
 
@@ -116,6 +123,10 @@ func (s *Socks5Server) closed() bool {
 
 func (s *Socks5Server) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
+	if s.authBroken {
+		Stats.FrontAuthFailures.Add(1)
+		return
+	}
 	if err := conn.SetDeadline(time.Now().Add(s.dialTO)); err != nil {
 		return
 	}
@@ -132,11 +143,21 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	if _, err := io.ReadFull(conn, methods); err != nil {
 		return
 	}
-	if !containsByte(methods, 0x00) {
+	wantMethod := byte(0x00)
+	if len(s.authUsers) > 0 {
+		wantMethod = 0x02 // username/password (RFC 1929)
+	}
+	if !containsByte(methods, wantMethod) {
 		_, _ = conn.Write([]byte{0x05, 0xFF}) // no acceptable methods
+		if wantMethod == 0x02 {
+			Stats.FrontAuthFailures.Add(1)
+		}
 		return
 	}
-	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil { // no auth
+	if _, err := conn.Write([]byte{0x05, wantMethod}); err != nil {
+		return
+	}
+	if wantMethod == 0x02 && !s.handleUserPassAuth(conn) {
 		return
 	}
 
@@ -191,7 +212,11 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	cancel()
 	if err != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(s.dialTO))
-		s.reply(conn, 0x05) // connection refused
+		if errors.Is(err, ErrDestinationDenied) {
+			s.reply(conn, 0x02) // connection not allowed by ruleset
+		} else {
+			s.reply(conn, 0x05) // connection refused
+		}
 		return
 	}
 	// The upstream must be closed on every exit path: proxyConn.Close is the
@@ -289,6 +314,41 @@ func readTarget(conn net.Conn, atyp byte) (string, error) {
 		return "", errors.New("zero port")
 	}
 	return net.JoinHostPort(host, strconv.Itoa(int(p))), nil
+}
+
+// handleUserPassAuth runs the RFC 1929 username/password subnegotiation and
+// writes the status reply. Any malformed frame or wrong credential closes the
+// session after a failure reply; failures are counted.
+func (s *Socks5Server) handleUserPassAuth(conn net.Conn) bool {
+	var ver [2]byte
+	if _, err := io.ReadFull(conn, ver[:]); err != nil || ver[0] != 1 {
+		Stats.FrontAuthFailures.Add(1)
+		return false
+	}
+	user := make([]byte, int(ver[1]))
+	if _, err := io.ReadFull(conn, user); err != nil {
+		Stats.FrontAuthFailures.Add(1)
+		return false
+	}
+	var plen [1]byte
+	if _, err := io.ReadFull(conn, plen[:]); err != nil {
+		Stats.FrontAuthFailures.Add(1)
+		return false
+	}
+	pass := make([]byte, int(plen[0]))
+	if _, err := io.ReadFull(conn, pass); err != nil {
+		Stats.FrontAuthFailures.Add(1)
+		return false
+	}
+	if !ProxyAuthAllowed(s.authUsers, string(user), string(pass)) {
+		Stats.FrontAuthFailures.Add(1)
+		_, _ = conn.Write([]byte{0x01, 0x01})
+		return false
+	}
+	if _, err := conn.Write([]byte{0x01, 0x00}); err != nil {
+		return false
+	}
+	return true
 }
 
 func (s *Socks5Server) reply(conn net.Conn, code byte) {

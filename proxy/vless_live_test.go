@@ -143,15 +143,14 @@ func (c liveXrayConfig) vlessProfile() (liveVLESSProfile, bool) {
 	return liveVLESSProfile{}, false
 }
 
-// loadLiveVLESSProfiles reads PROTATOR_LIVE_VLESS_SUB (file path or http(s)
-// URL) and returns one profile per config that carries a vless outbound.
-func loadLiveVLESSProfiles(t *testing.T) []liveVLESSProfile {
+// fetchLiveSubscription reads PROTATOR_LIVE_VLESS_SUB (file path or http(s)
+// URL). Tests skip when the variable is unset.
+func fetchLiveSubscription(t *testing.T) []byte {
 	t.Helper()
 	spec := strings.TrimSpace(os.Getenv("PROTATOR_LIVE_VLESS_SUB"))
 	if spec == "" {
 		t.Skip("PROTATOR_LIVE_VLESS_SUB not set (opt-in live VLESS test)")
 	}
-	var raw []byte
 	if strings.HasPrefix(spec, "http://") || strings.HasPrefix(spec, "https://") {
 		client := &http.Client{Timeout: 10 * time.Second}
 		resp, err := client.Get(spec)
@@ -162,17 +161,21 @@ func loadLiveVLESSProfiles(t *testing.T) []liveVLESSProfile {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("fetch subscription: status %d", resp.StatusCode)
 		}
-		raw, err = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		if err != nil {
 			t.Fatalf("read subscription: %v", err)
 		}
-	} else {
-		var err error
-		raw, err = os.ReadFile(spec)
-		if err != nil {
-			t.Fatalf("read subscription: %v", err)
-		}
+		return raw
 	}
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatalf("read subscription: %v", err)
+	}
+	return raw
+}
+
+func parseLiveVLESSProfiles(t *testing.T, raw []byte) []liveVLESSProfile {
+	t.Helper()
 	var cfgs []liveXrayConfig
 	if err := json.Unmarshal(raw, &cfgs); err != nil {
 		t.Fatalf("parse subscription: %v", err)
@@ -189,10 +192,26 @@ func loadLiveVLESSProfiles(t *testing.T) []liveVLESSProfile {
 	return out
 }
 
+// loadLiveVLESSProfiles reads PROTATOR_LIVE_VLESS_SUB (file path or http(s)
+// URL) and returns one profile per config that carries a vless outbound.
+func loadLiveVLESSProfiles(t *testing.T) []liveVLESSProfile {
+	t.Helper()
+	return parseLiveVLESSProfiles(t, fetchLiveSubscription(t))
+}
+
 // TestLiveVLESSSubscription checks that every profile in the subscription
 // survives the production extraction and parse/serialize path.
 func TestLiveVLESSSubscription(t *testing.T) {
-	profiles := loadLiveVLESSProfiles(t)
+	raw := fetchLiveSubscription(t)
+	profiles := parseLiveVLESSProfiles(t, raw)
+	// The subscription document itself is also a supported source format.
+	sub, ok := ParseSubscription(raw)
+	if !ok {
+		t.Fatal("live subscription not recognised by ParseSubscription")
+	}
+	if len(sub) != len(profiles) {
+		t.Fatalf("ParseSubscription returned %d candidates, want %d profiles", len(sub), len(profiles))
+	}
 	e := liveExtractor(t)
 	for _, prof := range profiles {
 		t.Run(prof.remarks, func(t *testing.T) {

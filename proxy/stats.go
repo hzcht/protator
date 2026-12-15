@@ -179,6 +179,11 @@ type Registry struct {
 	ProtocolClientEvictions     atomic.Int64
 	ProtocolClientInvalidations atomic.Int64
 
+	// Forward-front policy: auth rejects (HTTP 407 / SOCKS5 method or RFC 1929
+	// failure) and tunnel targets refused by server.deny_destinations.
+	FrontAuthFailures atomic.Int64
+	DestinationDenied atomic.Int64
+
 	// Checker pipeline.
 	Checks       atomic.Int64 // candidate validations started
 	ChecksPassed atomic.Int64
@@ -361,6 +366,8 @@ func (r *Registry) Reset() {
 	r.ProtocolClientsActive.Store(0)
 	r.ProtocolClientEvictions.Store(0)
 	r.ProtocolClientInvalidations.Store(0)
+	r.FrontAuthFailures.Store(0)
+	r.DestinationDenied.Store(0)
 	r.Checks.Store(0)
 	r.ChecksPassed.Store(0)
 	r.ChecksFailed.Store(0)
@@ -465,6 +472,8 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"protocol_clients_active":             r.ProtocolClientsActive.Load(),
 		"protocol_client_evictions_total":     r.ProtocolClientEvictions.Load(),
 		"protocol_client_invalidations_total": r.ProtocolClientInvalidations.Load(),
+		"front_auth_failures_total":           r.FrontAuthFailures.Load(),
+		"destination_denied_total":            r.DestinationDenied.Load(),
 		"checks_total":                        r.Checks.Load(),
 		"checks_passed_total":                 r.ChecksPassed.Load(),
 		"checks_failed_total":                 r.ChecksFailed.Load(),

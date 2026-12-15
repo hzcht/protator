@@ -1,5 +1,8 @@
 # Build artifacts
 /dist/
+/bin/
+/.live/
+/.staging/
 *.exe
 *.class
 *.py[cod]

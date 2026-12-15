@@ -40,24 +40,36 @@ func (d Duration) MarshalText() ([]byte, error) {
 
 // ServerConfig controls the local HTTP forward proxy.
 type ServerConfig struct {
-	Listen          string   `toml:"listen"`
-	ListenHTTPS     string   `toml:"listen_https"`
-	TLSCertFile     string   `toml:"tls_cert_file"`
-	TLSKeyFile      string   `toml:"tls_key_file"`
-	ReadTimeout     Duration `toml:"read_timeout"`
-	WriteTimeout    Duration `toml:"write_timeout"`
-	IdleTimeout     Duration `toml:"idle_timeout"`
-	KeepAlives      bool     `toml:"keep_alives"`
-	Verbose         bool     `toml:"verbose"`
-	MaxProxies      int      `toml:"max_proxies"`
-	BlockConnect    []string `toml:"block_connect"`
-	WasteHosts      []string `toml:"waste_hosts"`
-	BlockURLSuffix  []string `toml:"block_url_suffixes"`
-	DialTimeout     Duration `toml:"dial_timeout"`
-	TLSHandshake    Duration `toml:"tls_handshake_timeout"`
-	ResponseHeader  Duration `toml:"response_header_timeout"`
-	MaxIdleConns    int      `toml:"max_idle_conns"`
-	IdleConnTimeout Duration `toml:"idle_conn_timeout"`
+	Listen       string   `toml:"listen"`
+	ListenHTTPS  string   `toml:"listen_https"`
+	TLSCertFile  string   `toml:"tls_cert_file"`
+	TLSKeyFile   string   `toml:"tls_key_file"`
+	ReadTimeout  Duration `toml:"read_timeout"`
+	WriteTimeout Duration `toml:"write_timeout"`
+	IdleTimeout  Duration `toml:"idle_timeout"`
+	KeepAlives   bool     `toml:"keep_alives"`
+	Verbose      bool     `toml:"verbose"`
+	MaxProxies   int      `toml:"max_proxies"`
+	// ProxyAuth lists "user:pass" credentials accepted by the HTTP, HTTPS and
+	// SOCKS5 forward fronts (HTTP Basic via Proxy-Authorization, RFC 1929 on
+	// SOCKS5). Empty = open proxy; see RequireProxyAuth.
+	ProxyAuth []string `toml:"proxy_auth"`
+	// RequireProxyAuth refuses to start when a forward listener binds a
+	// non-loopback address and ProxyAuth is empty.
+	RequireProxyAuth bool `toml:"require_proxy_auth"`
+	// DenyDestinations lists IPs/CIDRs the forward fronts refuse as tunnel
+	// targets (literal IPs and localhost names; hostnames are resolved by the
+	// exit proxy). Defaults to the private/bogon ranges; an explicit empty
+	// list disables the ACL.
+	DenyDestinations []string `toml:"deny_destinations"`
+	BlockConnect     []string `toml:"block_connect"`
+	WasteHosts       []string `toml:"waste_hosts"`
+	BlockURLSuffix   []string `toml:"block_url_suffixes"`
+	DialTimeout      Duration `toml:"dial_timeout"`
+	TLSHandshake     Duration `toml:"tls_handshake_timeout"`
+	ResponseHeader   Duration `toml:"response_header_timeout"`
+	MaxIdleConns     int      `toml:"max_idle_conns"`
+	IdleConnTimeout  Duration `toml:"idle_conn_timeout"`
 	// ^ Both govern the checker's and the collector's clients (which keep
 	// their own idle pools). The serving transport forces
 	// DisableKeepAlives — every client request gets a fresh chain — so these
@@ -278,6 +290,11 @@ type CollectorConfig struct {
 	// which is the right behaviour: a candidate the checker has no capacity
 	// for is not worth keeping.
 	MaxCandidates int `toml:"max_candidates"`
+	// StaticLinksFile is an optional local file (share links or a subscription
+	// profile document) re-read every collector cycle and emitted with a
+	// "static://<path>" source. Private/local upstreams therefore refresh like
+	// any other source without being scraped over the network.
+	StaticLinksFile string `toml:"static_links_file"`
 }
 
 // StorageConfig controls queue persistence.

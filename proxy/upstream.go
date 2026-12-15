@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,11 @@ type ForwardDialer struct {
 	pins *PinPool
 
 	loop networkSet
+
+	// deny is server.deny_destinations; denyBroken fails closed when the list
+	// could not be parsed (config validation normally rejects it earlier).
+	deny       []netip.Prefix
+	denyBroken bool
 }
 
 // networkSet tracks which host:port addresses are currently served by a proxy
@@ -109,7 +115,10 @@ func (s *networkSet) contains(addr string) bool {
 // NewForwardDialer wires a dialer to the bucket and registers it for loop-set
 // updates.
 func NewForwardDialer(bucket *Bucket, cfg *Config) *ForwardDialer {
+	deny, denyErr := ParseDestinationDenylist(cfg.Server.DenyDestinations)
 	d := &ForwardDialer{
+		deny:          deny,
+		denyBroken:    denyErr != nil,
 		bucket:        bucket,
 		dialTimeout:   cfg.Server.DialTimeout.Duration,
 		tlsTimeout:    cfg.Server.TLSHandshake.Duration,
@@ -160,6 +169,10 @@ func (d *ForwardDialer) onChange(p *Proxy, added bool) {
 func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, errors.New("unsupported network " + network)
+	}
+	if d.destinationDenied(addr) {
+		Stats.DestinationDenied.Add(1)
+		return nil, ErrDestinationDenied
 	}
 	if d.loop.contains(addr) {
 		var nd net.Dialer
@@ -225,6 +238,30 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 		lastErr = errors.New("no live proxy available")
 	}
 	return nil, lastErr
+}
+
+// TargetDenied reports whether the destination ACL would refuse addr. The
+// HTTP front uses it to answer plain requests with 403 before the transport
+// turns the same refusal into a generic 500.
+func (d *ForwardDialer) TargetDenied(addr string) bool {
+	return d.destinationDenied(addr)
+}
+
+// destinationDenied applies server.deny_destinations to a target "host:port".
+// An unparseable denylist fails closed: config validation rejects it, but a
+// hand-built Config must not silently become an open proxy.
+func (d *ForwardDialer) destinationDenied(addr string) bool {
+	if d.denyBroken {
+		return true
+	}
+	if len(d.deny) == 0 {
+		return false
+	}
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	return DestinationDenied(d.deny, host)
 }
 
 // pickProxy honours the stickiness pin for the request when set and still

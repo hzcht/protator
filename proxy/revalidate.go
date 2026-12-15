@@ -210,12 +210,12 @@ func revalidateOne(ctx context.Context, checker *Checker, bucket *Bucket, debug 
 		limit := demoteAfter(checker)
 		if streak := p.MarkCheckFail(); streak < limit {
 			Stats.RevalDoubt.Add(1)
-			log.Printf("revalidate: %s suspect (%d/%d): %v", p.URL(), streak, limit, err)
+			revalSuspectLog.printf("revalidate: %s suspect (%d/%d): %v", p.URL(), streak, limit, err)
 			return nil
 		}
 		if bucket.Remove(p) {
 			Stats.RevalDropped.Add(1)
-			log.Printf("revalidate: dropped %s after %d failed checks (%v)", p.URL(), limit, err)
+			revalDropLog.printf("revalidate: dropped %s after %d failed checks (%v)", p.URL(), limit, err)
 		}
 		return nil
 	}
@@ -223,6 +223,52 @@ func revalidateOne(ctx context.Context, checker *Checker, bucket *Bucket, debug 
 	debug.Add(p.URL())
 	return nil
 }
+
+// sampleLogger prints at most budget lines per window for one revalidate
+// category and emits a summary when the window rolls over. A large pool with
+// free proxies can drop hundreds per pass; individual URLs are still useful
+// for the first few failures, but writing every one rotated system.log to 160 MB.
+type sampleLogger struct {
+	name   string
+	window time.Duration
+	budget int
+	now    func() time.Time
+
+	mu      sync.Mutex
+	start   time.Time
+	shown   int
+	dropped int
+}
+
+func (l *sampleLogger) printf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now
+	if l.now != nil {
+		now = l.now
+	}
+	t := now()
+	if l.start.IsZero() {
+		l.start = t
+	}
+	if t.Sub(l.start) >= l.window {
+		if l.dropped > 0 {
+			log.Printf("revalidate: %d more %s lines suppressed in the previous %s", l.dropped, l.name, l.window)
+		}
+		l.start, l.shown, l.dropped = t, 0, 0
+	}
+	if l.shown < l.budget {
+		log.Printf(format, args...)
+		l.shown++
+		return
+	}
+	l.dropped++
+}
+
+var (
+	revalSuspectLog = &sampleLogger{name: "suspect", window: time.Minute, budget: 5}
+	revalDropLog    = &sampleLogger{name: "dropped", window: time.Minute, budget: 5}
+)
 
 // demoteAfter is how many consecutive failed revalidations remove an entry.
 // A missing or non-positive setting means one strike — the pre-I3 behaviour,

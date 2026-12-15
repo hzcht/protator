@@ -305,6 +305,29 @@ nobody can find.
   WebSocket admin-token gate (401 before the hijack; pass-through when no
   token is configured). Coverage: proxy 69.8% → 73.1%, main 49.3% → 50.0%;
   221 test/bench/fuzz functions.
+- **Forward-front access control.** `server.proxy_auth` enables HTTP Basic
+  (`Proxy-Authorization`) on the HTTP/HTTPS/CONNECT fronts and RFC 1929
+  username/password on SOCKS5; `server.require_proxy_auth` refuses a
+  non-loopback open listener (otherwise the daemon logs a loud exposure
+  warning). `server.deny_destinations` refuses tunnel targets by literal
+  IP/CIDR and `localhost`, defaulting to the private/bogon ranges; rejects are
+  counted as `front_auth_failures_total` and `destination_denied_total`.
+- **Subscription import and static upstreams.** `ParseSubscription`
+  (`proxy/subscription.go`) reads Xray/V2Ray JSON (single config or an array of
+  per-device configs like `vpn1.json`), sing-box JSON and Clash JSON/YAML
+  `proxies:` lists, converting VLESS (TLS/REALITY), Trojan, Shadowsocks,
+  Hysteria2 and TUIC outbounds into the normal validated candidates (unknown
+  protocols/transports skipped). `collector.static_links_file` re-reads a
+  local link/subscription file each cycle as source `static://<path>`.
+- **Deployment artifacts.** `deploy/protator.service` (hardened systemd unit,
+  writes limited to `data/` and `config/`) and `deploy/deploy.sh` (build with
+  `-tags with_utls`, atomic binary replace, `-check`, unit restart, optional
+  `/ready` wait).
+- **Log sampling and reval-doubt alert.** Revalidate `suspect`/`dropped` lines
+  are capped at 5/min each with a suppressed-count summary, so a dying pool
+  no longer rotates `system.log` at 160 MB. The stats loop adds a
+  `reval_doubt` watchdog: two minutes of rising doubt with zero drops alerts
+  that the proven tier may be starving (problems.md §29).
 - **Opt-in live protocol tests.** `proxy/live_links_test.go` (skipped unless
   `PROTATOR_LIVE_LINKS` names a link list) runs VLESS+TLS/Vision, VLESS+REALITY,
   Trojan, Shadowsocks, Hysteria2 and TUIC through extraction, URL round trip,

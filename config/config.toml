@@ -17,6 +17,28 @@ idle_timeout = "90s"
 # page instead of re-rolling a random pick per resource.
 keep_alives = true
 verbose = false
+# Forward-front access control. proxy_auth lists "user:pass" entries accepted
+# by the HTTP, HTTPS/CONNECT and SOCKS5 fronts (HTTP Basic Proxy-Authorization,
+# RFC 1929 on SOCKS5). Empty keeps the fronts open; require_proxy_auth makes a
+# non-loopback open listener a startup error instead of a warning.
+proxy_auth = []
+require_proxy_auth = false
+# Tunnel targets clients may not reach: literal IPs/CIDRs (localhost names are
+# refused too, IPv4-mapped addresses are unmapped before matching). Hostnames
+# are resolved by the exit proxy, not here, so they are not matched. An explicit
+# empty list disables the ACL.
+deny_destinations = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "::1/128",
+  "fc00::/7",
+  "fe80::/10",
+]
 # Upper bound of live proxies kept in memory/on disk.
 max_proxies = 2000000
 # CONNECT (HTTPS) hosts to reject outright (regex, host:port form).
@@ -295,6 +317,10 @@ max_candidates_per_site = 1000
 # priority order never gets a full pass and the tail is never reached. 60
 # keeps a cycle inside one interval while still covering the productive head.
 max_sites_per_cycle = 60
+# Optional local file of share links or a subscription profile document
+# (Xray JSON / sing-box JSON / Clash YAML), re-read every cycle with source
+# "static://<path>". Also see docs/REGEX.md for the supported formats.
+static_links_file = ""
 
 [storage]
 queue_file = "data/proxy.lst"

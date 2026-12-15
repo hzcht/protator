@@ -1,0 +1,34 @@
+[Unit]
+Description=protator rotating forward proxy + collector
+Documentation=file:///opt/proj/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=serge
+Group=serge
+WorkingDirectory=/opt/proj
+ExecStart=/opt/proj/bin/protator -config /opt/proj/config/config.toml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=25
+KillSignal=SIGTERM
+LimitNOFILE=65535
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+# The admin editor rewrites config/sites.txt; queue, pool, proven index and
+# logs live in data/. Atomic writers create temp files next to their targets,
+# so both directories must stay writable under ProtectSystem=strict.
+ReadWritePaths=/opt/proj/data /opt/proj/config
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

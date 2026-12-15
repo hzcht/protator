@@ -31,6 +31,11 @@ func (d *ForwardDialer) ServeConnect(ctx context.Context, client net.Conn, netwo
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(addr, "443")
 	}
+	if d.destinationDenied(addr) {
+		Stats.DestinationDenied.Add(1)
+		_, _ = client.Write([]byte("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))
+		return ErrDestinationDenied
+	}
 	total := ctx
 	if d.serveTotal > 0 {
 		var cancel context.CancelFunc

@@ -142,6 +142,33 @@ func loopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// warnFrontExposure logs when any forward front is reachable off-host without
+// proxy_auth: an open rotating proxy is an abuse/SSRF magnet, so this is the
+// loud counterpart of warnAdminExposure (server.require_proxy_auth turns it
+// into a hard config error).
+func warnFrontExposure(cfg *proxy.Config) {
+	if len(cfg.Server.ProxyAuth) > 0 {
+		return
+	}
+	var exposed []string
+	add := func(name, addr string) {
+		if addr != "" && !loopbackAddr(addr) {
+			exposed = append(exposed, name+"="+addr)
+		}
+	}
+	add("http", cfg.Server.Listen)
+	add("https", cfg.Server.ListenHTTPS)
+	if cfg.Socks5.Enabled {
+		add("socks5", cfg.Socks5.Listen)
+	}
+	if len(exposed) == 0 {
+		return
+	}
+	log.Printf("server: WARNING open proxy front on %s with no server.proxy_auth - "+
+		"anyone who can reach it can use the pool; set proxy_auth (and require_proxy_auth = true) or bind loopback",
+		strings.Join(exposed, ", "))
+}
+
 // warnAdminExposure logs when the admin listener is reachable from outside the
 // host and carries no token. Loud, because the alternative is discovering that
 // during an incident: the page edits sites.txt and can drop proxies.

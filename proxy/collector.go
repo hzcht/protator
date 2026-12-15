@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,6 +115,9 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 		// the queue starves over days.
 		func() {
 			defer RecoverPanic("collector: cycle")
+			if n := c.collectStatic(ctx, out); n > 0 {
+				Stats.CandidatesEmitted.Add(int64(n))
+			}
 			sites, err := LoadSites(c.cfg.Collector.SitesFile)
 			if err != nil {
 				log.Printf("collector: %v", err)
@@ -130,6 +135,44 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 		case <-time.After(c.cfg.Collector.CycleSleep.Duration):
 		}
 	}
+}
+
+// collectStatic reads collector.static_links_file (share links or a
+// subscription profile document) and emits its candidates through the same
+// dedup/attribution path as scraped sites. seenRecently still applies, so an
+// unchanged file is not re-submitted to the checker every cycle.
+func (c *Collector) collectStatic(ctx context.Context, out chan<- Candidate) int {
+	path := strings.TrimSpace(c.cfg.Collector.StaticLinksFile)
+	if path == "" {
+		return 0
+	}
+	// os.Root keeps the read scoped to the configured file's directory: the
+	// path comes from the operator config, but resolving through a root also
+	// rejects any accidental traversal in it (gosec G304).
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("collector: static %s: %v", path, err)
+		}
+		return 0
+	}
+	defer func() { _ = root.Close() }()
+	body, err := root.ReadFile(filepath.Base(path))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("collector: static %s: %v", path, err)
+		}
+		return 0
+	}
+	cands := c.ext.Extract(body)
+	if len(cands) == 0 {
+		return 0
+	}
+	n := c.emit(ctx, "static://"+path, cands, out)
+	if n > 0 {
+		log.Printf("collector: static %s -> %d candidates (%d new)", path, len(cands), n)
+	}
+	return n
 }
 
 // rotateWindow walks the ordered source list in slices of MaxSitesPerCycle so

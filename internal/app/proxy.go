@@ -260,6 +260,7 @@ func checkConfig(cfg *proxy.Config) error {
 	// that stays silent about a non-loopback tokenless admin listener misses
 	// the one finding that is cheapest to fix before the box goes live.
 	warnAdminExposure(cfg.Server.AdminListen, cfg.Server.AdminToken)
+	warnFrontExposure(cfg)
 	return nil
 }
 

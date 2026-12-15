@@ -19,6 +19,7 @@ import (
 // function for the graceful drain: SOCKS stops accepting immediately, then
 // every http server drains in-flight requests up to the ctx deadline.
 func startServers(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, fwd *proxy.ForwardDialer, logNoise *log.Logger) func(context.Context) {
+	warnFrontExposure(cfg)
 	var servers []*http.Server
 	servers = append(servers, startHTTPServer(cfg, fwd, logNoise))
 	servers = append(servers, startHTTPSServer(cfg, fwd, logNoise))
@@ -60,9 +61,22 @@ func startServers(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, 
 // use the same goproxy handler and timeouts; only the bind address and the
 // TLS config differ.
 func newForwardProxyServer(cfg *proxy.Config, fwd *proxy.ForwardDialer, logNoise *log.Logger, addr string, tlsConfig *tls.Config) *http.Server {
+	handler := http.Handler(buildGoproxy(cfg, fwd, logNoise))
+	users, err := proxy.ProxyAuthMap(cfg.Server.ProxyAuth)
+	switch {
+	case err != nil:
+		// Config validation rejects this before the daemon starts; a hand-built
+		// Config must fail closed, never silently become an open proxy.
+		log.Printf("http: proxy_auth invalid (%v); refusing proxy requests", err)
+		handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "proxy auth misconfigured", http.StatusInternalServerError)
+		})
+	case len(users) > 0:
+		handler = requireProxyAuth(users, handler)
+	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           buildGoproxy(cfg, fwd, logNoise),
+		Handler:           handler,
 		TLSConfig:         tlsConfig,
 		ErrorLog:          logNoise,
 		ReadTimeout:       cfg.Server.ReadTimeout.Duration,
@@ -72,6 +86,24 @@ func newForwardProxyServer(cfg *proxy.Config, fwd *proxy.ForwardDialer, logNoise
 	}
 	srv.SetKeepAlivesEnabled(cfg.Server.KeepAlives)
 	return srv
+}
+
+// requireProxyAuth guards the HTTP and HTTPS fronts (absolute-URI requests and
+// CONNECT) with Proxy-Authorization: Basic. The header is consumed here and
+// removed before goproxy sees the request, so it can never leak to a target.
+func requireProxyAuth(users map[string]string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := proxy.ParseProxyBasicAuth(r.Header.Get("Proxy-Authorization"))
+		if !ok || !proxy.ProxyAuthAllowed(users, user, pass) {
+			proxy.Stats.FrontAuthFailures.Add(1)
+			w.Header().Set("Proxy-Authenticate", `Basic realm="protator"`)
+			w.Header().Set("Connection", "close")
+			http.Error(w, "Proxy Authentication Required", http.StatusProxyAuthRequired)
+			return
+		}
+		r.Header.Del("Proxy-Authorization")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // bindForwardProxy binds synchronously (a failed bind is fatal) and serves in
@@ -194,6 +226,10 @@ func buildGoproxy(cfg *proxy.Config, fwd *proxy.ForwardDialer, noise *log.Logger
 	gop.OnRequest().DoFunc(func(r *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 		if r.Method == "CONNECT" {
 			return r, nil // tunnels are already sticky per connection
+		}
+		if fwd.TargetDenied(r.URL.Host) {
+			proxy.Stats.DestinationDenied.Add(1)
+			return r, goproxy.NewResponse(r, goproxy.ContentTypeText, http.StatusForbidden, "destination denied")
 		}
 		ctx.RoundTripper = rt
 		kctx := r.Context()

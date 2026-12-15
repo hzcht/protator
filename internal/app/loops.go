@@ -72,6 +72,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 	defer t.Stop()
 	empty := false
 	badMinutes := 0
+	doubtMinutes := 0
 	prev := proxy.Stats.Snapshot()
 	lastZeroYieldLog := time.Time{}
 	trend := newQueueTrend(queueTrendMinutes)
@@ -163,6 +164,24 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 				}
 				badMinutes = 0 // re-arm: shout at most every 2 minutes
 			}
+			// Revalidation doubt with no drops: checks are failing enough to
+			// mark entries suspect, but none are being removed, so the proven
+			// tier quietly starves while every visible drop counter stays flat
+			// (problems.md §29). Two consecutive minutes with doubt rising and
+			// zero drops is the signal; the webhook cooldown bounds repeats.
+			doubt := cur["reval_doubt_total"]
+			dropped := cur["reval_dropped_total"]
+			if doubt-prev["reval_doubt_total"] >= revalDoubtMinPerMin && dropped == prev["reval_dropped_total"] {
+				doubtMinutes++
+			} else {
+				doubtMinutes = 0
+			}
+			if doubtMinutes >= 2 {
+				alertf(notifier, "reval_doubt", "warning",
+					"revalidate: %d checks failed without a drop over 2+ minutes (reval_doubt_total=%d, reval_dropped_total=%d) - proven tier may be starving",
+					doubt-prev["reval_doubt_total"], doubt, dropped)
+				doubtMinutes = 0
+			}
 			if live == 0 {
 				if empty {
 					alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
@@ -188,6 +207,9 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 const (
 	alertFailRatio    = 0.5
 	alertMinReqPerSec = 1.0
+	// revalDoubtMinPerMin is how many suspect checks in one minute count as
+	// revalidation struggling; kept low enough to catch a starved proven tier.
+	revalDoubtMinPerMin = 10
 )
 
 // Queue-contraction watchdog (see statsLoop). queue_live falling 4000 -> 1325

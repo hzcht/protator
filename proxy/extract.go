@@ -177,6 +177,12 @@ func NewExtractor(regexLines []string) (*Extractor, error) {
 // encoded (it dodges naive scrapers and GitHub's content-type sniffing), and
 // without the second pass the entire source reads as one opaque token.
 func (e *Extractor) Extract(body []byte) []Candidate {
+	// Client-config subscriptions (Xray/sing-box JSON, Clash YAML) are parsed
+	// structurally rather than by regex over their JSON/YAML text; a body that
+	// is not a recognised profile falls through to the ordinary extractor.
+	if cands, ok := ParseSubscription(body); ok {
+		return mergeCandidates(nil, cands)
+	}
 	out := e.extract(decodeJSWrites(string(body)))
 	if decoded := tryBase64Text(body); decoded != "" {
 		out = mergeCandidates(out, e.extract(decodeJSWrites(decoded)))

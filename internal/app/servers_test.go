@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
@@ -284,4 +285,96 @@ func startTestConnectUpstream(t *testing.T) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// Front auth guards both plain requests and CONNECT before goproxy sees them,
+// consumes Proxy-Authorization so it cannot leak to the target, and counts
+// rejects. The CONNECT leg speaks raw TCP because goproxy hijacks tunnels.
+func TestFrontProxyAuth(t *testing.T) {
+	cfg := &proxy.Config{}
+	cfg.Server.ProxyAuth = []string{"alice:s3cret"}
+	fwd := proxy.NewForwardDialer(proxy.NewBucket(4), cfg)
+	srv := newForwardProxyServer(cfg, fwd, log.New(io.Discard, "", 0), "127.0.0.1:0", nil)
+	ts := httptest.NewServer(srv.Handler)
+	defer ts.Close()
+
+	before := proxy.Stats.FrontAuthFailures.Load()
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(ts.URL, "http://"), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(conn, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	_ = conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(line, "407") {
+		t.Fatalf("unauthenticated CONNECT status = %q, want 407", line)
+	}
+	if got := proxy.Stats.FrontAuthFailures.Load(); got != before+1 {
+		t.Fatalf("FrontAuthFailures delta = %d, want 1", got-before)
+	}
+
+	// The middleware strips Proxy-Authorization before the inner handler.
+	users, err := proxy.ProxyAuthMap([]string{"alice:s3cret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen string
+	h := requireProxyAuth(users, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Get("Proxy-Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alice:s3cret")))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || seen != "" {
+		t.Fatalf("authenticated request: code=%d leaked=%q", rec.Code, seen)
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alice:wrong")))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusProxyAuthRequired || !strings.Contains(rec.Header().Get("Proxy-Authenticate"), "Basic") {
+		t.Fatalf("wrong password: code=%d challenge=%q", rec.Code, rec.Header().Get("Proxy-Authenticate"))
+	}
+}
+
+// Plain HTTP requests to a denied destination get 403 before the transport is
+// involved; CONNECT uses ServeConnect's own 403 reply (tested in proxy).
+func TestFrontDeniedDestinationPlainHTTP(t *testing.T) {
+	cfg := &proxy.Config{}
+	cfg.Server.DenyDestinations = []string{"127.0.0.0/8"}
+	fwd := proxy.NewForwardDialer(proxy.NewBucket(4), cfg)
+	srv := newForwardProxyServer(cfg, fwd, log.New(io.Discard, "", 0), "127.0.0.1:0", nil)
+	ts := httptest.NewServer(srv.Handler)
+	defer ts.Close()
+
+	before := proxy.Stats.DestinationDenied.Load()
+	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:1234/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Request through the proxy: connect to ts and send the absolute-URI form.
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(ts.URL, "http://"), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: 127.0.0.1:1234\r\n\r\n", req.URL.String())
+	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+	if got := proxy.Stats.DestinationDenied.Load(); got != before+1 {
+		t.Fatalf("DestinationDenied delta = %d, want 1", got-before)
+	}
 }
