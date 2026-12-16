@@ -112,8 +112,56 @@ func TestAdminConfigRedactsAndTokenGates(t *testing.T) {
 	if got := out.EffectiveConfig["server"]["admin_token"]; got != "<set>" {
 		t.Fatalf("admin_token = %v, want it redacted", got)
 	}
+	if strings.Contains(rec.Body.String(), "s3cret") {
+		t.Fatalf("/api/config leaked the admin token")
+	}
 	if out.ConfigPath == "" {
 		t.Error("config_path is empty")
+	}
+
+	// proxy_auth carries user:pass pairs for the forward fronts; it must be
+	// redacted like any other credential while the boolean knob stays visible.
+	a.cfg.Server.ProxyAuth = []string{"soakuser:topsecretpass"}
+	a.cfg.Server.RequireProxyAuth = true
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req.Header.Set("Authorization", "Bearer s3cret")
+	a.routes().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("with bearer token after proxy_auth: status %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "topsecretpass") || strings.Contains(rec.Body.String(), "soakuser") {
+		t.Fatal("/api/config leaked server.proxy_auth credentials")
+	}
+	out.EffectiveConfig = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.EffectiveConfig["server"]["proxy_auth"]; got != "<set>" {
+		t.Fatalf("proxy_auth = %v, want <set>", got)
+	}
+	if got := out.EffectiveConfig["server"]["require_proxy_auth"]; got != true {
+		t.Fatalf("require_proxy_auth = %v, want true", got)
+	}
+}
+
+// Empty credential collections render as "" rather than "<set>" so the page
+// does not claim auth is configured when it is not.
+func TestRedactedConfigEmptySecrets(t *testing.T) {
+	cfg := &proxy.Config{}
+	out := redactedConfig(cfg)
+	server, ok := out["server"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("server section = %T", out["server"])
+	}
+	if got := server["proxy_auth"]; got != "" {
+		t.Fatalf("empty proxy_auth = %v, want \"\"", got)
+	}
+	if got := server["admin_token"]; got != "" {
+		t.Fatalf("empty admin_token = %v, want \"\"", got)
+	}
+	if got := server["require_proxy_auth"]; got != false {
+		t.Fatalf("require_proxy_auth = %v, want false", got)
 	}
 }
 

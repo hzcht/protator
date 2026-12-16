@@ -49,7 +49,9 @@ func (a *admin) healthView(tls bool) map[string]interface{} {
 		"served_ok_total", "serve_failures_total", "block_pages_total",
 		"checks_total", "checks_passed_total", "checks_failed_total",
 		"collector_cycles_total", "reval_passes_total", "reval_dropped_total",
-		"recovered_panics_total",
+		"fresh_checks_total", "fresh_checks_passed_total",
+		"reprobe_checks_total", "reprobe_checks_passed_total",
+		"cert_alerts_total", "recovered_panics_total",
 	} {
 		m[k] = counters[k]
 	}
@@ -277,9 +279,13 @@ func redactedConfig(cfg *proxy.Config) map[string]interface{} {
 				continue
 			}
 			fv := sv.Field(j)
-			if isSecretField(key) {
+			// Boolean knobs (e.g. require_proxy_auth) are not credentials and
+			// stay visible even when their name contains a secret substring.
+			if isSecretField(key) && fv.Kind() != reflect.Bool {
 				section[key] = "<set>"
-				if fmt.Sprint(fv.Interface()) == "" {
+				if fv.Kind() == reflect.String && fv.String() == "" {
+					section[key] = ""
+				} else if fv.Kind() == reflect.Slice && fv.Len() == 0 {
 					section[key] = ""
 				}
 				continue
@@ -295,7 +301,7 @@ func redactedConfig(cfg *proxy.Config) map[string]interface{} {
 // by substring so a future token/password field is redacted by default.
 func isSecretField(name string) bool {
 	// webhook_url often embeds a chat-service token in its path or query.
-	for _, needle := range []string{"token", "password", "secret", "key_file", "webhook_url"} {
+	for _, needle := range []string{"token", "password", "secret", "key_file", "webhook_url", "auth"} {
 		if strings.Contains(name, needle) {
 			return true
 		}

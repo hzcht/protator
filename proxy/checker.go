@@ -245,6 +245,18 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	defer func() {
 		recordCheckDuration(time.Since(start))
 		recordCheckFail(err)
+		if cand.reprobe {
+			Stats.ReprobeChecks.Add(1)
+		} else {
+			Stats.FreshChecks.Add(1)
+		}
+		if err == nil {
+			if cand.reprobe {
+				Stats.ReprobeChecksPassed.Add(1)
+			} else {
+				Stats.FreshChecksPassed.Add(1)
+			}
+		}
 		if cand.HasCredentials() {
 			Stats.CredentialChecks.Add(1)
 			if err == nil {

@@ -97,6 +97,7 @@ func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, cand
 func emitPoolBatch(ctx context.Context, out chan<- Candidate, cands []Candidate) int {
 	emitted := 0
 	for _, c := range cands {
+		c.reprobe = true
 		select {
 		case out <- c:
 			emitted++

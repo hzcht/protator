@@ -68,6 +68,7 @@ func saveLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, beat
 func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, candidates chan<- proxy.Candidate, wakeCollector chan<- struct{}) {
 	defer proxy.RecoverPanic("stats loop")
 	notifier := newWebhookNotifier(cfg)
+	certNotAfter, certKnown := certExpiryFromConfig(cfg)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	empty := false
@@ -77,6 +78,8 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 	lastZeroYieldLog := time.Time{}
 	trend := newQueueTrend(queueTrendMinutes)
 	lastShrinkLog := time.Time{}
+	probe := probeGuard{}
+	certWatch := certGuard{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -86,7 +89,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			cur := proxy.Stats.Snapshot()
 			req := perSec(cur["requests_total"], prev["requests_total"])
 			fail := perSec(cur["dial_failures_total"], prev["dial_failures_total"])
-			log.Printf("queue: live=%d hot=%d proven=%d pool=%d cands=%d/%d | serve req/s=%.2f dialfail/s=%.2f evict/s=%.2f ok/s=%.2f block/s=%.2f | checks/s=%.2f pass/s=%.2f | goroutines=%d",
+			log.Printf("queue: live=%d hot=%d proven=%d pool=%d cands=%d/%d | serve req/s=%.2f dialfail/s=%.2f evict/s=%.2f ok/s=%.2f block/s=%.2f | checks/s=%.2f pass/s=%.2f fresh/s=%.2f reprobe/s=%.2f | goroutines=%d",
 				live, bucket.HotLen(), bucket.ProvenCount(), pool.Len(),
 				len(candidates), cap(candidates),
 				req,
@@ -96,6 +99,8 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 				perSec(cur["block_pages_total"], prev["block_pages_total"]),
 				perSec(cur["checks_total"], prev["checks_total"]),
 				perSec(cur["checks_passed_total"], prev["checks_passed_total"]),
+				perSec(cur["fresh_checks_total"], prev["fresh_checks_total"]),
+				perSec(cur["reprobe_checks_total"], prev["reprobe_checks_total"]),
 				runtime.NumGoroutine(),
 			)
 			sample := queueSample{
@@ -119,6 +124,8 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 				proxy.Stats.QueueShrinkWarnings.Add(1)
 				lastShrinkLog = time.Now()
 			}
+			checksDelta := cur["checks_total"] - prev["checks_total"]
+			passDelta := cur["checks_passed_total"] - prev["checks_passed_total"]
 			prev = cur
 			// Zero-yield visibility: a source fetched N times with nothing to
 			// show is burning a fetch slot and a worker, but scoring only
@@ -182,6 +189,23 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 					doubt-prev["reval_doubt_total"], doubt, dropped)
 				doubtMinutes = 0
 			}
+			switch verdict, silent, silentChecks := probe.observe(checksDelta, passDelta); verdict {
+			case probeOutage:
+				proxy.Stats.ProbeOutages.Add(1)
+				alertf(notifier, "probe_outage", "critical",
+					"checker: CRITICAL no check passed in %d+ minutes (%d checks started) - the probe path (DNS, egress, check_url) is more likely broken than every candidate",
+					silent, silentChecks)
+			case probeRecovered:
+				alertf(notifier, "probe_recovered", "info",
+					"checker: first pass after %d minutes of silence (%d checks) - probe path is answering again",
+					silent, silentChecks)
+			}
+			// Certificate expiry: the startup warning fires once and /health
+			// shows days_left, but a long-running box has nobody polling
+			// /health. Warn once on entering the cert_warn_days window and
+			// once more when the certificate actually expires. Runs before the
+			// empty-queue continue below so a dead queue cannot mask it.
+			certAlert(&certWatch, notifier, time.Now(), certNotAfter, certKnown)
 			if live == 0 {
 				if empty {
 					alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
@@ -198,6 +222,90 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			empty = false
 		}
 	}
+}
+
+// certVerdict is what the certificate-expiry watchdog should say on a tick.
+type certVerdict int
+
+const (
+	certQuiet certVerdict = iota
+	certWarn
+	certExpired
+)
+
+// certGuard announces each certificate-expiry level once. The certificate is
+// loaded at startup (the listeners do not hot-reload their TLS config), so
+// the only possible sequence is quiet -> warn -> expired; keeping the highest
+// level announced prevents the alert from repeating every minute while the
+// condition persists.
+type certGuard struct {
+	announced certVerdict
+}
+
+// observe folds one check of the leaf certificate into the guard and reports
+// the newly reached level plus the time left at the check. A certificate that
+// already expired reports certExpired; repeated observations at the same or a
+// lower level are quiet. Unknown expiry is never an alert.
+func (g *certGuard) observe(now, notAfter time.Time, known bool) (certVerdict, time.Duration) {
+	if !known {
+		return certQuiet, 0
+	}
+	left := notAfter.Sub(now)
+	switch {
+	case left <= 0:
+		if g.announced < certExpired {
+			g.announced = certExpired
+			return certExpired, left
+		}
+		return certQuiet, left
+	case left < proxy.CertWarnDays:
+		if g.announced < certWarn {
+			g.announced = certWarn
+			return certWarn, left
+		}
+		return certQuiet, left
+	default:
+		return certQuiet, left
+	}
+}
+
+// certExpiryFromConfig loads the leaf expiry the HTTPS front will serve with.
+// Same source the listener uses (configured files, or the generated self-signed
+// pair); an unreadable pair leaves the expiry unknown and the watchdog quiet
+// because the listener startup already reports the TLS failure.
+func certExpiryFromConfig(cfg *proxy.Config) (time.Time, bool) {
+	if cfg == nil {
+		return time.Time{}, false
+	}
+	cert, err := proxy.LoadOrCreateTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return proxy.CertNotAfter(cert)
+}
+
+// certAlert performs one expiry check and emits the warning/critical alert
+// through the same log+webhook path as every other watchdog. It reports
+// whether an alert was emitted. CertAlerts counts transitions, not minutes.
+func certAlert(g *certGuard, notifier *webhookNotifier, now, notAfter time.Time, known bool) bool {
+	verdict, left := g.observe(now, notAfter, known)
+	switch verdict {
+	case certWarn:
+		days := int(left / (24 * time.Hour))
+		if left%(24*time.Hour) != 0 {
+			days++
+		}
+		alertf(notifier, "cert_expiry", "warning",
+			"tls: certificate expires in %d days - replace it before https:// upstream dials fail", days)
+	case certExpired:
+		alertf(notifier, "cert_expiry", "critical",
+			"tls: CRITICAL certificate expired %s ago - https:// upstream dials will fail until it is replaced",
+			(-left).Round(time.Hour))
+	default:
+		return false
+	}
+	proxy.Stats.CertAlerts.Add(1)
+	return true
 }
 
 // Alert thresholds for the dying-pool watchdog in statsLoop: fire when more
@@ -280,6 +388,71 @@ func queueShrinking(prev, now queueSample) bool {
 		return false
 	}
 	return float64(prev.live-now.live) >= float64(prev.live)*queueShrinkFraction
+}
+
+// Probe-outage watchdog (see statsLoop). Passes are rare by design: a healthy
+// production box passes roughly 0.03-0.5 checks a second out of ~28 started,
+// so one silent minute proves nothing and a pass-rate threshold would fire all
+// day. Silence becomes evidence only when it lasts long enough and covers
+// enough checks that "nothing passed" stops being plausible - at the observed
+// production rate, 15 silent minutes are a ~1e-12 event. The check floor is
+// the second half of that argument, and it is also what keeps a slow box
+// quiet: 5000 checks is about three minutes of production traffic but a day
+// of a one-check-a-second deployment, and a guard that cries wolf on a quiet
+// box gets muted before the incident it was built for.
+//
+// The failure it names is the one the counters otherwise hide: a broken probe
+// path (DNS, egress, check_url) fails exactly like "every candidate is bad",
+// so checks keep running, checks_failed_total climbs, and the proven tier
+// starves with no single counter pointing at the cause.
+const (
+	probeOutageMinutes   = 15
+	probeOutageMinChecks = 5000
+)
+
+// probeVerdict is what the stats loop should say after one minute of deltas.
+type probeVerdict int
+
+const (
+	probeQuiet     probeVerdict = iota // nothing to report
+	probeOutage                        // announce the outage (once)
+	probeRecovered                     // announce the recovery (once)
+)
+
+// probeGuard tracks the run of checks since the last pass. One instance lives
+// in statsLoop; observe is a pure state machine so the test drives it with
+// synthetic per-minute deltas instead of waiting a quarter of an hour.
+type probeGuard struct {
+	minutes int   // minutes with checks but no pass, since the last pass
+	checks  int64 // checks started since the last pass
+	down    bool  // an outage was announced and has not recovered
+}
+
+// observe folds one minute of counter deltas into the guard and reports the
+// verdict plus the silent run it is about (for probeRecovered, the run that
+// just ended). Idle minutes - no checks started - are not silence: an empty
+// candidate queue must not look like a broken probe, so they neither advance
+// the window nor reset it.
+func (g *probeGuard) observe(checks, passed int64) (probeVerdict, int, int64) {
+	if passed > 0 {
+		minutes, total := g.minutes, g.checks
+		g.minutes, g.checks = 0, 0
+		if g.down {
+			g.down = false
+			return probeRecovered, minutes, total
+		}
+		return probeQuiet, 0, 0
+	}
+	if checks <= 0 {
+		return probeQuiet, 0, 0
+	}
+	g.minutes++
+	g.checks += checks
+	if g.down || g.minutes < probeOutageMinutes || g.checks < probeOutageMinChecks {
+		return probeQuiet, 0, 0
+	}
+	g.down = true
+	return probeOutage, g.minutes, g.checks
 }
 
 // perSec is the per-second delta between two counter samples taken a minute

@@ -101,6 +101,12 @@ func TestRegistrySignalSnapshot(t *testing.T) {
 	r.WebhookSends.Add(7)
 	r.WebhookFailures.Add(8)
 	r.AdminRateLimited.Add(9)
+	r.ProbeOutages.Add(10)
+	r.FreshChecks.Add(11)
+	r.FreshChecksPassed.Add(12)
+	r.ReprobeChecks.Add(13)
+	r.ReprobeChecksPassed.Add(14)
+	r.CertAlerts.Add(15)
 	want := map[string]int64{
 		"credentialed_emitted_total":     2,
 		"credential_checks_total":        3,
@@ -111,6 +117,12 @@ func TestRegistrySignalSnapshot(t *testing.T) {
 		"webhook_sends_total":            7,
 		"webhook_failures_total":         8,
 		"admin_rate_limited_total":       9,
+		"probe_outages_total":            10,
+		"fresh_checks_total":             11,
+		"fresh_checks_passed_total":      12,
+		"reprobe_checks_total":           13,
+		"reprobe_checks_passed_total":    14,
+		"cert_alerts_total":              15,
 	}
 	got := r.Snapshot()
 	for k, v := range want {

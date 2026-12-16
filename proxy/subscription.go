@@ -79,17 +79,10 @@ func parseSubscriptionJSON(s string) ([]Candidate, bool) {
 				continue
 			}
 			if proxies, ok := obj["proxies"]; ok {
-				recognised = true
-				var list []json.RawMessage
-				if json.Unmarshal(proxies, &list) == nil {
-					for _, p := range list {
-						var m map[string]any
-						if json.Unmarshal(p, &m) == nil {
-							if c, ok := candidateFromClashProxy(m); ok {
-								out = append(out, c)
-							}
-						}
-					}
+				cands, ok := parseProxiesJSON(proxies)
+				if ok {
+					recognised = true
+					out = append(out, cands...)
 				}
 				continue
 			}
@@ -122,22 +115,40 @@ func parseSubscriptionJSON(s string) ([]Candidate, bool) {
 		return out, true
 	}
 	if proxies, ok := obj["proxies"]; ok {
-		var list []json.RawMessage
-		if err := json.Unmarshal(proxies, &list); err != nil {
+		cands, ok := parseProxiesJSON(proxies)
+		if !ok {
 			return nil, false
 		}
-		out := make([]Candidate, 0, len(list))
-		for _, p := range list {
-			var m map[string]any
-			if json.Unmarshal(p, &m) == nil {
-				if c, ok := candidateFromClashProxy(m); ok {
-					out = append(out, c)
-				}
-			}
-		}
-		return out, true
+		return cands, true
 	}
 	return nil, false
+}
+
+// parseProxiesJSON handles the "proxies" list of a Clash profile. A list of
+// plain strings ({"proxies":["1.2.3.4:8080"]}) is not a profile: returning
+// ok=false lets the ordinary extractor read those addresses instead of
+// silently dropping the whole document.
+func parseProxiesJSON(raw json.RawMessage) ([]Candidate, bool) {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, false
+	}
+	out := make([]Candidate, 0, len(list))
+	objects := 0
+	for _, p := range list {
+		var m map[string]any
+		if json.Unmarshal(p, &m) != nil {
+			continue
+		}
+		objects++
+		if c, ok := candidateFromClashProxy(m); ok {
+			out = append(out, c)
+		}
+	}
+	if len(list) > 0 && objects == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 type subTLS struct {

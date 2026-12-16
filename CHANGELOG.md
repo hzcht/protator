@@ -8,7 +8,112 @@ nobody can find.
 
 ## [Unreleased]
 
+### Added
+
+- **Probe-outage watchdog.** The stats loop now raises `probe_outage`
+  (critical) when 15 minutes and at least 5000 checks have passed since the
+  last pass: checks keep running and nothing passes, which points at the
+  probe path (DNS, egress, `check_url`), not at every candidate in the pool.
+  It alerts once per outage, sends one `probe_recovered` info on the first
+  pass, and counts verdicts in `probe_outages_total`. Idle minutes (no checks
+  started) are not silence, so an empty queue cannot look like a broken
+  probe. `TestProbeGuard` / `TestProbeGuardWindow` pin the state machine.
+- **Certificate-expiry watchdog.** The stats loop now checks the listener
+  certificate (`proxy.LoadOrCreateTLS`/`proxy.CertNotAfter`) every minute:
+  entering the 30-day window (`proxy.CertWarnDays`) logs and webhooks one
+  `cert_expiry` warning, actual expiry one `cert_expiry` critical, and an
+  already-announced level stays quiet. A broken configured pair only makes the
+  expiry unknown (the listener startup already reports it). Transitions are
+  counted in `cert_alerts_total`; `/health` already exposes the leaf's
+  `days_left`/`expired`, and `-check` rejects an expired pair. Pure
+  `certGuard` state machine; `TestCertGuard`/`TestCertAlertWebhook`/
+  `TestCertExpiryFromConfig` pin it.
+- **Fresh vs pool re-probe validation counters.** `checks_total` is now split
+  into `fresh_checks_total`/`fresh_checks_passed_total` (collector intake and
+  startup seeds) and `reprobe_checks_total`/`reprobe_checks_passed_total`
+  (persisted-candidate re-probes); the two total counters sum to
+  `checks_total`. The re-probe mark is a transient `Candidate` field set by
+  `emitPoolBatch`, never persisted in the pool line (`TestCandidateReprobeNotPersisted`),
+  and the `queue:` log line prints `fresh/s` and `reprobe/s` alongside
+  `checks/s`. `TestCheckOriginCounters` covers failure and success on both
+  paths.
+- **Service wiring integration tests.** `Run` now delegates the daemon body to
+  `runService(ctx, procCancel, cfg)`, letting tests drive the full wiring on a
+  cancellable context with temp files and loopback ports.
+  `internal/app/wiring_test.go` covers `checkConfig` failure modes (missing
+  files, malformed checkers, unusable log dir, missing GeoIP, TLS expiry and
+  warnings), the full service start (pipeline, supervised worker, HTTP/HTTPS/
+  SOCKS fronts, admin token gate, WebSocket state, graceful shutdown), the
+  export listener, save loop, beat tracker and CLI `-version`/`-check`.
+  `internal/app` statement coverage rose from 62.6% to 80.7%.
+- **Extractor patterns for two row shapes the shipped config missed.**
+  `<td class='fpl-ip'>ip<span class='fpl-port'>:port</span></td>` (the
+  free-proxy-list.net / sslproxies.org / socks-proxy.net / us-proxy.org
+  table: the port sits inside a span in the address cell) and Markdown
+  `|ip|port|` table rows (gitee.com README dumps, literal pipes). The bare
+  `ip:port` pass cannot cross a tag or a pipe, so these needed shipped
+  patterns; `config/regexp.txt` grows 62→64.
+  `TestExtractFPLEmbeddedPortSpan` / `TestExtractMarkdownPipeTable` pin both.
+
+### Security
+
+- **`/api/config` no longer publishes `server.proxy_auth` credentials.** The
+  reflection-driven redactor only matched `token`/`password`/`secret`/
+  `key_file`/`webhook_url`, so the forward-front `user:pass` list was rendered
+  in plaintext on the token-gated admin endpoint once auth was configured.
+  `auth` is now a redacted field-name family (boolean knobs such as
+  `require_proxy_auth` stay visible) and empty credential fields render as `""`
+  instead of `<set>`. `TestAdminConfigRedactsAndTokenGates` /
+  `TestRedactedConfigEmptySecrets` pin it.
+- **Proxy credentials no longer reach the logs.** `Proxy.LogURL()` renders
+  `scheme://***@host:port` and every log call site uses it (revalidate
+  suspect/drop lines, collector/checker/serve debug lines). `URL()` is
+  unchanged: the queue file, the export list and admin downloads still carry
+  the credentials. `TestLogURLMasksCredentials` covers plain auth, VLESS UUID,
+  trojan, Shadowsocks, Hysteria2 and TUIC.
+- **`data/instance_err.log` is rotated on start.** The daemon mirrors every
+  file-log line to stderr, so that file is a second full copy of the logs with
+  no cap of its own (54 MB in 12 days). `main/rotate-log.ps1` moves it to `.1`
+  past `-MaxErrLogMB` (default 32) and keeps `-KeepErrLogs` (default 2)
+  generations; `start.ps1` calls it before launching.
+
 ### Fixed
+
+- **31 additional sources in `config/sites.txt`.** Every URL was checked for
+  duplicates, UTF-8/BOM/CRLF and extractor yield before inclusion; the curated
+  list is now 653 unique sources, and a batch extractor run over the 31 new
+  entries produced candidates on 31/31 (30–9985 each). Dead, blocked, empty or
+  already-present candidates were skipped; a full-network diagnostic of the
+  new list was not re-run, so the 622-source per-source health table reflects
+  the earlier inventory.
+- **`config/sites.txt` cleaned and checked against the shipped patterns.**
+  The source list now has 622 unique URLs: 28 accidental `#[…]`
+  suffixes stripped, the header restored, 55 exact duplicates removed, two
+  comma-suffixed URLs fixed (`ermaozi` v2ray list and `grisha-seleznev`
+  sub_base64: 277 and 97 candidates) and two dead tool-syntax catalog
+  entries dropped. The diagnostic run over all 622 sources against the 64
+  shipped patterns gave 553 healthy, 515 with candidates (38 zero, mostly
+  deliberate VMess/SSR/ws/xhttp/port-hopping rejections, index/empty/
+  challenge/JS pages), 59 non-2xx and 10 errors.
+- **A plain string list behind `"proxies"` is no longer swallowed as a
+  subscription.** `{"proxies":["1.2.3.4:8080", …]}` (several JSON lists use
+  this name for plain `ip:port` strings) was treated as a recognised Clash
+  profile with zero usable entries, so `ParseSubscription` returned
+  `([], true)` and the regex extractor never ran. `parseProxiesJSON` now
+  rejects a list with no object entries so the body falls through;
+  `TestParseSubscriptionJSONStringProxies` covers object and array forms.
+- **Share links with the optional empty path (`host:port/?…`) are parsed.**
+  A trailing `/` before the query made `net.SplitHostPort` fail for valid
+  `trojan://` and `vless://` links, dropping whole subscriptions (AzadNet,
+  Mosifree, ripaojiedian). One trailing `/` on the authority is now trimmed;
+  ws/grpc/xhttp and reality-without-key rejections are unchanged.
+  `TestExtractShareLinkWithEmptyPath` pins the parse; ws/grpc/xhttp
+  rejection tests still hold.
+- **A broken stderr mirror no longer loses file-log lines.** The sink wrote
+  stderr first and returned on its error, so a closed pipe or a full disk
+  behind `instance_err.log` silently dropped the same line from the rotated
+  category file. The file is now written first and the stderr mirror is best
+  effort; `TestFileLogSinkSurvivesStderrFailure` pins it.
 
 - **VLESS wire compatibility.** Corrected the request field order (addons
   before the command, port before the address) and copied the REALITY token

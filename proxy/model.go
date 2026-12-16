@@ -284,4 +284,9 @@ type Candidate struct {
 	// Plain-proxy credentials (http/https/socks5), raw as they appeared in
 	// the URL ("user:pass", still percent-encoded). Empty = none.
 	ProxyAuth string
+
+	// reprobe marks a candidate re-emitted from the persisted candidate pool
+	// (PoolReprobeLoop). Transient: never persisted or rendered, only used by
+	// Check to split fresh vs re-probe telemetry.
+	reprobe bool
 }

@@ -53,6 +53,80 @@ func TestExtractGeonodeDoesNotCrossRecords(t *testing.T) {
 	}
 }
 
+// free-proxy-list.net and its siblings keep the port in a span inside the
+// address cell: <td class='fpl-ip'>1.2.3.4<span>:8080</span></td>. The
+// universal bare pass cannot cross the markup, so the shipped pattern must
+// read the row without pairing addresses across rows.
+func TestExtractFPLEmbeddedPortSpan(t *testing.T) {
+	body := []byte(`<table><tbody>
+<tr><td class='fpl-ip'>1.2.3.4<span class='fpl-port'>:8080</span></td><td>HTTP</td><td>US</td></tr>
+<tr><td class='fpl-ip'>5.6.7.8<span class='fpl-port'>:3128</span></td><td>HTTP</td><td>DE</td></tr>
+</tbody></table>`)
+	cands := liveExtractor(t).Extract(body)
+	got := map[string]int{}
+	for _, c := range cands {
+		got[c.Host] = c.Port
+	}
+	want := map[string]int{"1.2.3.4": 8080, "5.6.7.8": 3128}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for h, p := range want {
+		if got[h] != p {
+			t.Errorf("%s: got port %d, want %d", h, got[h], p)
+		}
+	}
+}
+
+// README dumps publish markdown tables whose pipes are literal text; the
+// gitee.com/csutjf/free-proxy-list page is one. The bare ip:port pass cannot
+// cross a pipe, so this shape needs its own shipped pattern.
+func TestExtractMarkdownPipeTable(t *testing.T) {
+	body := []byte("|IP|Port|Protocol|\n|---|---|---|\n" +
+		"&#x000A;|1.2.3.4|3128|https|low|France|&#x000A;|5.6.7.8|8080|https|high|Italy|")
+	cands := liveExtractor(t).Extract(body)
+	got := map[string]int{}
+	for _, c := range cands {
+		got[c.Host] = c.Port
+	}
+	want := map[string]int{"1.2.3.4": 3128, "5.6.7.8": 8080}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for h, p := range want {
+		if got[h] != p {
+			t.Errorf("%s: got port %d, want %d", h, got[h], p)
+		}
+	}
+}
+
+// Many publishers write the optional empty path before the query:
+// vless://uuid@host:port/?... and trojan://pw@host:port/?... . It is a valid
+// URI, and dropping the whole row would lose most of a subscription.
+func TestExtractShareLinkWithEmptyPath(t *testing.T) {
+	body := []byte("trojan://pw@1.2.3.4:443/?type=tcp&security=tls#t\n" +
+		"vless://" + testVLESSUUID + "@5.6.7.8:8443/?encryption=none&security=tls&sni=example.com&type=tcp#v\n")
+	cands := liveExtractor(t).Extract(body)
+	if len(cands) != 2 {
+		t.Fatalf("got %d candidates (%+v), want 2", len(cands), cands)
+	}
+	byHost := map[string]Candidate{}
+	for _, c := range cands {
+		byHost[c.Host] = c
+	}
+	if c := byHost["1.2.3.4"]; c.Schema != "trojan" || c.Port != 443 {
+		t.Errorf("trojan with empty path: schema=%q port=%d", c.Schema, c.Port)
+	}
+	if c := byHost["5.6.7.8"]; c.Schema != "vless" || c.Port != 8443 || c.VLESSUUID != testVLESSUUID {
+		t.Errorf("vless with empty path: schema=%q port=%d uuidMatch=%v", c.Schema, c.Port, c.VLESSUUID == testVLESSUUID)
+	}
+	for _, c := range cands {
+		if c.Schema == "" {
+			t.Errorf("share-link socket leaked as a bare candidate: schema empty, port %d", c.Port)
+		}
+	}
+}
+
 // A whole-body base64 blob is a real publishing format for proxy lists (it
 // dodges content sniffing), so the extractor must decode it before giving up.
 // The padded and unpadded variants both have to work.

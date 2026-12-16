@@ -188,6 +188,24 @@ type Registry struct {
 	Checks       atomic.Int64 // candidate validations started
 	ChecksPassed atomic.Int64
 	ChecksFailed atomic.Int64
+	// Fresh vs pool re-probe breakdown of Checks: fresh_checks_total +
+	// reprobe_checks_total = checks_total. An operator uses the pair to tell
+	// new intake from the re-probing of the persisted failure pool; a rising
+	// re-probe share with flat fresh passes means the checker is busy
+	// re-testing known-dead entries while new finds wait.
+	FreshChecks         atomic.Int64 // checks of fresh candidates (not from the pool)
+	FreshChecksPassed   atomic.Int64
+	ReprobeChecks       atomic.Int64 // checks of persisted-pool candidates
+	ReprobeChecksPassed atomic.Int64
+	// CertAlerts counts the stats-loop certificate-expiry alerts (warning on
+	// entering cert_warn_days, critical once expired). Repeated minutes do not
+	// re-alert, so the count is transitions, not minutes.
+	CertAlerts atomic.Int64
+	// ProbeOutages counts the stats loop's probe_outage verdicts: a long run
+	// of checks with not one pass, which blames the probe path (DNS, egress,
+	// check_url) rather than every candidate in the pool. One counter is
+	// enough: the alert carries the window, and recovery is its own event.
+	ProbeOutages atomic.Int64
 
 	// Validation cost. The checker is the pipeline's only real bottleneck, and
 	// it used to be tuned from assumptions a live box disproved: the config
@@ -371,6 +389,12 @@ func (r *Registry) Reset() {
 	r.Checks.Store(0)
 	r.ChecksPassed.Store(0)
 	r.ChecksFailed.Store(0)
+	r.FreshChecks.Store(0)
+	r.FreshChecksPassed.Store(0)
+	r.ReprobeChecks.Store(0)
+	r.ReprobeChecksPassed.Store(0)
+	r.CertAlerts.Store(0)
+	r.ProbeOutages.Store(0)
 	r.CheckFailPredial.Store(0)
 	r.CheckFailIP.Store(0)
 	r.CheckFailLeak.Store(0)
@@ -477,6 +501,12 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"checks_total":                        r.Checks.Load(),
 		"checks_passed_total":                 r.ChecksPassed.Load(),
 		"checks_failed_total":                 r.ChecksFailed.Load(),
+		"fresh_checks_total":                  r.FreshChecks.Load(),
+		"fresh_checks_passed_total":           r.FreshChecksPassed.Load(),
+		"reprobe_checks_total":                r.ReprobeChecks.Load(),
+		"reprobe_checks_passed_total":         r.ReprobeChecksPassed.Load(),
+		"cert_alerts_total":                   r.CertAlerts.Load(),
+		"probe_outages_total":                 r.ProbeOutages.Load(),
 		"check_fail_predial_total":            r.CheckFailPredial.Load(),
 		"check_fail_ip_total":                 r.CheckFailIP.Load(),
 		"check_fail_leak_total":               r.CheckFailLeak.Load(),

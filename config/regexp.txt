@@ -78,6 +78,13 @@ port-([0-9]{1,5})[^0-9]*([0-9]{1,3}(?:\.[0-9]{1,3}){3})
 # Port in a span/div inside the cell (proxynova, hide.mn, premiumproxy)
 <td[^>]*>\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*</td>\s*<td[^>]*>\s*<(?:span|div|b|strong)[^>]*>\s*([0-9]{1,5})\s*</(?:span|div|b|strong)>\s*</td>
 
+# free-proxy-list.net / sslproxies.org / us-proxy.org / socks-proxy.net:
+# the address and port share one cell, with the port in a span:
+#   <td class='fpl-ip'>1.2.3.4<span class='fpl-port'>:8080</span></td>
+# The universal ip:port pass cannot see across the span, and the two-cell
+# patterns above need a second <td>.
+<td[^>]*>\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*<span[^>]*>\s*:\s*([0-9]{1,5})\s*</span>
+
 # IP in anchor, port in next cell (common)
 <td[^>]*><a[^>]*>\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*</a></td>\s*<td[^>]*>\s*([0-9]{1,5})\s*</td>
 
@@ -257,3 +264,8 @@ port\s*[:=]\s*"?([0-9]{1,5})"?[^0-9\]]{0,60}server\s*[:=]\s*"?([0-9]{1,3}(?:\.[0
 # YAML-ish two-line cells: "ip: 1.2.3.4" ... "port: 8080" (Clash nodes as maps)
 "ip"\s*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})[^0-9]{0,80}"port"\s*:\s*([0-9]{1,5})
 "port"\s*:\s*([0-9]{1,5})[^0-9]{0,80}"ip"\s*:\s*([0-9]{1,3}(?:\.[0-9]{1,3}){3})
+
+# Markdown table rows in README dumps (gitee.com/csutjf/free-proxy-list):
+#   |1.2.3.4|3128|https|low|France|
+# The pipes are literal text, so the bare ip:port pass cannot cross them.
+\|[ \t]*([0-9]{1,3}(?:\.[0-9]{1,3}){3})[ \t]*\|[ \t]*([0-9]{1,5})[ \t]*\|

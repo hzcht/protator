@@ -16,11 +16,11 @@ anchored fast path in `proxy/extract_anchor.go`.
 | `[ipv6]:port` | bracketed literal only; bare IPv6 is not parsed |
 | spys.one JS ports | `document.write(":"+(a^b)+...)` decoded without a browser |
 | whole-body base64 | padded or unpadded; see below |
-| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP only, credentials carried end to end |
+| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP only (ws/grpc/xhttp rejected), credentials carried end to end; `host:port/?…` with the optional empty path accepted, and a `#fragment` dropped |
 | `ss://` | `proxy/shadowsocks.go`; SIP002 and legacy forms, AEAD 2017/2022 TCP only |
 | `hy2://` / `hysteria2://` | `proxy/hysteria2.go`; UDP/QUIC + HTTP/3 auth, `auth`/`sni`/`peer`/`insecure`, no-auth; Salamander, port hopping, `pinSHA256` rejected |
 | `tuic://uuid:password@ip:port` | `proxy/tuic.go`; TUIC v5 UDP/QUIC, `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay not exposed |
-| client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, ws/grpc transports and Clash obfs are skipped. Recognised documents bypass regex extraction; other JSON falls through. `collector.static_links_file` may hold share links or any of these documents and is emitted as source `static://<path>` |
+| client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, ws/grpc transports and Clash obfs are skipped. Recognised documents bypass regex extraction; other JSON falls through (a `"proxies":["ip:port", …]` list of plain strings is not a Clash profile and falls through to the extractor). `collector.static_links_file` may hold share links or any of these documents and is emitted as source `static://<path>` |
 
 The bare credential form is best-effort: its userinfo class has no leading
 boundary and permits hyphens, so a token glued to prose
@@ -175,6 +175,8 @@ Restrictions pinned by tests:
 | Shape | Example source family |
 |-------|-----------------------|
 | `<td>ip</td><td>port</td>` variants | geonode, free-proxy-list.net, advanced.name, proxynova |
+| `<td>ip<span class='fpl-port'>:port</span></td>` (one cell) | free-proxy-list.net, sslproxies.org, socks-proxy.net, us-proxy.org |
+| Markdown `\|ip\|port\|…` table rows | gitee.com README dumps (csutjf/free-proxy-list) |
 | `"ip":"...","port":...` in one JSON record | geonode API, openproxy.space, proxylist.icu |
 | `?ip=...&port=...` | proxysearcher-style APIs |
 | `1.2.3.4,8080,US,anonymous` | CSV exports (proxifly, proxy-gatherer) |

@@ -197,6 +197,35 @@ func TestParseSubscriptionLeavesOrdinaryJSONToExtractor(t *testing.T) {
 	}
 }
 
+// {"proxies":["1.2.3.4:8080", ...]} is a plain address list, not a Clash
+// profile. Treating it as a recognised document with zero outbounds would
+// silently discard every address; it must fall through to the extractor.
+func TestParseSubscriptionJSONStringProxies(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"object": []byte(`{"proxies":["1.2.3.4:8080","5.6.7.8:3128"]}`),
+		"array":  []byte(`[{"proxies":["1.2.3.4:8080","5.6.7.8:3128"]}]`),
+	} {
+		if _, ok := ParseSubscription(body); ok {
+			t.Errorf("%s: string proxy list misdetected as a subscription", name)
+		}
+		cands := liveExtractor(t).Extract(body)
+		got := map[string]int{}
+		for _, c := range cands {
+			got[c.Host] = c.Port
+		}
+		want := map[string]int{"1.2.3.4": 8080, "5.6.7.8": 3128}
+		if len(got) != len(want) {
+			t.Errorf("%s: got %v, want %v", name, got, want)
+			continue
+		}
+		for h, p := range want {
+			if got[h] != p {
+				t.Errorf("%s: %s got port %d, want %d", name, h, got[h], p)
+			}
+		}
+	}
+}
+
 func TestCollectorStaticLinks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "static.txt")
 	if err := os.WriteFile(path, []byte("http://1.2.3.4:8080\nhttp://5.6.7.8:3128\n"), 0o600); err != nil {

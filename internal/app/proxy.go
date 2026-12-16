@@ -102,11 +102,24 @@ func Run() {
 	// Keep a plain cancel for the cooperative admin shutdown: stop() from
 	// NotifyContext unregisters the signal handlers as a side effect, which
 	// a repeated /api/shutdown POST must not do.
-	procCancel := func() { stop() }
+	runService(ctx, func() { stop() }, cfg)
+}
 
+// runService wires and runs the daemon until ctx is cancelled. Split from Run
+// so tests can drive the complete wiring (pipeline, workers, listeners, admin,
+// export, background loops and the graceful save/shutdown path) against temp
+// files and local test addresses without touching the process signal handlers.
+// procCancel is the cooperative shutdown hook: it cancels ctx / unregisters
+// signal handling; admin /api/shutdown calls it.
+func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	// Per-category file logs with rotation (main/logfiles.go). Every line is
 	// mirrored to stderr so console / instance_err.log workflows keep working.
+	prevLog := log.Writer()
 	sink := newFileLogSink(cfg.Logging)
+	defer func() {
+		log.SetOutput(prevLog)
+		_ = sink.Close()
+	}()
 	log.SetOutput(sink)
 
 	// A crash between CreateTemp and rename leaves atomic-write temp files
@@ -170,7 +183,7 @@ func Run() {
 	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats)
 
 	<-ctx.Done()
-	stop()
+	procCancel()
 	log.Println("shutting down")
 
 	// Let new connections stop being accepted, then wait up to the shutdown

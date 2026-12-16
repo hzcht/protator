@@ -311,7 +311,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 			if len(r.cands) > 0 {
 				p.MarkServeOK(0)
 				c.bucket.Promote(p) // served a genuine fetch: earn the hot tail
-				logx.Debugf("collector: %s ok via %s attempt %d", site, p.URL(), attempt+1)
+				logx.Debugf("collector: %s ok via %s attempt %d", site, p.LogURL(), attempt+1)
 				n := c.emit(ctx, site, r.cands, out)
 				c.record(site, true, len(r.cands), n, r.note)
 				return n

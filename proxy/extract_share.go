@@ -19,6 +19,9 @@ import (
 // uTLS handshake — entries for those would burn a full check for a dial that
 // cannot succeed, so they are rejected here, not in the checker.
 //
+// A trailing "/" before the query (the optional empty path, `host:port/?...`)
+// is accepted: many publishers emit it, while net.SplitHostPort does not.
+//
 // The password is kept in URL form (still percent-encoded): the handshake
 // decodes it once, and raw storage keeps the queue file a lossless round
 // trip for passwords containing #/@/?.
@@ -62,7 +65,7 @@ func parseTrojanURL(token string) (Candidate, bool) {
 	if len(pw) == 0 || len(pw) > 256 {
 		return Candidate{}, false
 	}
-	host, portStr, err := net.SplitHostPort(rest[at+1:])
+	host, portStr, err := net.SplitHostPort(strings.TrimSuffix(rest[at+1:], "/"))
 	if err != nil {
 		return Candidate{}, false
 	}
@@ -84,7 +87,8 @@ func parseTrojanURL(token string) (Candidate, bool) {
 //
 // Same transport rule as trojan (TCP/raw only; ws/grpc/xhttp rejected), plus
 // security=none is accepted — dialVLESS runs the handshake on raw TCP then.
-// REALITY (security=reality with pbk) rides the existing uTLS path.
+// REALITY (security=reality with pbk) rides the existing uTLS path. The same
+// optional trailing "/" before the query is accepted.
 func parseVLESSURL(token string) (Candidate, bool) {
 	rest := token
 	if len(rest) < len("vless://") || !strings.EqualFold(rest[:8], "vless://") {
@@ -136,7 +140,7 @@ func parseVLESSURL(token string) (Candidate, bool) {
 	if len(uuid) == 0 || len(uuid) > 128 {
 		return Candidate{}, false
 	}
-	host, portStr, err := net.SplitHostPort(rest[at+1:])
+	host, portStr, err := net.SplitHostPort(strings.TrimSuffix(rest[at+1:], "/"))
 	if err != nil {
 		return Candidate{}, false
 	}

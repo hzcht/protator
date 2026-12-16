@@ -133,16 +133,21 @@ func (s *fileLogSink) Write(p []byte) (int, error) {
 
 	s.recordTail(cat, line)
 
-	if _, err := os.Stderr.Write(p); err != nil {
-		return len(p), err
-	}
+	// The category file is the durable copy; stderr is only a console mirror
+	// (often a redirect to instance_err.log). Write the file first: a broken
+	// stderr pipe or a full disk behind it must not cost the rotated file its
+	// line. The mirror is best effort and its error is not returned: no log
+	// caller can act on it, and the sink's own contract is "the line reached
+	// the file (or the mirror)".
+	var werr error
 	if f := s.file(cat); f != nil {
 		if _, err := f.Write(p); err != nil {
 			proxy.Stats.LogWriteFailures.Add(1)
-			return len(p), err
+			werr = err
 		}
 	}
-	return len(p), nil
+	_, _ = os.Stderr.Write(p)
+	return len(p), werr
 }
 
 // recordTail appends one line to the category's in-memory ring. The ring is
@@ -232,15 +237,16 @@ func newRotatingFile(path string, maxBytes int64, keep int) *rotatingFile {
 	return &rotatingFile{path: path, maxBytes: maxBytes, keep: keep}
 }
 
-// Write appends one line and rotates by size. It always reports success to the
-// caller: the stderr mirror already carries the line, so a full disk must not
-// make the log package panic or short-write into the application.
+// Write appends one line and rotates by size. It returns the file write error
+// so the sink can count a lost line; the sink mirrors the line to stderr
+// regardless of the result. A failed open is not fatal: the next line retries
+// it, and stderr still carries the current one.
 func (r *rotatingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f == nil {
 		if err := r.open(); err != nil {
-			return len(p), nil // stderr mirror already has the line
+			return len(p), nil // stderr mirror carries this line
 		}
 	}
 	if r.maxBytes > 0 && r.size+int64(len(p)) > r.maxBytes {

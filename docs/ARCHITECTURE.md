@@ -87,7 +87,7 @@ Stickiness: `serve_pin_by = "conn"` pins per client TCP connection, `"client"` p
 | first byte from target | `first_byte_ok_total` |
 | answered the client | `served_ok_total` |
 
-Failed dials increment `dial_failures_total` and one class: `dial_fail_timeout_total`, `dial_fail_refused_total`, `dial_fail_tls_total`, `dial_fail_reset_total`, `dial_fail_other_total`. Evictions split into `evictions_dial_total` and `evictions_serve_total`; revalidation removals are `reval_dropped_total`, absorbed strikes are `reval_doubt_total`.
+Failed dials increment `dial_failures_total` and one class: `dial_fail_timeout_total`, `dial_fail_refused_total`, `dial_fail_tls_total`, `dial_fail_reset_total`, `dial_fail_other_total`. Evictions split into `evictions_dial_total` and `evictions_serve_total`; revalidation removals are `reval_dropped_total`, absorbed strikes are `reval_doubt_total`. `probe_outages_total` counts probe-outage verdicts: a long run of checks with no pass at all, where the probe path (DNS, egress, `check_url`) is the suspect rather than the candidates. It raises the `probe_outage` alert. `cert_alerts_total` counts certificate-expiry alert transitions (warning on entering the 30-day window `proxy.CertWarnDays`, critical once expired); the same levels are logged once per transition and sent through the `cert_expiry` webhook alert, and `/health` exposes the leaf's `days_left`/`expired`.
 
 Latency histograms: `serve_dial_le_*`/`serve_dial_gt_10s` (until upstream connection), `serve_ttfb_le_*`/`serve_ttfb_gt_10s` (plain HTTP request start to response headers, including failover). `serve_attempts_1..4plus` buckets successful dials by attempts consumed. `serve_queue_waits_total` and `serve_queue_wait_ns_total` count waits for a non-empty queue.
 
@@ -131,6 +131,7 @@ flowchart TB
 | fresh check duration | `check_duration_le_1s_total`, `_le_5s_`, `_le_15s_`, `_le_60s_`, `_le_230s_`, `_gt_230s_` |
 | TCP pre-dial cost | `check_tcp_dials_total`, `check_tcp_ns_total`, `check_tcp_timeouts_total` |
 | revalidation throughput | `reval_checked_total` (duration histogram excludes revalidations) |
+| fresh vs pool re-probe | `fresh_checks_total`/`fresh_checks_passed_total`, `reprobe_checks_total`/`reprobe_checks_passed_total`; the two total counters sum to `checks_total` (re-probe is a transient `Candidate` marker set by `emitPoolBatch`, never persisted in the pool line) |
 
 ### 3.1 VLESS
 
@@ -172,7 +173,7 @@ flowchart TB
 | TLS | `proxy/tlsutil.go` | Load cert/key or generate ephemeral self-signed; certificate expiry accessor. |
 | Admin | `internal/app/admin*.go`, `adminweb/` | Mixed HTTP/HTTPS listener, routes, UI, JSON API, WebSocket, rate limiting, body cap, pprof. |
 | Export | `internal/app/export.go` | Read-only proven-list snapshot service. |
-| Loops/alerts | `internal/app/loops.go`, `alerts.go`, `beats.go` | Save/stats loops, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`), webhook delivery, heartbeats, exposure warnings. |
+| Loops/alerts | `internal/app/loops.go`, `alerts.go`, `beats.go` | Save/stats loops, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage`, `cert_expiry`), webhook delivery, heartbeats, exposure warnings. |
 | Logging | `internal/app/logging.go`, `logfiles.go` | Noise filter, per-category rotating file sinks, stderr mirror. |
 | Browser | `proxy/browser.go` | Lazy Playwright fallback (`use_browser`, off by default). |
 | Config | `proxy/config.go`, `config_defaults.go` | TOML structs, load/validation, per-section defaults, `LoadTests`. |
@@ -220,7 +221,7 @@ Scopes: `hot` = what the picker samples, `served` = carried real traffic in the 
 | Loop | File | Interval | Purpose |
 |---|---|---|---|
 | `saveLoop` | `internal/app/loops.go` | `storage.save_interval` (1m) | Atomic `proxy.lst` + `proven.idx` rewrite while dirty |
-| `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates; watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops |
+| `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates (checks, passes, fresh vs re-probe); watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops, probe outage (15 min of checks with no pass), certificate expiry (warning at 30 days / critical at expiry, one alert per level) |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Non-blocking re-probe of up to `pool_retry_batch` pool candidates |
 | `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Stale-first revalidation, capped by `revalidate_max_per_pass`; skips recently served |
 | stats recorder | `internal/app/adminapi.go` | 1m | 1440-sample history ring for graphs and WS state |

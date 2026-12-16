@@ -41,6 +41,42 @@ func TestFileLogSinkCategories(t *testing.T) {
 	}
 }
 
+// TestFileLogSinkSurvivesStderrFailure pins the write order: the category file
+// is the durable copy, so a broken stderr mirror (closed pipe, full disk under
+// instance_err.log) must not stop the line from reaching its file.
+func TestFileLogSinkSurvivesStderrFailure(t *testing.T) {
+	dir := t.TempDir()
+	sink := newFileLogSink(proxy.LoggingConfig{Dir: dir, MaxBytes: 1 << 20, Keep: 2})
+	defer func() { _ = sink.Close() }()
+
+	// A file opened read-only fails every Write, deterministically on Windows
+	// (a closed pipe needs platform-specific setup).
+	src := filepath.Join(t.TempDir(), "stderr-target")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ro.Close() }()
+
+	old := os.Stderr
+	os.Stderr = ro
+	defer func() { os.Stderr = old }()
+
+	if _, err := sink.Write([]byte("2026/12/16 00:00:00 checker: added socks5://***@1.2.3.4:80 queue=1\n")); err != nil {
+		t.Fatalf("Write returned %v with a broken stderr; the file copy must still succeed", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "checker.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(string(b), "checker: added") {
+		t.Fatalf("line lost from checker.log when stderr failed:\n%s", b)
+	}
+}
+
 // TLS-handshake noise must never reach the files, even from a listener that
 // bypassed the dampener: it is client-side handshake garbage, not signal.
 func TestFileLogSinkDropsTLSHandshakeNoise(t *testing.T) {

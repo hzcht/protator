@@ -23,6 +23,39 @@ func (p *Proxy) URL() string {
 	return string(p.AppendURL(buf[:0]))
 }
 
+// LogURL is the log-safe renderer: scheme, an auth marker and host:port.
+// URL() carries the lossless userinfo (plain password, VLESS UUID, trojan
+// password, SS method/PSK, TUIC uuid:password) and the share-link query
+// (pbk/sid/sni/flow); those belong in the queue file and the exports, never in
+// a rotated log. Two entries that differ only by credentials render the same
+// line, which is why the marker exists at all.
+func (p *Proxy) LogURL() string {
+	s := p.Schema
+	if s == "" {
+		s = "http"
+	}
+	var buf [96]byte
+	b := append(buf[:0], s...)
+	b = append(b, "://"...)
+	if p.hasLogAuth() {
+		b = append(b, "***@"...)
+	}
+	b = p.appendAddr(b)
+	return string(b)
+}
+
+// hasLogAuth reports whether URL() would put a userinfo component in front of
+// the address. TUIC always renders uuid:password; every other schema only when
+// its credential field is set.
+func (p *Proxy) hasLogAuth() bool {
+	return p.GetProxyAuth() != "" ||
+		p.GetVLESSUUID() != "" ||
+		p.GetTrojanPassword() != "" ||
+		p.GetSSMethod() != "" ||
+		p.GetHy2Auth() != "" ||
+		p.IsTUIC()
+}
+
 // URLLen returns the length of URL() without a heap allocation. It renders
 // through the same AppendURL as URL() into a stack buffer: the queue save
 // measures millions of entries to pick the tail that fits the byte budget, and

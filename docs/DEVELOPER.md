@@ -14,7 +14,7 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 
 ## Project structure
 
-- `main/main.go` — executable stub (`app.Run`); `main/start.ps1`, `main/stop.ps1`, `main/OPS.md` — operator scripts and Russian runbook.
+- `main/main.go` — executable stub (`app.Run`); `main/start.ps1`, `main/stop.ps1`, `main/rotate-log.ps1` (stderr log rotation), `main/OPS.md` — operator scripts and Russian runbook.
 - `internal/app/` — wiring and service layer:
   - `proxy.go` — flags, config check, pipeline startup, shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `workers.go` — checker worker supervisor.
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
@@ -173,7 +173,7 @@ static_links_file = ""
 
 - **Live list**: `data/debug_proxies.txt` contains the last N validated proxy URLs; test one directly with `curl -x socks5://host:port https://httpbin.org/ip`.
 - **Metrics**: `GET /api/metrics` (JSON) or `?format=text` (Prometheus). `queue:` log line prints per-second rates every minute.
-- **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`, plus `check_duration_*` and `check_tcp_*`. See `proxy/checkstage.go`.
+- **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`, plus `check_duration_*` and `check_tcp_*`; `fresh_checks_*` vs `reprobe_checks_*` split `checks_total` into new intake and persisted-pool re-probes. See `proxy/checkstage.go`.
 - **Serving funnel**: `dial_ok_total` → `tunnels_established_total` → `first_byte_ok_total` → `served_ok_total`; `dial_fail_*` classes; `evictions_dial_total`/`evictions_serve_total`; `reval_dropped_total`, `reval_doubt_total`; latency bands `serve_dial_le_*`, `serve_ttfb_le_*`; `serve_attempts_*`; queue wait counters.
 - **Logs**: `GET /api/logs?category=collector|checker|serve|system` or files under `data/logs/`.
 - **Profiling**: `go tool pprof http://127.0.0.1:9090/debug/pprof/profile?seconds=30` (behind `admin_token`).
@@ -216,6 +216,8 @@ The client sends nothing; bucket changes are coalesced to at most one delta per 
 | Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); keep `revalidate_fresh_servers=15m` |
 | Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m` |
 | `reval_doubt_total` rises, drops flat | flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
+| `probe_outages_total` rises | checks run, nothing passes for 15 min | The probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |
+| `cert_alerts_total` rises or `/health` says `certificate.expired` | TLS pair entered the 30-day window or expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `/check` fails an expired configured pair |
 | `collector_zero_yield_sources` > 0 | source produces nothing | Inspect `/api/sources`; fix or remove the source |
 
 ## Release checklist

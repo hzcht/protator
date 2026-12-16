@@ -5,11 +5,15 @@
 #   .\start.ps1 -Config alt   different config file
 #   .\start.ps1 -NoBuild      use the existing main.exe as-is
 #   .\start.ps1 -Check        validate config + files, then exit (no daemon)
+# data/instance_err.log (the daemon's stderr) is rotated on start when it
+# exceeds -MaxErrLogMB (default 32, -KeepErrLogs generations, default 2).
 param(
     [string]$Config = "config/config.toml",
     [switch]$Check,
     [switch]$NoBuild,
-    [switch]$Debug
+    [switch]$Debug,
+    [int]$MaxErrLogMB = 32,
+    [int]$KeepErrLogs = 2
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,17 +81,23 @@ if ($Check) {
 # queue and no sites every time the script was run from elsewhere.
 $argList = @("-config", (Join-Path $root $Config))
 if ($Debug) { $argList += "-debug" }
+
+# data/instance_err.log is the daemon's stderr redirect below. The file sink
+# mirrors every file-log line to stderr, so this file is a second full copy of
+# the logs with no cap of its own; rotate it on every start.
+$errLog = Join-Path $root "data/instance_err.log"
+& (Join-Path $PSScriptRoot "rotate-log.ps1") -Path $errLog -MaxMB $MaxErrLogMB -Keep $KeepErrLogs
 Start-Process -FilePath $exe `
     -ArgumentList $argList `
     -WorkingDirectory $root `
     -WindowStyle Hidden `
-    -RedirectStandardError (Join-Path $root "data/instance_err.log")
+    -RedirectStandardError $errLog
 
 Start-Sleep -Seconds 1
 $p = @(Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path -eq $exe })
 if (-not $p) {
-    Write-Error "instance failed to start - see $(Join-Path $root 'data/instance_err.log')"
+    Write-Error "instance failed to start - see $errLog"
     exit 1
 }
 Write-Host "started pid(s): $($p.Id -join ', ')"

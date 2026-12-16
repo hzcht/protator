@@ -151,7 +151,7 @@ func RevalidateMany(ctx context.Context, checker *Checker, bucket *Bucket, snap 
 					continue
 				}
 				if err := revalidateOne(ctx, checker, bucket, debug, p); err != nil {
-					logx.Debugf("revalidate: %s: %v", p.URL(), err)
+					logx.Debugf("revalidate: %s: %v", p.LogURL(), err)
 				}
 				done.Add(1)
 			}
@@ -210,12 +210,12 @@ func revalidateOne(ctx context.Context, checker *Checker, bucket *Bucket, debug 
 		limit := demoteAfter(checker)
 		if streak := p.MarkCheckFail(); streak < limit {
 			Stats.RevalDoubt.Add(1)
-			revalSuspectLog.printf("revalidate: %s suspect (%d/%d): %v", p.URL(), streak, limit, err)
+			revalSuspectLog.printf("revalidate: %s suspect (%d/%d): %v", p.LogURL(), streak, limit, err)
 			return nil
 		}
 		if bucket.Remove(p) {
 			Stats.RevalDropped.Add(1)
-			revalDropLog.printf("revalidate: dropped %s after %d failed checks (%v)", p.URL(), limit, err)
+			revalDropLog.printf("revalidate: dropped %s after %d failed checks (%v)", p.LogURL(), limit, err)
 		}
 		return nil
 	}

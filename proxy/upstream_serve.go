@@ -101,7 +101,7 @@ func (d *ForwardDialer) ServeConnect(ctx context.Context, client net.Conn, netwo
 		conn, err := dialProxy(p, d.dialTimeout, total, network, addr)
 		if err != nil {
 			countDialFailure(err)
-			logx.Debugf("serve: CONNECT %s via %s dial failed: %v", addr, p.URL(), err)
+			logx.Debugf("serve: CONNECT %s via %s dial failed: %v", addr, p.LogURL(), err)
 			markFailed(p, true)
 			continue
 		}

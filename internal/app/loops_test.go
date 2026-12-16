@@ -2,6 +2,123 @@ package app
 
 import "testing"
 
+// probeStep is one minute of counter deltas fed to a probeGuard.
+type probeStep struct {
+	checks, passed int64
+	want           probeVerdict
+}
+
+// silent feeds n minutes of `checks` started and nothing passed.
+func silent(n int, checks int64) []probeStep {
+	out := make([]probeStep, n)
+	for i := range out {
+		out[i] = probeStep{checks: checks, want: probeQuiet}
+	}
+	return out
+}
+
+// TestProbeGuard pins the states the probe-outage watchdog must tell apart:
+// passes are simply rare (quiet), checks keep running and nothing passes
+// (one outage, no repeats), the checker is idle (not evidence), and a pass
+// after an announced outage produces exactly one recovery.
+func TestProbeGuard(t *testing.T) {
+	steps := func(parts ...[]probeStep) []probeStep {
+		var out []probeStep
+		for _, p := range parts {
+			out = append(out, p...)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		run  []probeStep
+	}{
+		{
+			name: "rare passes are not an outage",
+			run: func() []probeStep {
+				out := make([]probeStep, 30)
+				for i := range out {
+					out[i] = probeStep{checks: 1680, passed: 1, want: probeQuiet}
+				}
+				return out
+			}(),
+		},
+		{
+			name: "outage after the window, announced once, then recovered",
+			run: steps(
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, want: probeOutage}},
+				silent(5, 1680), // still down: no second announcement
+				[]probeStep{{checks: 1680, passed: 1, want: probeRecovered}},
+				[]probeStep{{checks: 1680, passed: 1, want: probeQuiet}},
+			),
+		},
+		{
+			// 20 silent minutes, but only 2000 checks: too little evidence for
+			// "nothing could have passed", so the guard stays quiet.
+			name: "below the check floor",
+			run:  silent(20, 100),
+		},
+		{
+			name: "idle minutes are not silence",
+			run: steps(
+				silent(30, 0),
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, want: probeOutage}},
+			),
+		},
+		{
+			name: "a pass resets the window",
+			run: steps(
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, passed: 1, want: probeQuiet}},
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, want: probeOutage}},
+			),
+		},
+		{
+			name: "a second outage after recovery fires again",
+			run: steps(
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, want: probeOutage}},
+				[]probeStep{{checks: 1680, passed: 1, want: probeRecovered}},
+				silent(probeOutageMinutes-1, 1680),
+				[]probeStep{{checks: 1680, want: probeOutage}},
+			),
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var g probeGuard
+			for i, s := range c.run {
+				got, _, _ := g.observe(s.checks, s.passed)
+				if got != s.want {
+					t.Fatalf("minute %d (checks=%d passed=%d): verdict %v, want %v", i+1, s.checks, s.passed, got, s.want)
+				}
+			}
+		})
+	}
+}
+
+// TestProbeGuardWindow checks the numbers the alert text is built from: the
+// silent run the outage verdict reports, and the one the recovery closes.
+func TestProbeGuardWindow(t *testing.T) {
+	var g probeGuard
+	for i := 0; i < probeOutageMinutes-1; i++ {
+		if v, _, _ := g.observe(1000, 0); v != probeQuiet {
+			t.Fatalf("minute %d: verdict %v before the window", i+1, v)
+		}
+	}
+	v, minutes, checks := g.observe(1000, 0)
+	if v != probeOutage || minutes != probeOutageMinutes || checks != probeOutageMinutes*1000 {
+		t.Fatalf("verdict %v window %dm/%d checks; want outage %dm/%d", v, minutes, checks, probeOutageMinutes, probeOutageMinutes*1000)
+	}
+	v, minutes, checks = g.observe(1000, 1)
+	if v != probeRecovered || minutes != probeOutageMinutes || checks != probeOutageMinutes*1000 {
+		t.Fatalf("recovery verdict %v window %dm/%d checks; want recovered %dm/%d", v, minutes, checks, probeOutageMinutes, probeOutageMinutes*1000)
+	}
+}
+
 func TestQueueShrinking(t *testing.T) {
 	cases := []struct {
 		name string

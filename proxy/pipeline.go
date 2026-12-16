@@ -143,7 +143,7 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 	if bucket.Add(p) {
 		AppendGood(cfg.Storage.GoodFile, p.URL(), cfg.Storage.GoodFileMaxLines)
 		if bucket.Len()%1000 == 0 {
-			logx.Debugf("checker: added %s queue=%d", p.URL(), bucket.Len())
+			logx.Debugf("checker: added %s queue=%d", p.LogURL(), bucket.Len())
 		}
 	}
 	return nil

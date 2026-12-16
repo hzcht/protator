@@ -410,7 +410,11 @@ list_size = 1000
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:
-# dying-pool, empty queue, hour-long queue shrink and zero-yield sources.
+# dying-pool, empty queue, hour-long queue shrink, zero-yield sources,
+# revalidation doubt, probe outage and certificate expiry.
+# The listener certificate (configured pair or generated self-signed) expiring
+# within 30 days raises one warning alert, expiry raises one critical
+# (certificate is loaded at startup, no hot reload).
 # Empty (the default) disables delivery entirely. The URL is redacted from
 # /api/config: put any bearer token in the URL/path, not in a log line.
 webhook_url = ""

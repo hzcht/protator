@@ -32,6 +32,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\main\stop.ps1           # 
 
 `start.ps1` убивает предыдущий экземпляр, собирает бинарник (с `-tags with_utls`) при необходимости и запускает его в фоне. Не запускайте скрипт через пайп (`| Out-File`, `Tee-Object`) или фоновую оболочку с таймаутом: процесс унаследует stdout и будет убит вместе с оболочкой. Для фонового запуска используйте `Start-Process` (как это делает сам `start.ps1`).
 
+`data/instance_err.log` — stderr-редирект демона, в него дублируются все файловые логи. Перед запуском `start.ps1` вызывает `main/rotate-log.ps1`: файл больше 32 MB (`-MaxErrLogMB`) переименовывается в `.1`, хранятся 2 поколения (`-KeepErrLogs`).
+
 ### Ручной запуск (отладка)
 
 ```powershell
@@ -119,9 +121,10 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 - **Serve funnel**: `dial_ok_total`, `tunnels_established_total`, `first_byte_ok_total`, `served_ok_total`; ошибки `dial_fail_*_total`, вытеснения `evictions_dial_total`/`evictions_serve_total`; задержки `serve_dial_le_*`/`serve_ttfb_le_*`, попытки `serve_attempts_*`, ожидание очереди `serve_queue_waits_total`.
 - **Check funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`; длительности `check_duration_*`; TCP `check_tcp_*`.
 - **Ревалидация**: `reval_checked_total`, `reval_dropped_total`, `reval_doubt_total` (провал засчитан как strike, запись не удалена).
-- **Пул/очередь**: `reval_*`, `pool_*`, `collector_*`, `credentials_*`, `protocol_client_*`, `front_auth_failures_total`, `destination_denied_total`, `export_*`, `webhook_*`, `admin_rate_limited_total`.
+- **Проверки**: `fresh_checks_total`/`fresh_checks_passed_total` и `reprobe_checks_total`/`reprobe_checks_passed_total` — разбивка `checks_total` на свежие кандидаты и повторные проверки пула.
+- **Пул/очередь**: `reval_*`, `pool_*`, `collector_*`, `credentials_*`, `protocol_client_*`, `front_auth_failures_total`, `destination_denied_total`, `export_*`, `webhook_*`, `admin_rate_limited_total`. `cert_alerts_total` считает переходы алертов срока сертификата.
 
-Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`. При заданном `[alerts].webhook_url` они отправляются POST-ом JSON `{kind,severity,message,time}` с cooldown на вид события.
+Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage` (+ однократный `probe_recovered`, когда после простоя снова прошла проверка; счётчик `probe_outages_total`), `cert_expiry` (`warning` за 30 дней до истечения, `critical` после истечения; однократно на уровень, счётчик `cert_alerts_total`). При заданном `[alerts].webhook_url` они отправляются POST-ом JSON `{kind,severity,message,time}` с cooldown на вид события.
 
 Логи: `data/logs/{collector,checker,serve,system}.log` с ротацией (`logging.max_bytes`, `logging.keep`); всё дублируется в stderr. Повторяющиеся строки ревалидации (`suspect`/`dropped`) сэмплируются (до 5 в минуту на категорию + итог о подавленных).
 
@@ -132,6 +135,7 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 | Очередь пуста, `/ready` 503 | Проверьте `/api/sources`, cooldown-ы и лог коллектора; нажмите `Collect now`; при пустом списке источников добавьте рабочие URL в `sites.txt`. |
 | Много `dial_fail_failures`/`dial_fail_*` | Умирает пул или проблемы с сетью; проверьте `check_fail_*` и `reval_dropped_total`; при необходимости уменьшите `serve_max_fails`/`serve_retries`. |
 | `reval_doubt_total` растёт, `reval_dropped_total` стоит | Проверки нестабильны (тормозят test-сервисы или uplink), а не пул: проверьте `self_ip_urls`/`checkers.toml`, при необходимости увеличьте `demote_after_fails`. |
+| `cert_alerts_total` растёт или `/health` показывает `certificate.expired` | Сертификат TLS-фронта вошёл в 30-дневное окно или истёк: HTTPS-апы начнут падать с TLS-ошибкой, похожей на смерть пула. Замените `tls_cert_file`/`tls_key_file` и перезапустите (hot-reload нет) или удалите пару для самоподписанного; `-check` отклоняет истёкшую пару. |
 | Очередь быстро сокращается | Смотрите `queue_shrink` и `collector_*`: коллектор не успевает или источники умерли; проверьте `max_sites_per_cycle`, `max_candidates_per_site`, `collector.log`. |
 | Все запросы 502/ошибка CONNECT | Проверьте `/health` (`queue_live`, `hot`, `proven`), наличие `proxy_auth` у клиента (407), ACL `deny_destinations`, свободные порты и firewall. |
 | `front_auth_failures_total` растёт | Клиент не передаёт или неверно передаёт `Proxy-Authorization` (HTTP/HTTPS) / RFC 1929 (SOCKS5). |
