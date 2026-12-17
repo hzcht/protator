@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync protator stable tunnels into the isolated home gate
+Documentation=file:///opt/proj/main/OPS.md
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=protator-gate-sync.service
+
+[Install]
+WantedBy=timers.target

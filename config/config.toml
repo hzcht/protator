@@ -403,10 +403,16 @@ keep = 5
 # reach the port.
 enabled = true
 listen = "127.0.0.1:8899"
-# Rebuild the served list every n minutes.
+# Rebuild the served list and the curated stable slice every n minutes.
 refresh_minutes = 5
 # Sample size == max proxies per request.
 list_size = 1000
+# Curated stable slice (?stable=1): encrypted, strike-free, non-slow,
+# non-forged proven entries ranked by proof count then latency.
+# format=singbox (requires stable=1) returns ready sing-box outbound objects
+# for a local gate. The gate timer polls ?stable=1 every 2 minutes, so a
+# newly eligible tunnel enters the gate after the next snapshot rebuild.
+stable_size = 12
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:

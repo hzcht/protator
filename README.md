@@ -22,11 +22,15 @@ go run -tags with_utls ./main -config config/config.toml
 | HTTPS | `0.0.0.0:8443` | TLS front; self-signed cert generated at startup unless `tls_cert_file`/`tls_key_file` are set |
 | SOCKS5 | `0.0.0.0:1080` | RFC 1928 CONNECT; optional RFC 1929 auth |
 | Admin | `127.0.0.1:9090` | UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; one port for HTTP and HTTPS |
-| List service | `127.0.0.1:8899` | `[export]` read-only proven-list endpoint: `GET /?count=N&format=txt\|json&schema=socks5` |
+| List service | `127.0.0.1:8899` | `[export]` read-only list endpoint: `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1` |
 
 `server.proxy_auth = ["user:pass"]` enables HTTP Basic auth (`Proxy-Authorization`) on HTTP/HTTPS/CONNECT and RFC 1929 on SOCKS5. With no auth, the daemon warns when any forward front binds a non-loopback address; `server.require_proxy_auth = true` makes that a startup error. `server.deny_destinations` (default private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
 
 For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2`, `tuic`.
+
+`?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext/no-TLS/insecure Hysteria2/TUIC. It is ranked by successful-proof count, then latency, then freshness. `format=singbox` (requires `stable=1`) returns an array of sing-box outbound objects with stable credential-free `pt-<10 hex>` tags; the response carries credentials, so the endpoint stays loopback-only by default.
+
+`deploy/gate/` contains the isolated home-gate consumer for that endpoint: `protator-gate-sync.timer` runs `protator-gate-sync.py` 30 s after boot and every 2 minutes; the script polls the loopback export, writes a dedicated fail-closed sing-box config and a separate subscription file, and never modifies the main home sing-box/Xray configs or main subscription. Tunnels are refreshed automatically, not hard-coded: the export snapshot rebuilds every `export.refresh_minutes` (default 5m), the timer picks it up, and `protator-gate.service` is restarted only when the rendered config changes (a failed fetch/validation/restart keeps or rolls back the previous config).
 
 ## Admin page
 

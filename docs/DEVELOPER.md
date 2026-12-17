@@ -16,14 +16,14 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 
 - `main/main.go` — executable stub (`app.Run`); `main/start.ps1`, `main/stop.ps1`, `main/rotate-log.ps1` (stderr log rotation), `main/OPS.md` — operator scripts and Russian runbook.
 - `internal/app/` — wiring and service layer:
-  - `proxy.go` — flags, config check, pipeline startup, shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `workers.go` — checker worker supervisor.
+  - `proxy.go` — flags, config check, pipeline startup, shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `export_stable.go` — stable filter/ranking and sing-box outbound renderer; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `workers.go` — checker worker supervisor.
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
 - `proxy/` — engine:
   - queue and serving: `bucket.go`, `bucket_live.go`, `pick.go`, `upstream.go`, `upstream_conn.go`, `upstream_serve.go`, `transport.go`, `sticky.go`, `dial.go`, `socks5_server.go`, `frontauth.go`.
   - collection: `collector.go`, `collect_fetch.go`, `extract.go`, `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`, `subscription.go`, `sitestats.go`, `browser.go`, `hysteria2.go`, `tuic.go`, `tuic_dial.go`, `shadowsocks.go`, `clientcache.go`, `protocolclients.go`.
   - validation: `checker.go`, `checker_probe.go`, `checkstage.go`, `vless_validate.go`, `vless_reality.go`, `vless_build*.go`, `tlsutil.go`.
   - model and persistence: `model.go`, `model_url.go`, `model_parse.go`, `model_candidate.go`, `model_proto.go`, `store.go`, `store_write.go`, `provenidx.go`, `pool.go`, `stats.go`, `config.go`, `config_defaults.go`, `guard.go`, `debugproxies.go`.
-- `deploy/` — `protator.service` (systemd unit) and `deploy.sh` (build/install/restart).
+- `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). Home-gate refresh is automatic: `protator-gate-sync.timer` runs 30 s after boot then every 2 min, fetches the loopback stable export (snapshot rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config changed. Do not hand-edit generated files; change `deploy/gate/` or the export source and use `protator-gate-sync --dry-run` to check.
 - `config/` — `config.toml`, `checkers.toml`, `sites.txt`, `regexp.txt`.
 - `third_party/hysteria/` — vendored `apernet/hysteria` v2.14.0; root `go.mod` replaces the upstream module.
 
@@ -168,6 +168,7 @@ static_links_file = ""
 | Add a subscription format in collector code | Extractor already routes profile documents | Extend `proxy/subscription.go`; return `ok=false` for unrelated JSON |
 | Add a new regex pass without measuring | Full-body scans dominate extraction | Benchmark `BenchmarkExtractPage`; follow `docs/REGEX.md` gate/anchor contract |
 | Hardcode test ports | Flaky tests | Bind `127.0.0.1:0` |
+| Hand-edit `/etc/protator-gate/config.json` or `/var/www/sub/protator.json` | The next timer tick overwrites the generated snapshot | Change `deploy/gate/` or the export source; check with `protator-gate-sync --dry-run` |
 
 ## Debugging
 
@@ -176,6 +177,7 @@ static_links_file = ""
 - **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`, plus `check_duration_*` and `check_tcp_*`; `fresh_checks_*` vs `reprobe_checks_*` split `checks_total` into new intake and persisted-pool re-probes. See `proxy/checkstage.go`.
 - **Serving funnel**: `dial_ok_total` → `tunnels_established_total` → `first_byte_ok_total` → `served_ok_total`; `dial_fail_*` classes; `evictions_dial_total`/`evictions_serve_total`; `reval_dropped_total`, `reval_doubt_total`; latency bands `serve_dial_le_*`, `serve_ttfb_le_*`; `serve_attempts_*`; queue wait counters.
 - **Logs**: `GET /api/logs?category=collector|checker|serve|system` or files under `data/logs/`.
+- **Home gate**: `systemctl list-timers protator-gate-sync.timer`, `journalctl -u protator-gate-sync.service`, `systemctl is-active protator-gate.service`; `protator-gate-sync --dry-run` validates without writing. Tunnels refresh automatically from the loopback export snapshot; logs show counts/status only.
 - **Profiling**: `go tool pprof http://127.0.0.1:9090/debug/pprof/profile?seconds=30` (behind `admin_token`).
 - **Benchmarks**: `go test ./proxy/ -run '^$' -bench . -benchtime 1s -cpu=1`; A/B in one session and compare minimums.
 

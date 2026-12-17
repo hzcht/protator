@@ -184,6 +184,10 @@ type ExportConfig struct {
 	// ListSize is both the sample size and the per-request count cap: the
 	// service never returns more proxies than the list holds.
 	ListSize int `toml:"list_size"`
+	// StableSize caps the curated stable slice (?stable=1): encrypted,
+	// strike-free, non-slow, non-forged proven entries ranked by proof count
+	// then latency.
+	StableSize int `toml:"stable_size"`
 }
 
 // CheckerConfig controls proxy validation.

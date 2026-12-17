@@ -208,6 +208,9 @@ func (c *Config) fillExportDefaults() {
 	if c.Export.ListSize <= 0 {
 		c.Export.ListSize = 1000
 	}
+	if c.Export.StableSize <= 0 {
+		c.Export.StableSize = 12
+	}
 }
 
 func (c *Config) fillAlertsDefaults() error {

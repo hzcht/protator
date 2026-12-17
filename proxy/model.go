@@ -89,6 +89,9 @@ func (p *Proxy) MarkServeOK(latency time.Duration) {
 // after a restart (see provenidx.go). It is called on the loading goroutine
 // before the proxy is published in the bucket, so the "write before publish"
 // rule that keeps Key() lock-free still holds; the stores are atomic anyway.
+// A persisted stamp is one successful proof: counting it lets a restored
+// entry reach the stable export's two-proof threshold after one fresh
+// validation instead of waiting for two whole revalidation intervals.
 func (p *Proxy) RestoreProof(lastCheck, lastOK, latencyEMA int64) {
 	if lastCheck > 0 {
 		atomic.StoreInt64(&p.lastCheck, lastCheck)
@@ -98,6 +101,14 @@ func (p *Proxy) RestoreProof(lastCheck, lastOK, latencyEMA int64) {
 	}
 	if latencyEMA > 0 {
 		atomic.StoreInt64(&p.latencyEMA, latencyEMA)
+	}
+	if lastCheck > 0 || lastOK > 0 {
+		for {
+			old := atomic.LoadInt64(&p.okTotal)
+			if old >= 1 || atomic.CompareAndSwapInt64(&p.okTotal, old, 1) {
+				break
+			}
+		}
 	}
 }
 

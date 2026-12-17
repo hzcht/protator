@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -34,14 +35,17 @@ const exportListDefaultCount = 10
 // entries. A proxy evicted from the queue mid-window still serves from the
 // snapshot — the list is n-minutes stale by design, the next rebuild drops it.
 type exportSnapshot struct {
-	list  []*proxy.Proxy
-	built time.Time
+	list   []*proxy.Proxy
+	stable []*proxy.Proxy
+	built  time.Time
 }
 
 type exportService struct {
 	bucket *proxy.Bucket
 	// listSize is both the rebuild sample size and the per-request count cap.
 	listSize int
+	// stableSize caps the curated stable slice (see export_stable.go).
+	stableSize int
 
 	snap atomic.Pointer[exportSnapshot]
 }
@@ -53,7 +57,7 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 	if !cfg.Export.Enabled {
 		return
 	}
-	svc := &exportService{bucket: bucket, listSize: cfg.Export.ListSize}
+	svc := &exportService{bucket: bucket, listSize: cfg.Export.ListSize, stableSize: cfg.Export.StableSize}
 	svc.rebuild()
 
 	warnExportExposure(cfg.Export.Listen)
@@ -69,8 +73,8 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 	}
 	go func() {
 		defer proxy.RecoverPanic("export: listener")
-		log.Printf("export: list service on %s (proven sample %d, refresh every %dm)",
-			ln.Addr(), svc.listSize, cfg.Export.RefreshMinutes)
+		log.Printf("export: list service on %s (proven sample %d, stable %d, refresh every %dm)",
+			ln.Addr(), svc.listSize, svc.stableSize, cfg.Export.RefreshMinutes)
 		// Runtime accept failure must not exit: log.Fatalf would skip main's
 		// defers and lose the unsaved queue. The bind above is already fatal.
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -118,9 +122,11 @@ func (s *exportService) rebuild() {
 	if total > s.listSize {
 		proven = proven[:s.listSize]
 	}
-	s.snap.Store(&exportSnapshot{list: proven, built: time.Now()})
+	stable := s.stableSample()
+	s.snap.Store(&exportSnapshot{list: proven, stable: stable, built: time.Now()})
 	proxy.Stats.ExportListRebuilds.Add(1)
-	log.Printf("export: list rebuilt: %d sampled of %d proven (window %s)", len(proven), total, liveWindow)
+	log.Printf("export: list rebuilt: %d sampled of %d proven, %d stable (window %s)",
+		len(proven), total, len(stable), liveWindow)
 }
 
 // validExportSchema accepts the same schemes the checker knows. The list is a
@@ -175,8 +181,24 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "txt"
 	}
-	if format != "txt" && format != "json" {
-		http.Error(w, "format must be txt or json", http.StatusBadRequest)
+	if format != "txt" && format != "json" && format != "singbox" {
+		http.Error(w, "format must be txt, json or singbox", http.StatusBadRequest)
+		return
+	}
+	stable := false
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("stable"))); raw != "" {
+		switch raw {
+		case "1", "true", "yes":
+			stable = true
+		case "0", "false", "no":
+			stable = false
+		default:
+			http.Error(w, "stable must be 0 or 1", http.StatusBadRequest)
+			return
+		}
+	}
+	if format == "singbox" && !stable {
+		http.Error(w, "format=singbox requires stable=1", http.StatusBadRequest)
 		return
 	}
 	schema := q.Get("schema")
@@ -194,6 +216,9 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows := snap.list
+	if stable {
+		rows = snap.stable
+	}
 	// Filtering is a read-only view of the snapshot, so it cannot change what
 	// other consumers in the same refresh window see. Unknown or empty filters
 	// are rejected above rather than silently returning nothing.
@@ -213,6 +238,18 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.Stats.ExportRequests.Add(1)
 	proxy.Stats.ExportProxiesServed.Add(int64(len(rows)))
 	switch format {
+	case "singbox":
+		out := make([]map[string]any, 0, len(rows))
+		for _, p := range rows {
+			ob, ok := singBoxOutbound(p)
+			if !ok {
+				continue
+			}
+			out = append(out, ob)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(out)
 	case "json":
 		out := make([]exportEntry, 0, len(rows)) // len 0, not nil: an empty list marshals [] not null
 		for _, p := range rows {

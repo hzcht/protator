@@ -10,7 +10,7 @@ Protator собирает открытые списки прокси, прове
 | `0.0.0.0:8443` | HTTPS forward-прокси (TLS); самоподписанный сертификат создаётся при старте, если не заданы `tls_cert_file`/`tls_key_file` |
 | `0.0.0.0:1080` | SOCKS5 (CONNECT) |
 | `127.0.0.1:9090` | Админка: UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; один порт отвечает и по HTTP, и по HTTPS |
-| `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json&schema=socks5` |
+| `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1`; `format=singbox` требует `stable=1` |
 
 Forward-фронты по умолчанию открыты. При запуске без `server.proxy_auth` на non-loopback адресе в лог пишется предупреждение; `server.require_proxy_auth = true` превращает такую конфигурацию в ошибку запуска.
 
@@ -163,3 +163,30 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 **Как сменить порты?** В `config/config.toml` (`[server] listen/listen_https`, `[socks5] listen`, `server.admin_listen`, `[export] listen`) и перезапустить процесс.
 
 **Как остановить без потери очереди?** `stop.ps1` на Windows, `POST /api/shutdown` или SIGTERM/systemd stop на Linux.
+
+## 10. Отдельная подписка для домашнего шлюза
+
+`[export] stable_size = 12` задаёт размер курируемой stable-выборки. `?stable=1` отдаёт только зашифрованные протоколы (`vless`, `trojan`, `ss`, `hy2`, `tuic`) с двумя успешными проверками, без страйков ревалидации/обслуживания, не медленные, без поддельного TLS и с доказательством не старше 30 минут; для VLESS/Trojan обязателен TLS, для Hysteria2/TUIC запрещён `insecure`. Сортировка: число успешных проверок, затем задержка, свежесть, TLS-honesty и ключ. `format=singbox` возвращает готовые outbound-объекты sing-box с тегами `pt-<10 hex>`; ответ содержит учётные данные, поэтому слушатель экспорта должен оставаться на loopback.
+
+Туннели обновляются автоматически, а не прописаны статично. `protator-gate-sync.timer` запускает синхронизацию через 30 с после загрузки и затем каждые 2 минуты (`OnBootSec=30s`, `OnUnitActiveSec=2min`, `AccuracySec=15s`); она забирает свежий срез loopback-экспорта, который пересобирается каждые `export.refresh_minutes` (по умолчанию 5 минут). Новый стабильный туннель появляется в шлюзе после ближайшей пересборки экспорта и тика таймера (в худшем случае примерно через 5–7 минут). Между синхронизациями `/etc/protator-gate/config.json` — последний удачный снимок: `sing-box` не обращается к экспорту на каждое соединение. Если конфиг изменился, выполняются `sing-box check`, атомарная замена с `config.json.bak` и перезапуск `protator-gate.service`; при неизменном конфиге перезапуска нет, а при ошибке загрузки, валидации или рестарта сохраняется/откатывается прошлый конфиг. `/var/www/sub/protator.json` перегенерируется автоматически при изменении набора пользователей.
+
+Изолированный шлюз разворачивается из `deploy/gate/` на хосте с основным `sing-box` (`/etc/sing-box/config.json`, `192.168.31.137`):
+
+- `protator-gate-sync.py` опрашивает `http://127.0.0.1:18899/?stable=1&format=singbox&count=1000`, валидирует outbound-объекты, копирует пользователей из основного VLESS inbound и рендерит отдельный `/etc/protator-gate/config.json` (права 0600) для `protator-gate.service`: собственный VLESS inbound на `0.0.0.0:8444`, `urltest` `protator-auto` поверх stable-точек, те же direct-правила (`geosite-ru`, `geoip-ru`, private) и DNS. При пустом stable-списке финальный outbound — `block` (fail-closed).
+- Перед установкой конфиг проверяется `sing-box check`; при ошибке загрузки/валидации прошлый конфиг сохраняется. Замена атомарная, перед ней пишется `config.json.bak`; при неудачном рестарте конфиг откатывается.
+- Отдельная подписка генерируется в `/var/www/sub/protator.json` (права 0644, профили `protator-<name>`) и не меняет `/var/www/sub/vpn1.json`, основной `sing-box`, Xray, `Auto_Balancer` и провайдерский refresh.
+- `protator-gate.service` запускает отдельный `sing-box` с `AF_NETLINK` и `CAP_NET_ADMIN`/`CAP_NET_RAW` (без `CAP_NET_BIND_SERVICE`: порт 8444 > 1024); `vpn-agent` в `inet vpnctl` дропает заблокированные источники также на TCP 8444.
+
+Установка (после `rsync` репозитория в `/opt/proj`):
+
+```bash
+sudo install -d -m 0700 /etc/protator-gate
+sudo install -m 0755 deploy/gate/protator-gate-sync.py /usr/local/sbin/protator-gate-sync
+sudo install -m 0644 deploy/gate/protator-gate.service deploy/gate/protator-gate-sync.service deploy/gate/protator-gate-sync.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo /usr/local/sbin/protator-gate-sync --dry-run
+sudo systemctl enable --now protator-gate-sync.timer
+sudo systemctl start protator-gate-sync.service
+```
+
+Проверка: `systemctl is-active protator-gate.service`, `systemctl list-timers protator-gate-sync.timer`, затем открыть подписку `http://192.168.31.137:8080/protator.json` в Happ. Для проверки stable-экспорта считайте только число элементов, не выводя тело ответа: `curl -fsS 'http://127.0.0.1:18899/?stable=1&format=singbox&count=1000' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'`. Историю автообновлений смотрите через `journalctl -u protator-gate-sync.service -n 5 --no-pager`: синхронизация пишет только `stable`, `profiles`, `state` и факт изменения конфига/подписки — без UUID, паролей и outbound-ссылок.

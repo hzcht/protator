@@ -10,6 +10,32 @@ nobody can find.
 
 ### Added
 
+- **Stable export and isolated home-gate subscription.** `[export]` gains
+  `stable_size` (default 12) and the `?stable=1` slice: encrypted schemas
+  only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful
+  proofs, zero revalidation/serving failure streaks, non-slow, non-forged TLS,
+  fresh within 30 minutes, and TLS-required for VLESS/Trojan (no `NoTLS`, no
+  insecure Hysteria2/TUIC). Rows are ranked by proof count, latency, freshness,
+  TLS honesty and key. `format=singbox` (requires `stable=1`) returns
+  sing-box outbound objects with deterministic `pt-<10 hex>` tags (including
+  decoded Trojan passwords and TUIC heartbeat/ALPN); `stable=1` also composes
+  with `format=txt|json` and `schema=`. Empty slices serialize as `[]`.
+  `deploy/gate/` adds the isolated home-gate consumer: `protator-gate-sync.py`
+  (run by `protator-gate-sync.timer` 30 s after boot and every 2 min) polls
+  loopback export, validates the stable list, renders a dedicated
+  sing-box config with its own VLESS inbound (`8444`) and fail-closed final
+  `block` when no stable tunnels exist, runs `sing-box check`, atomically
+  installs, restarts `protator-gate.service` only on change, and regenerates
+  the separate `protator.json` subscription profiles (`protator-<name>`).
+  The export snapshot itself rebuilds every `export.refresh_minutes` (default
+  5 min), so tunnels refresh automatically rather than being hard-coded.
+  The main sing-box config, Xray/provider refresh and main subscription are
+  read-only/untouched. The gate unit needs `AF_NETLINK` and
+  `CAP_NET_ADMIN`/`CAP_NET_RAW` for sing-box network initialization; the host
+  `vpn-agent` `vpnctl` set also drops blocked sources on TCP 8444.
+  Tests: `TestExportStableFilterAndRank`,
+  `TestExportStableHandlerSingBox`, `TestExportStableEmpty`,
+  `TestSingBoxOutboundDecodesTrojanPassword`, config default checks.
 - **Probe-outage watchdog.** The stats loop now raises `probe_outage`
   (critical) when 15 minutes and at least 5000 checks have passed since the
   last pass: checks keep running and nothing passes, which points at the

@@ -16,18 +16,18 @@ func TestExportDefaults(t *testing.T) {
 	if err := c.fillDefaults(); err != nil {
 		t.Fatalf("fillDefaults: %v", err)
 	}
-	if c.Export.Listen != "127.0.0.1:8899" || c.Export.RefreshMinutes != 5 || c.Export.ListSize != 1000 {
+	if c.Export.Listen != "127.0.0.1:8899" || c.Export.RefreshMinutes != 5 || c.Export.ListSize != 1000 || c.Export.StableSize != 12 {
 		t.Fatalf("export defaults wrong: %+v", c.Export)
 	}
 
 	c2 := Config{
 		Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}},
-		Export:  ExportConfig{Enabled: true, Listen: "0.0.0.0:9", RefreshMinutes: 30, ListSize: 2000},
+		Export:  ExportConfig{Enabled: true, Listen: "0.0.0.0:9", RefreshMinutes: 30, ListSize: 2000, StableSize: 20},
 	}
 	if err := c2.fillDefaults(); err != nil {
 		t.Fatalf("fillDefaults: %v", err)
 	}
-	if c2.Export.Listen != "0.0.0.0:9" || c2.Export.RefreshMinutes != 30 || c2.Export.ListSize != 2000 {
+	if c2.Export.Listen != "0.0.0.0:9" || c2.Export.RefreshMinutes != 30 || c2.Export.ListSize != 2000 || c2.Export.StableSize != 20 {
 		t.Fatalf("explicit export values were overwritten: %+v", c2.Export)
 	}
 }

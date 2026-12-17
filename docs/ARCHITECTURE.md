@@ -172,7 +172,8 @@ flowchart TB
 | Front auth/ACL | `proxy/frontauth.go` | `proxy_auth` parsing/constant-time compare, Basic header parser, `deny_destinations` parser/matcher, loopback check. |
 | TLS | `proxy/tlsutil.go` | Load cert/key or generate ephemeral self-signed; certificate expiry accessor. |
 | Admin | `internal/app/admin*.go`, `adminweb/` | Mixed HTTP/HTTPS listener, routes, UI, JSON API, WebSocket, rate limiting, body cap, pprof. |
-| Export | `internal/app/export.go` | Read-only proven-list snapshot service. |
+| Export | `internal/app/export.go`, `export_stable.go` | Read-only proven-list snapshot service; curated stable slice and sing-box outbound renderer. |
+| Home gate sync | `deploy/gate/protator-gate-sync.py`, `protator-gate*.service`, `protator-gate-sync.timer` | Isolated consumer on a systemd timer (`OnBootSec=30s`, `OnUnitActiveSec=2min`): polls the stable sing-box export, validates/renders a dedicated fail-closed sing-box config (restart only on change, rollback on failed restart), regenerates a separate subscription; main sing-box/Xray/subscription untouched. |
 | Loops/alerts | `internal/app/loops.go`, `alerts.go`, `beats.go` | Save/stats loops, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage`, `cert_expiry`), webhook delivery, heartbeats, exposure warnings. |
 | Logging | `internal/app/logging.go`, `logfiles.go` | Noise filter, per-category rotating file sinks, stderr mirror. |
 | Browser | `proxy/browser.go` | Lazy Playwright fallback (`use_browser`, off by default). |
@@ -227,7 +228,8 @@ Scopes: `hot` = what the picker samples, `served` = carried real traffic in the 
 | stats recorder | `internal/app/adminapi.go` | 1m | 1440-sample history ring for graphs and WS state |
 | beat tracker | `internal/app/beats.go` | 5s | Records last progress timestamp per subsystem |
 | WS notifier | `internal/app/adminws.go` | 1s tick | Coalesced deltas, skipped without clients |
-| export refresh | `internal/app/export.go` | `export.refresh_minutes` (5m) | Rebuild proven-tier random sample for the list service |
+| export refresh | `internal/app/export.go` | `export.refresh_minutes` (5m) | Rebuild the proven-tier random sample and the curated stable slice for the list service |
+| gate sync | `deploy/gate/protator-gate-sync.timer` | `OnUnitActiveSec=2min` (30s after boot) | Fetch `?stable=1&format=singbox` from the loopback export, validate/render `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`; restart only on config change, backup/rollback on failure |
 
 ## 8. Candidate pool
 
@@ -398,8 +400,11 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `listen` | `127.0.0.1:8899` | Read-only endpoint |
 | `refresh_minutes` | 5 | Snapshot rebuild interval |
 | `list_size` | 1000 | Sample size / max per request |
+| `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
 
 `GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|tuic` filters the snapshot before `count`; unknown values return 400. The snapshot is rebuilt every `refresh_minutes`.
+
+`?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty and key. `format=txt|json` also works with `stable=1`; `format=singbox` requires `stable=1` and returns sing-box outbound objects (credentials included; keep the listener loopback-only). An empty stable slice returns `[]`. The consumer in `deploy/gate/` runs from `protator-gate-sync.timer` (30 s after boot, then every 2 min): it fetches the stable sing-box export, validates/renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, runs `sing-box check`, replaces them atomically (with `config.json.bak`), restarts `protator-gate.service` only when the rendered config changed, and rolls back on restart failure. A fetch/validation failure leaves the previous config in place. The gate config is a snapshot between sync runs, so a newly eligible tunnel appears after the next export rebuild (`refresh_minutes`, default 5m) plus a timer tick; with no stable tunnels its final outbound is `block` (fail closed) while private/RU direct rules stay intact.
 
 ## 12. Runtime files
 
