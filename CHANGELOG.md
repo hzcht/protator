@@ -105,6 +105,16 @@ nobody can find.
 
 ### Fixed
 
+- **Collector rotation window respects `max_sites_per_cycle`.** `rotateWindow`
+  appended the whole tail of the ordered list whenever a cycle started past
+  the head, so cycles fetched 60–632 sources instead of the configured 60; one
+  such cycle emitted 87.8k candidates (14.6% of a day) and flooded the checker
+  in a single burst. The tail is now capped at `n` before wrapping, so every
+  cycle takes exactly one window and the rotation still covers the list.
+  `TestRotateWindowCapsAndWraps` pins window size, in-window uniqueness and
+  full coverage across consecutive cycles; `TestCycleFetchesConfiguredWindow`
+  drives the real `cycle` HTTP path against an `httptest` server (7 sites,
+  window 3) and fails on the old tail bug (4 sites fetched in cycle 2).
 - **31 additional sources in `config/sites.txt`.** Every URL was checked for
   duplicates, UTF-8/BOM/CRLF and extractor yield before inclusion; the curated
   list is now 653 unique sources, and a batch extractor run over the 31 new

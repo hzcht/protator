@@ -193,7 +193,12 @@ func (c *Collector) rotateWindow(sites []string) []string {
 	}
 	out := make([]string, 0, n)
 	out = append(out, sites[start:]...)
-	if len(out) < n {
+	// The tail can be longer than the window: cap it before wrapping, or a
+	// cycle starting mid-list fetches the whole rest of the list (60 -> 632
+	// sources) and floods the checker with one burst.
+	if len(out) > n {
+		out = out[:n]
+	} else if len(out) < n {
 		out = append(out, sites[:n-len(out)]...)
 	}
 	log.Printf("collector: %d sources queued, fetching %d at offset %d this cycle", len(sites), len(out), start)
