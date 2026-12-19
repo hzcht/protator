@@ -71,7 +71,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 
 - `[server]` — порты, auth/ACL, таймауты, retries/eviction, pinning, параметры админки. `pick_fresh_window` должен быть больше `storage.revalidate_interval`.
 - `[checker]` — воркеры проверки, таймауты, `probe_order`, `self_ip_urls`, `tests_file`, `check_budget`, GeoIP.
-- `[collector]` — источники, воркеры, таймауты, лимиты сайтов/кандидатов, `static_links_file`, Playwright (`use_browser=false` по умолчанию).
+- `[collector]` — источники, `state_file`, воркеры, таймауты, лимиты сайтов/кандидатов, `static_links_file`, Playwright (`use_browser=false` по умолчанию).
 - `[storage]` — файлы очереди/пула/proven-индекса, интервалы сохранения и ревалидации, `demote_after_fails`, лимиты.
 - `[logging]` — каталог и ротация логов.
 - `[alerts]` — webhook для watchdog-событий и cooldown.
@@ -81,8 +81,11 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 
 `sites.txt`: одна URL-подпись на строку, `#` — комментарий. Строки нормализуются (github blob → raw), дубликаты убираются. Админка редактирует файл атомарно с `.bak`; коллектор перечитывает его в начале каждого цикла.
 
-- Источники обходятся в порядке приоритета по телеметрии; за цикл берётся не больше `max_sites_per_cycle`.
-- Ошибки фетча переводят источник в cooldown (`site_cooldown`) после `site_max_fails`; сбросить cooldown можно в админке или через `/api/sources/cooldown`.
+- Источники планируются по due-времени и свежему качеству: база — `cycle_sleep`; неизменённые (304, совпавший SHA-256 тела до извлечения или совпавший fingerprint набора кандидатов с кредами) не эмитятся и уходят в backoff 2x/4x/8x (максимум 6ч), изменённые остаются на базе; низко-выходные/мёртвые источники ранжируются ниже exploration и опрашиваются в 4 раза реже. За цикл берётся не больше `max_sites_per_cycle` самых срочных due-источников; принудительный wake (`Collect now`) обходит расписание. Извлечение одной страницы детерминированно ограничено 20k уникальных кандидатов (`maxExtractCandidates`) до сэмплирования `max_candidates_per_site`; стартовые seed'ы ставятся в очередь раньше первого цикла сбора (барьер до 35с), чтобы рестарт не оставлял stable/gate пустыми.
+- Состояние источников (ETag/Last-Modified, fingerprint, окно качества, `NextDue` и fingerprint экстрактора — версия алгоритма + хэш `regexp.txt`) атомарно сохраняется в `collector.state_file` (по умолчанию `data/sites.idx`) каждый цикл; отсутствие файла — холодный старт, удаление файла в простое сбрасывает валидаторы и backoff. При смене `regexp.txt` или алгоритма экстрактора сохранённые ETag/Last-Modified и content-fingerprint сбрасываются, `NextDue` обнуляется (источники перепроверяются один раз), телеметрия качества сохраняется.
+- После рестарта свежие proofs из `proven.idx` возвращаются в hot-tail (`/ready` снова 200), а startup seed'ы идут первыми (encrypted+proven в начале очереди) и барьер до 35с не даёт fresh-циклу занять `candidate_channel` раньше них. Новая успешная проверка существующего прокси засчитывается как ещё один proof (`okTotal`), поэтому восстановленный прокси попадает в stable-выдачу после первой же ревалидации.
+- Ошибки фетча переводят источник в cooldown (`site_cooldown`) после `site_max_fails`; на время cooldown источник пропускается планировщиком (принудительный wake даёт одну дешёвую прямую попытку). Сбросить cooldown можно в админке или через `/api/sources/cooldown`.
+- Во время `probe_outage` понижение качества источников заморожено, а время простоя вычитается из trial/live-окон при восстановлении.
 - Источники, которые не дают кандидатов после `site_zero_yield_cycles` циклов, попадают в gauge `collector_zero_yield_sources` и в лог (раз в 10 минут).
 - Поддерживаются HTML/текстовые списки, share-links (`vless://`, `trojan://`, `ss://`, `hy2://`, `tuic://`), base64-подписки и клиентские конфиги (Xray/V2Ray JSON, sing-box JSON, Clash JSON/YAML).
 - `collector.static_links_file` — локальный файл share-links или подписки; перечитывается каждый цикл с source `static://<path>`.
@@ -122,7 +125,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 - **Check funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`; длительности `check_duration_*`; TCP `check_tcp_*`.
 - **Ревалидация**: `reval_checked_total`, `reval_dropped_total`, `reval_doubt_total` (провал засчитан как strike, запись не удалена).
 - **Проверки**: `fresh_checks_total`/`fresh_checks_passed_total` и `reprobe_checks_total`/`reprobe_checks_passed_total` — разбивка `checks_total` на свежие кандидаты и повторные проверки пула.
-- **Пул/очередь**: `reval_*`, `pool_*`, `collector_*`, `credentials_*`, `protocol_client_*`, `front_auth_failures_total`, `destination_denied_total`, `export_*`, `webhook_*`, `admin_rate_limited_total`. `cert_alerts_total` считает переходы алертов срока сертификата.
+- **Пул/очередь**: `reval_*`, `pool_*`, `collector_*` (включая `collector_sites_unchanged_total` и `collector_sites_skipped_not_due_total`), `credentials_*`, `protocol_client_*`, `front_auth_failures_total`, `destination_denied_total`, `export_*`, `webhook_*`, `admin_rate_limited_total`. `cert_alerts_total` считает переходы алертов срока сертификата.
 
 Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage` (+ однократный `probe_recovered`, когда после простоя снова прошла проверка; счётчик `probe_outages_total`), `cert_expiry` (`warning` за 30 дней до истечения, `critical` после истечения; однократно на уровень, счётчик `cert_alerts_total`). При заданном `[alerts].webhook_url` они отправляются POST-ом JSON `{kind,severity,message,time}` с cooldown на вид события.
 

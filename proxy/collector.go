@@ -82,6 +82,8 @@ func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 			},
 		},
 	}
+	c.stats.SetBaseInterval(cfg.Collector.CycleSleep.Duration)
+	c.stats.SetExtractorFingerprint(ext.fingerprint())
 	if jar, err := cookiejar.New(nil); err == nil {
 		c.jar = jar
 		c.client.Jar = jar
@@ -108,6 +110,11 @@ func (c *Collector) aliveBySource() map[string]int {
 // channel lets an external watchdog (e.g. empty-queue alert) kick an
 // immediate cycle instead of waiting out CycleSleep.
 func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan struct{}) {
+	if err := c.stats.Load(c.cfg.Collector.StateFile); err != nil {
+		log.Printf("collector: state %s: %v (starting cold)", c.cfg.Collector.StateFile, err)
+	}
+	defer c.saveStats()
+	force := false
 	for {
 		// Per cycle, not per run: a panic in one cycle (a malformed sites.txt
 		// line, a registry edge) must cost that cycle, not the collector —
@@ -115,6 +122,7 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 		// the queue starves over days.
 		func() {
 			defer RecoverPanic("collector: cycle")
+			defer c.saveStats()
 			if n := c.collectStatic(ctx, out); n > 0 {
 				Stats.CandidatesEmitted.Add(int64(n))
 			}
@@ -123,17 +131,53 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 				log.Printf("collector: %v", err)
 			} else {
 				c.stats.Track(sites)
+				c.stats.Prune(sites)
 				c.stats.SetAlive(c.aliveBySource())
-				c.cycle(ctx, c.stats.Order(sites), out)
+				ordered := c.stats.Order(sites)
+				due := ordered
+				if !force {
+					due = c.stats.Due(ordered, time.Now())
+					if skipped := len(ordered) - len(due); skipped > 0 {
+						Stats.CollectorSitesSkippedNotDue.Add(int64(skipped))
+					}
+				}
+				force = false
+				if n := c.cfg.Collector.MaxSitesPerCycle; n > 0 && len(due) > n {
+					// The cycle's own rotateWindow is a no-op for a list that
+					// already fits; capping here lets the due scheduler pick
+					// the most urgent sources instead of a blind offset.
+					due = due[:n]
+				}
+				if len(due) == 0 {
+					// Still a completed loop iteration: keeps the collector
+					// heartbeat fresh while every source backs off, so the
+					// stale watchdog does not mistake patience for a wedge.
+					Stats.CollectorCycles.Add(1)
+					logx.Debugf("collector: no sources due this cycle")
+				} else {
+					c.cycle(ctx, due, out)
+				}
 			}
 		}()
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
+			force = true
 			log.Printf("collector: wake (emergency cycle)")
 		case <-time.After(c.cfg.Collector.CycleSleep.Duration):
 		}
+	}
+}
+
+// saveStats persists per-source state. A failed write never stops collection:
+// the next cycle retries, and a cold start only loses ETag/backoff hints.
+func (c *Collector) saveStats() {
+	if c.cfg.Collector.StateFile == "" {
+		return
+	}
+	if err := c.stats.Save(c.cfg.Collector.StateFile); err != nil {
+		log.Printf("collector: save state %s: %v", c.cfg.Collector.StateFile, err)
 	}
 }
 
@@ -259,35 +303,45 @@ sitesLoop:
 // live proxies on failure, and finally fall back to the browser.
 // Returns the number of candidates emitted, or -1 when all attempts failed.
 func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate) int {
-	// Cooling sites get a cheap direct attempt only (no proxy retries,
-	// no browser) until the cooldown expires.
+	// A source still in failure cooldown gets a cheap direct attempt only (no
+	// proxy retries, no browser). Due skips cooling sources until CoolUntil
+	// expires, so in normal operation this branch is reached only on a forced
+	// wake (or a direct fetch call) while the cooldown is still armed.
 	if c.stats.Failed(site) {
 		r := c.extractHTTP(ctx, site)
+		if r.unchanged {
+			c.recordUnchanged(site, r)
+			return 0
+		}
 		if len(r.cands) > 0 {
 			n := c.emit(ctx, site, r.cands, out)
-			c.record(site, true, len(r.cands), n, r.note)
+			c.recordFetch(site, true, len(r.cands), n, r)
 			return n
 		}
 		if r.notModified {
 			// Healthy, nothing new — this is what a cooling ETag'd source
 			// answers every cycle; recording it as a failure kept it in
 			// cooldown forever.
-			c.record(site, true, 0, 0, r.note)
+			c.recordFetch(site, true, 0, 0, r)
 			return 0
 		}
-		c.record(site, false, 0, 0, r.note)
+		c.recordFetch(site, false, 0, 0, r)
 		log.Printf("collector: %s -> cooling [%s]", site, r.note)
 		return -1
 	}
 
 	r := c.extractHTTP(ctx, site)
+	if r.unchanged {
+		c.recordUnchanged(site, r)
+		return 0
+	}
 	if len(r.cands) > 0 {
 		n := c.emit(ctx, site, r.cands, out)
-		c.record(site, true, len(r.cands), n, r.note)
+		c.recordFetch(site, true, len(r.cands), n, r)
 		return n
 	}
 	if r.notModified {
-		c.record(site, true, 0, 0, r.note)
+		c.recordFetch(site, true, 0, 0, r)
 		return 0
 	}
 	directNote := r.note
@@ -313,16 +367,20 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 			usable = usable[1:]
 			attempt++
 			r = c.extractViaProxy(ctx, site, p)
+			if r.unchanged {
+				c.recordUnchanged(site, r)
+				return 0
+			}
 			if len(r.cands) > 0 {
 				p.MarkServeOK(0)
 				c.bucket.Promote(p) // served a genuine fetch: earn the hot tail
 				logx.Debugf("collector: %s ok via %s attempt %d", site, p.LogURL(), attempt+1)
 				n := c.emit(ctx, site, r.cands, out)
-				c.record(site, true, len(r.cands), n, r.note)
+				c.recordFetch(site, true, len(r.cands), n, r)
 				return n
 			}
 			if r.notModified {
-				c.record(site, true, 0, 0, r.note)
+				c.recordFetch(site, true, 0, 0, r)
 				return 0
 			}
 			switch {
@@ -349,25 +407,84 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 	// Last resort: browser.
 	if c.browser != nil {
 		if body, err := c.browser.text(ctx, site); err == nil && len(body) > 0 {
-			cands := c.ext.ExtractCached([]byte(body))
+			bodyBytes := []byte(body)
+			bodyHash := bodyHashBytes(bodyBytes)
+			if candHash, candCount, ok := c.unchangedBody(site, bodyHash); ok {
+				r := fetchResult{
+					note:      "browser unchanged",
+					bodyHash:  bodyHash,
+					candHash:  candHash,
+					candCount: candCount,
+					unchanged: true,
+				}
+				c.recordUnchanged(site, r)
+				return 0
+			}
+			cands := c.ext.Extract(bodyBytes)
+			r := fetchResult{
+				cands:     cands,
+				note:      "browser",
+				bodyHash:  bodyHash,
+				candHash:  candidateSetHash(cands),
+				candCount: len(cands),
+			}
+			if c.unchangedContent(site, r.bodyHash, r.candHash, r.candCount) {
+				r.unchanged = true
+				r.note = "browser unchanged"
+				c.recordUnchanged(site, r)
+				return 0
+			}
 			if len(cands) > 0 {
 				n := c.emit(ctx, site, cands, out)
-				c.record(site, true, len(cands), n, "browser")
+				c.recordFetch(site, true, len(cands), n, r)
 				return n
 			}
 		} else if err != nil {
 			log.Printf("collector: browser %s: %v", site, err)
 		}
 	}
-	c.record(site, false, 0, 0, directNote)
+	c.recordFetch(site, false, 0, 0, fetchResult{note: directNote})
 	log.Printf("collector: %s -> 0 candidates (all attempts failed)", site)
 	return -1
 }
 
-// record files one fetch attempt in the per-source registry and logs the
+// unchangedBody is the pre-extraction fast path: a body whose SHA-256 matches
+// the stored fingerprint is guaranteed to extract to the same candidates, so
+// the collector can skip Extract (and any candidate allocation) entirely and
+// reuse the stored candidate fingerprint/count.
+func (c *Collector) unchangedBody(site, bodyHash string) (uint64, int, bool) {
+	s := c.stats.Site(site)
+	if s == nil || s.BodyHash == "" || s.BodyHash != bodyHash {
+		return 0, 0, false
+	}
+	return s.CandHash, s.CandCount, true
+}
+
+// unchangedContent reports whether the fetched body or its extracted socket
+// set matches what this source produced last time. A changed body whose
+// candidate set is identical (timestamps, ads, reordering) is still skipped.
+func (c *Collector) unchangedContent(site, bodyHash string, candHash uint64, candCount int) bool {
+	s := c.stats.Site(site)
+	if s == nil || s.BodyHash == "" {
+		return false
+	}
+	if s.BodyHash == bodyHash {
+		return true
+	}
+	return s.CandHash == candHash && s.CandCount == candCount
+}
+
+func (c *Collector) recordUnchanged(site string, r fetchResult) {
+	Stats.CollectorSitesUnchanged.Add(1)
+	c.recordFetch(site, true, r.candCount, 0, r)
+	logx.Debugf("collector: %s unchanged (%s)", site, r.note)
+}
+
+// recordFetch files one fetch attempt in the per-source registry and logs the
 // transition into failure cooldown.
-func (c *Collector) record(site string, ok bool, found, emitted int, note string) {
-	if c.stats.Record(site, ok, found, emitted, note) {
+func (c *Collector) recordFetch(site string, ok bool, found, emitted int, r fetchResult) {
+	changed := ok && !r.unchanged && !r.notModified
+	if c.stats.RecordFetch(site, ok, found, emitted, changed, r.bodyHash, r.candHash, r.candCount, r.note) {
 		if s := c.stats.Site(site); s != nil {
 			log.Printf("collector: %s cooling down until %s after %d failures",
 				site, s.CoolUntil.Format(time.RFC3339), s.Fails)

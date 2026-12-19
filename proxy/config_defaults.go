@@ -285,6 +285,9 @@ func (c *Config) fillCollectorDefaults() {
 	if c.Collector.RegexFile == "" {
 		c.Collector.RegexFile = "config/regexp.txt"
 	}
+	if c.Collector.StateFile == "" {
+		c.Collector.StateFile = "data/sites.idx"
+	}
 	if c.Collector.FetchWorkers <= 0 {
 		c.Collector.FetchWorkers = 4
 	}

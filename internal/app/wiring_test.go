@@ -437,6 +437,7 @@ tls_probe_host = "off"
 [collector]
 sites_file = %s
 regex_file = %s
+state_file = %s
 cycle_sleep = "1h"
 site_cooldown = "1h"
 
@@ -457,7 +458,7 @@ enabled = false
 `,
 		q(httpAddr), q(httpsAddr), q(adminAddr), q(socksAddr),
 		q(selfSrv.URL), q(checkers),
-		q(sites), q(regex),
+		q(sites), q(regex), q(filepath.Join(dir, "sites.idx")),
 		q(filepath.Join(dir, "queue.lst")),
 		q(filepath.Join(dir, "good.lst")),
 		q(filepath.Join(dir, "proven.idx")),

@@ -10,6 +10,71 @@ nobody can find.
 
 ### Added
 
+- **Per-source scheduling, content fingerprints and recent-quality scoring.**
+  `collector.state_file` (default `data/sites.idx`) persists per-source
+  ETag/Last-Modified validators, body SHA-256, order-independent
+  candidate-set hash (credentials and protocol options included via
+  `Candidate.key()`), unchanged streak, recent-quality window, `NextDue` and
+  the extractor fingerprint (algorithm version + ordered `regexp.txt` lines)
+  atomically each cycle through `writeFileAtomicTo` (`tmpPatternSiteStats`,
+  registered with `SweepOrphanTMP`); a missing file starts cold. A matching
+  stored body SHA-256 short-circuits before `Extract` (no candidate
+  allocation); a changed extractor fingerprint clears stored validators and
+  body/candidate fingerprints, resets the unchanged streak and makes sources
+  due now while keeping quality telemetry. The pre-existing `ExtractCached`
+  body memo was removed because its cloned `Candidate` strings were
+  substrings into whole page bodies (pprof: ~300 MB live heap pinned).
+  `Collector.Run` now walks only due sources (never-fetched first, then
+  longest overdue), caps at `max_sites_per_cycle`, and treats a forced wake
+  as an unscheduled priority-ordered pass. Changed or 304/identical
+  candidates are skipped before emit (304 counts as healthy); unchanged
+  sources back off 2x/4x/8x base interval capped at 6h, while changed
+  sources stay at `cycle_sleep`. Recent-quality bands rank productive
+  proven > exploration > low-yield proven > failing > cooling: fresh
+  emissions open a 2h trial (a 200-candidate zero-live burst after 30m ends
+  it early), low-yield proven sources poll 4x rarer, and a live pass
+  recovers immediately. `SiteRegistry.SetProbeOutage` is wired to the
+  stats-loop `probe_outage`/`probe_recovered` verdicts so a probe outage
+  freezes demotions and recovery discounts the outage span as neutral
+  time. Cooling sources are skipped by the schedule until cooldown expiry
+  (a forced wake still gives one cheap direct attempt). New metrics:
+  `collector_sites_unchanged_total`, `collector_sites_skipped_not_due_total`.
+  Extraction is bounded by `maxExtractCandidates` (20k unique candidates per
+  page, deterministic first-N) and match slices are capped per pass, so a
+  huge generated page cannot allocate hundreds of MB before
+  `max_candidates_per_site` sampling; candidate-set fingerprints cover the
+  kept prefix while `BodyHash` still covers the full body. The first
+  collection cycle waits up to 35 s for startup seed revalidation
+  (`RevalidateSeeded` closes a done channel; `startCollector` barrier), so
+  cold fresh floods no longer starve seeds and leave the stable gate
+  fail-closed after a restart. `github.com/elazarl/goproxy` is replaced by
+  `./third_party/goproxy` with a local `ConnectHijack` patch that replays
+  bytes pipelined with CONNECT (e.g. TLS `ClientHello`) via
+  `bufferedClientReader` and forwards half-close methods; pinned by
+  `TestFrontTunnelsPipelinedConnectPayload`,
+  `TestExtractCandidatesCappedDeterministically`,
+  `TestRevalidateSeededClosesDone`, `TestWaitStartupSeeds`,
+  `TestBucketDedupFoldsValidationProof` and
+  `TestRevalidateSeededPrioritizesEncryptedProvenSeeds`. Restored fresh
+  proofs are promoted into the hot tail (`/ready` works immediately after a
+  warm restart), startup seeds prioritize encrypted proven proxies, and a
+  successful dedup revalidation now folds the new proof onto the resident
+  (`okTotal`, latency, slow/TLS-honesty evidence) — previously
+  `stampCheck` only moved `lastCheck`, so a restored one-proof proxy never
+  reached the stable slice's two-proof threshold via startup seeds.
+  Tests: `TestCandidateSetHashOrderIndependent`,
+  `TestCollectorSkipsUnchangedBodyAndCandidateSet`,
+  `TestCollectorUnchangedBodySkipsExtraction`,
+  `TestExtractorFingerprintChanges`,
+  `TestCollectorRecordsExtractorFingerprint`,
+  `TestCollector304IsHealthyAndBacksOff`,
+  `TestSiteRegistryPersistsFingerprintsAndSchedule`,
+  `TestSiteRegistryExtractorChangeInvalidatesFingerprints`,
+  `TestSiteRegistryDueBackoffAndOrder`, `TestSiteRegistryQualityBands`,
+  `TestSiteRegistryTrialExpiryAndLiveRecovery`,
+  `TestSiteRegistryDeadBurstDemotesEarlyAndLiveRecovers`,
+  `TestSiteRegistryProbeOutageFreezesDemotion`,
+  `TestCollectorRunSchedulesAndWakeForces`.
 - **Stable export and isolated home-gate subscription.** `[export]` gains
   `stable_size` (default 12) and the `?stable=1` slice: encrypted schemas
   only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful
@@ -587,11 +652,16 @@ nobody can find.
   and problems-archive.md §21. Case-folded literals reserve four UTF-8 bytes per rune,
   a probe plan is capped by its **total** window (not per step), and
   `FuzzAnchoredMatchesFindAll` adds arbitrary-body equivalence coverage.
-- **Repeat fetches skip extraction.** `ExtractCached` memoizes `Extract`'s
-  result by body SHA-256 in a bounded FIFO (64 entries / 50k candidate
-  records) and returns an independent copy on every call, so collector
-  fetches of sources without ETag/Last-Modified pay a hash + copy (~1 ms,
-  1 alloc on the 130 KB fixture) instead of the ~140 ms scan.
+- **Repeat fetches skip extraction without pinning page bodies.** The
+  collector hashes the fetched body and compares the SHA-256 with the
+  source's stored `BodyHash` before calling `Extract`; an unchanged body
+  pays only the hash and skips candidate allocation entirely. The old
+  `ExtractCached` memo was removed: its cached `Candidate` strings were
+  substrings into the full page body, so up to 64 entries pinned up to
+  ~512 MB of page memory (pprof: ~300 MB live heap on soak, RSS >1 GB).
+  `Extract` also returns candidates with owned strings (`ownCandidateStrings`)
+  so a validated `Proxy` in the queue cannot pin its source page through
+  `Host`/credential substrings.
 - **Extractor first fetch: 105 → 81 ms on the 130 KB fixture.** The SOCKS/HTTP
   scheme patterns are split into literal-prefix branches (`#33`, `#44`: the
   engine jumps to `sock`/`http` instead of scanning every byte), and a

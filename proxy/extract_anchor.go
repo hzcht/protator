@@ -337,7 +337,7 @@ func maxLenOf(re *syntax.Regexp) int {
 // the hint alone.
 func findAtQuadTokens(re *regexp.Regexp, text string, tokens []int, h *probeHint) [][]int {
 	if h == nil || len(tokens) == 0 {
-		return re.FindAllStringSubmatchIndex(text, -1)
+		return re.FindAllStringSubmatchIndex(text, maxExtractCandidates)
 	}
 	// The anchored path is an optimization only while its windows stay cheap
 	// in total: legacy scans the body once, this loop once per token. A
@@ -356,12 +356,15 @@ func findAtQuadTokens(re *regexp.Regexp, text string, tokens []int, h *probeHint
 		if t < cursor {
 			continue
 		}
+		if len(out) >= maxExtractCandidates {
+			break
+		}
 		if h.wordGuard && t > 0 && isWordByte(text[t-1]) {
 			continue // the real \b fails here; the slice cannot see text[t-1]
 		}
 		end := probeEnd(text, t, h.tail)
 		if end-t > budget {
-			return re.FindAllStringSubmatchIndex(text, -1)
+			return re.FindAllStringSubmatchIndex(text, maxExtractCandidates)
 		}
 		budget -= end - t
 		m := re.FindStringSubmatchIndex(text[t:end])

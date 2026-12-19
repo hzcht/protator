@@ -218,6 +218,77 @@ func TestFrontTunnelsConnectThroughUpstream(t *testing.T) {
 	}
 }
 
+// TestFrontTunnelsPipelinedConnectPayload pins the goproxy ConnectHijack local
+// patch: a client may send its first payload bytes in the same write as the
+// CONNECT request (browsers pipeline the TLS ClientHello). Those bytes sit in
+// the HTTP parser's buffer after the hijack; dropping them makes the tunnel
+// open and then hang until timeout.
+func TestFrontTunnelsPipelinedConnectPayload(t *testing.T) {
+	echo := startTestEchoTarget(t)
+	upstream := startTestConnectUpstream(t)
+
+	p, err := proxy.ParseProxyLine("http://" + upstream)
+	if err != nil {
+		t.Fatalf("ParseProxyLine(%s): %v", upstream, err)
+	}
+	bucket := proxy.NewBucket(16)
+	if !bucket.Add(p) {
+		t.Fatal("bucket rejected the upstream")
+	}
+	cfg := &proxy.Config{}
+	cfg.Server.DialTimeout = proxy.Duration{Duration: 2 * time.Second}
+	cfg.Server.ServeTotalTimeout = proxy.Duration{Duration: 10 * time.Second}
+	cfg.Server.ServeConnectProbe = proxy.Duration{Duration: 2 * time.Second}
+	cfg.Server.IdleConnTimeout = proxy.Duration{Duration: 5 * time.Second}
+	cfg.Server.ServeRetries = 2
+	cfg.Server.ServeMaxFails = 3
+	cfg.Server.PickProbes = 1
+
+	fwd := proxy.NewForwardDialer(bucket, cfg)
+	gop := buildGoproxy(cfg, fwd, log.New(io.Discard, "", 0))
+	srv := httptest.NewServer(gop)
+	defer srv.Close()
+
+	c, err := net.DialTimeout("tcp", strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+
+	payload := []byte("pipelined-first-bytes")
+	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", echo, echo)
+	if _, err := c.Write(append([]byte(req), payload...)); err != nil {
+		t.Fatalf("write CONNECT+payload: %v", err)
+	}
+	br := bufio.NewReader(c)
+	status, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading CONNECT status %q: %v", status, err)
+	}
+	var proto string
+	var code int
+	if _, err := fmt.Sscanf(status, "%s %d", &proto, &code); err != nil || code != http.StatusOK {
+		t.Fatalf("CONNECT status %q code=%d err=%v, want 200", status, code, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading CONNECT headers (%q): %v", line, err)
+		}
+		if line == "\r\n" || line == "\n" {
+			break
+		}
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(br, got); err != nil {
+		t.Fatalf("read echoed pipelined payload: %v", err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("echoed pipelined payload = %q, want %q", got, payload)
+	}
+}
+
 // startTestEchoTarget starts a listener that echoes every byte back. The
 // returned address is what the CONNECT request names as its target.
 func startTestEchoTarget(t *testing.T) string {

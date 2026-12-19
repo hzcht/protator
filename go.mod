@@ -42,3 +42,5 @@ require (
 )
 
 replace github.com/apernet/hysteria/core/v2 => ./third_party/hysteria
+
+replace github.com/elazarl/goproxy => ./third_party/goproxy

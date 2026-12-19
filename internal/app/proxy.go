@@ -129,6 +129,7 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 		filepath.Dir(cfg.Storage.QueueFile),
 		filepath.Dir(cfg.Storage.CandidatesFile),
 		filepath.Dir(cfg.Collector.SitesFile),
+		filepath.Dir(cfg.Collector.StateFile),
 		filepath.Dir(cfg.Storage.DebugProxiesFile),
 	)
 
@@ -149,7 +150,8 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	// first collection runs in parallel.
 	snap := bucket.Snapshot()
 	log.Printf("queue: revalidating %d seeded proxies while collecting (rate-limited)", len(snap))
-	go proxy.RevalidateSeeded(ctx, candidates, snap, cfg.Storage.RevalidateSeedRate, cfg.Storage.RevalidateSeedMax)
+	seedDone := make(chan struct{})
+	go proxy.RevalidateSeeded(ctx, candidates, snap, cfg.Storage.RevalidateSeedRate, cfg.Storage.RevalidateSeedMax, seedDone)
 
 	// Shared dialer: every CONNECT/tunnel/direct dial is routed through the
 	// live queue with per-attempt retries and eviction (proxy/upstream.go).
@@ -166,7 +168,7 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	defer proxy.CloseProtocolClients()
 
 	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
-	collector, wakeCollector := startCollector(ctx, cfg, bucket, candidates)
+	collector, wakeCollector := startCollector(ctx, cfg, bucket, candidates, seedDone)
 	// Cached via-proxy fetcher transports hold idle sockets open to dead
 	// upstreams; drop them on the way out.
 	defer collector.CloseTransportCache()
@@ -379,12 +381,45 @@ func warnRevalCapacity(cfg *proxy.Config, bucket *proxy.Bucket) {
 // validation pipeline (see main/sites.txt). It returns the collector (so the
 // admin page can report per-source telemetry) and the wake channel that
 // background loops use to kick an emergency cycle when the queue is empty.
-func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, candidates chan<- proxy.Candidate) (*proxy.Collector, chan<- struct{}) {
+func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, candidates chan<- proxy.Candidate, seedDone <-chan struct{}) (*proxy.Collector, chan<- struct{}) {
 	collector, err := proxy.NewCollector(cfg, bucket)
 	if err != nil {
 		log.Fatalf("collector: %v", err)
 	}
 	wake := make(chan struct{}, 1)
-	go collector.Run(ctx, candidates, wake)
+	go func() {
+		if !waitStartupSeeds(ctx, seedDone, startupSeedBarrierTimeout) && ctx.Err() == nil {
+			log.Printf("collector: startup seed barrier timed out after %s; starting cycle", startupSeedBarrierTimeout)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		collector.Run(ctx, candidates, wake)
+	}()
 	return collector, wake
+}
+
+// startupSeedBarrierTimeout bounds how long the first collection cycle waits
+// for RevalidateSeeded to queue the startup seed batch. 5000 seeds at the
+// default 200/s take 25s; the channel holds 10000, so letting seeds win the
+// first slots prevents the fresh cold-cycle flood from starving them and
+// leaving the stable export/gate empty after a restart.
+const startupSeedBarrierTimeout = 35 * time.Second
+
+// waitStartupSeeds reports whether the collector may start: true when the
+// seed feeder finished (or there was no barrier), false on timeout/cancel.
+func waitStartupSeeds(ctx context.Context, done <-chan struct{}, timeout time.Duration) bool {
+	if done == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }

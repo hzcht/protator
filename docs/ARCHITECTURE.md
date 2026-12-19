@@ -33,7 +33,7 @@ flowchart TB
     SITES <-->|edit| ADMIN
 ```
 
-The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, failures and cooldown. Sources are fetched in telemetry order with per-cycle caps.
+The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, recent-quality window, content fingerprints, failure cooldown, next-due schedule and the extractor fingerprint (all persisted atomically to `data/sites.idx`). `Run` selects due sources most urgent first and caps them at `max_sites_per_cycle`; a forced wake bypasses the schedule and takes the priority-ordered head. A body whose SHA-256 matches the stored fingerprint short-circuits before extraction.
 
 ## 2. Serving path
 
@@ -161,13 +161,13 @@ flowchart TB
 | Protocol clients | `proxy/clientcache.go`, `protocolclients.go`, `hysteria2.go`, `tuic_dial.go` | Shared QUIC clients per proxy key with refcount, idle timer and shutdown drain. |
 | Bucket | `proxy/bucket.go`, `bucket_live.go`, `pick.go` | Live queue deduped by full URL; hot tail + proven pool; `Subscribe` change notifications; tiered pick policy; admin scopes `hot`/`served`/`checked`/`all`. |
 | Checker | `proxy/checker.go`, `checker_probe.go`, `checkstage.go` | Validation decisions, per-candidate budget, probes (IP, leak, e2e, content, TLS honesty), stage/error counters. |
-| Collector | `proxy/collector.go`, `collect_fetch.go` | Fetch pipeline (direct → via proxy → browser), cooldown/rotation, extractor call, blocking emit, `static_links_file` refresh. |
-| Extractor | `proxy/extract*.go`, `jswrite.go` | Universal IP:port/share-link patterns, `regexp.txt` passes, gates and anchored fast path; `ExtractCached` body-hash memo (64 entries / 50k candidates) in `extract_cache.go`. |
+| Collector | `proxy/collector.go`, `collect_fetch.go`, `source_fingerprint.go` | Fetch pipeline (direct → via proxy → browser), conditional GET, body/candidate-set fingerprints (credentials and protocol options included), pre-extraction body-hash short-circuit, due/backoff scheduling, probe-outage freeze, extractor call, blocking emit, `static_links_file` refresh. |
+| Extractor | `proxy/extract*.go`, `jswrite.go` | Universal IP:port/share-link patterns, `regexp.txt` passes, gates and anchored fast path; `maxExtractCandidates` (20k) bounds one page's unique candidates/matches deterministically; `ownCandidateStrings` detaches candidates from page-body substrings; `fingerprint()` hashes the algorithm version plus patterns so changed extraction invalidates persisted source fingerprints. |
 | Subscription import | `proxy/subscription.go` | Xray/V2Ray JSON, sing-box JSON, Clash JSON/YAML → validated `Candidate`s; used by `Extract` and static files. |
 | Proxy model | `proxy/model*.go` | `Proxy` (atomic health fields), `Candidate`, `ParseProxyLine`, `URL`/`URLLen`/`AppendURL` single renderer, `ProxyMeta` protocol/credential accessors. |
 | Storage | `proxy/store.go`, `store_write.go`, `provenidx.go` | Reads (`LoadSites`, `ReadQueue`, `LoadRegexLines`, tail reader), writes (`SaveSiteList`, `SaveBucketAtomic`, `AppendGood`, debug proxies), single atomic writer `writeFileAtomicTo`; warm-tier sidecar. |
 | Candidate pool | `proxy/pool.go` | Failed candidates with `\t<source>` attribution; rotates at cap; `Batch`/`Good`; async compaction. |
-| Site telemetry | `proxy/sitestats.go` | Per-source yield/fails/cooldown, ordered rotation, bounded tracked URLs. |
+| Site telemetry | `proxy/sitestats.go` | Per-source yield/fails/cooldown, recent-quality window and bands (productive > exploration > low-yield > failing > cooling), fingerprints, extractor fingerprint and next-due schedule, atomic `data/sites.idx` load/save, bounded tracked URLs. |
 | SOCKS5 front | `proxy/socks5_server.go` | RFC 1928 CONNECT server, optional RFC 1929 auth, per-session pin, volume-aware health verdict. |
 | Front auth/ACL | `proxy/frontauth.go` | `proxy_auth` parsing/constant-time compare, Basic header parser, `deny_destinations` parser/matcher, loopback check. |
 | TLS | `proxy/tlsutil.go` | Load cert/key or generate ephemeral self-signed; certificate expiry accessor. |
@@ -183,12 +183,12 @@ flowchart TB
 
 - Collection dedups emitted candidates for 10 minutes (`seenRecently`) and tags each with its source URL.
 - Validated proxies enter the bucket and `good_proxies.last`; `proxy.lst` is rewritten atomically when dirty, together with `proven.idx` (proof of life, latency, source, country, ASN).
-- On restart: `ReadQueue` → seed → `ApplyProvenIndex` restores proof inside two freshness windows (older records are restored unstamped); the old queue is revalidated stale-first while the first collection cycle runs.
-- Startup seeds are paced by `revalidate_seed_rate`; if the candidate channel remains full for one pacing interval they are skipped (`reval_seed_skipped_total`).
+- On restart: `ReadQueue` → seed → `ApplyProvenIndex` restores proof inside two freshness windows (older records are restored unstamped) and promotes still-fresh proofs into the hot tail so `/ready` is true immediately; the old queue is revalidated stale-first while the first collection cycle runs.
+- Startup seeds are paced by `revalidate_seed_rate`; the first collection cycle waits up to 35 s for the seed feeder (`startCollector` barrier) so a cold fresh flood cannot fill `candidate_channel` ahead of revalidation. Seed order prioritizes encrypted protocols with an existing proof (the stable slice's candidates), and a successful revalidation of an existing resident folds the new proof onto it (`okTotal`, latency, slow-check/TLS-honesty evidence) instead of only refreshing `lastCheck`. If the candidate channel remains full for one pacing interval a seed is skipped (`reval_seed_skipped_total`).
 - Proxies leave through failed revalidation (after `demote_after_fails` consecutive failures), serving failure streak (`serve_max_fails`) or capacity eviction (`max_proxies`).
 - Failed candidates go to `candidates.lst` with source attribution; `PoolReprobeLoop` re-emits up to `pool_retry_batch` every `pool_retry_interval` with non-blocking backpressure.
 - `good_proxies.last` rotates atomically to its newest half at `storage.good_file_max_lines`; the startup seed reads only the newest `revalidate_seed_max` lines.
-- A source that keeps failing enters `site_cooldown`; sources that fetch but emit nothing are reported by the stats loop after `collector.site_zero_yield_cycles` fetches (`collector_zero_yield_sources`).
+- A source that keeps failing enters `site_cooldown`; due scheduling skips cooling sources until the cooldown expires (a forced wake still gives one cheap direct attempt, and 304/unchanged is healthy). Changed sources poll at `cycle_sleep`; unchanged ones back off 2x/4x/8x capped at 6h; low-yield proven sources poll 4x rarer. A source with fresh candidates stays in the exploration band while a 2h trial runs (a zero-live burst of 200 candidates after 30m ends it early); a live pass recovers it immediately. While the checker reports `probe_outage`, quality demotion is frozen and the outage span is added back to trial/live/window timestamps on recovery so it is neutral time. `data/sites.idx` holds validators, fingerprints, stats, `NextDue` and the extractor fingerprint (algorithm version + ordered `regexp.txt` lines), saved atomically each cycle via `writeFileAtomicTo` (`tmpPatternSiteStats`). On load, a missing or different extractor fingerprint clears ETag/Last-Modified and body/candidate fingerprints, resets the unchanged streak and makes sources due now while keeping quality/lifetime telemetry, forcing one full re-fetch and re-extract. Sources that fetch but emit nothing are reported by the stats loop after `collector.site_zero_yield_cycles` fetches (`collector_zero_yield_sources`).
 
 ## 6. Admin surface
 
@@ -222,7 +222,7 @@ Scopes: `hot` = what the picker samples, `served` = carried real traffic in the 
 | Loop | File | Interval | Purpose |
 |---|---|---|---|
 | `saveLoop` | `internal/app/loops.go` | `storage.save_interval` (1m) | Atomic `proxy.lst` + `proven.idx` rewrite while dirty |
-| `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates (checks, passes, fresh vs re-probe); watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops, probe outage (15 min of checks with no pass), certificate expiry (warning at 30 days / critical at expiry, one alert per level) |
+| `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates (checks, passes, fresh vs re-probe); watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops, probe outage (15 min of checks with no pass; also freezes source-quality demotion via `SiteRegistry.SetProbeOutage`), certificate expiry (warning at 30 days / critical at expiry, one alert per level) |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Non-blocking re-probe of up to `pool_retry_batch` pool candidates |
 | `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Stale-first revalidation, capped by `revalidate_max_per_pass`; skips recently served |
 | stats recorder | `internal/app/adminapi.go` | 1m | 1440-sample history ring for graphs and WS state |
@@ -345,11 +345,14 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 
 | Key | Default | Description |
 |---|---|---|
+| `sites_file` | `config/sites.txt` | Source list |
+| `regex_file` | `config/regexp.txt` | Extraction regexes |
+| `state_file` | `data/sites.idx` | Per-source validators, fingerprints, extractor fingerprint, recent-quality window and next-due schedule |
 | `fetch_workers` | 10 | Parallel source fetches |
 | `fetch_retries` | 5 | Via-proxy retries on failure |
 | `http_timeout` | 45s | Fetch timeout |
-| `cycle_sleep` | 25m | Delay between cycles |
-| `max_sites_per_cycle` | 60 | Sources per cycle |
+| `cycle_sleep` | 25m | Delay between cycles; base source poll interval |
+| `max_sites_per_cycle` | 60 | Cap on the most urgent due sources per cycle (0 = all due) |
 | `max_candidates_per_site` | 1000 | Cap per source per cycle |
 | `pool_retry_batch` | 1000 | Pool re-probe batch size |
 | `pool_retry_interval` | 3m | Pool re-probe interval |
@@ -414,6 +417,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `data/good_proxies.last` | Accepted-proxy audit (capped, rotated) |
 | `data/proven.idx` | Warm-tier sidecar (key, stamps, latency EMA, source, geo) |
 | `data/candidates.lst` | Failed-candidate pool |
+| `data/sites.idx` | Per-source validators, fingerprints, extractor fingerprint, quality window and next-due schedule |
 | `config/sites.txt` | Source list (admin-editable, reloaded each cycle) |
 | `config/sites.txt.bak` | Previous `sites.txt` version |
 | `config/regexp.txt` | Extraction regexes |

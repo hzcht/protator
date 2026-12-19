@@ -20,10 +20,11 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
 - `proxy/` — engine:
   - queue and serving: `bucket.go`, `bucket_live.go`, `pick.go`, `upstream.go`, `upstream_conn.go`, `upstream_serve.go`, `transport.go`, `sticky.go`, `dial.go`, `socks5_server.go`, `frontauth.go`.
-  - collection: `collector.go`, `collect_fetch.go`, `extract.go`, `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`, `subscription.go`, `sitestats.go`, `browser.go`, `hysteria2.go`, `tuic.go`, `tuic_dial.go`, `shadowsocks.go`, `clientcache.go`, `protocolclients.go`.
+  - collection: `collector.go`, `collect_fetch.go`, `source_fingerprint.go`, `extract.go`, `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`, `subscription.go`, `sitestats.go`, `browser.go`, `hysteria2.go`, `tuic.go`, `tuic_dial.go`, `shadowsocks.go`, `clientcache.go`, `protocolclients.go`.
   - validation: `checker.go`, `checker_probe.go`, `checkstage.go`, `vless_validate.go`, `vless_reality.go`, `vless_build*.go`, `tlsutil.go`.
   - model and persistence: `model.go`, `model_url.go`, `model_parse.go`, `model_candidate.go`, `model_proto.go`, `store.go`, `store_write.go`, `provenidx.go`, `pool.go`, `stats.go`, `config.go`, `config_defaults.go`, `guard.go`, `debugproxies.go`.
 - `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). Home-gate refresh is automatic: `protator-gate-sync.timer` runs 30 s after boot then every 2 min, fetches the loopback stable export (snapshot rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config changed. Do not hand-edit generated files; change `deploy/gate/` or the export source and use `protator-gate-sync --dry-run` to check.
+- `third_party/` — local replaced modules: `hysteria/` (audited `apernet/hysteria` v2.14.0) and `goproxy/` (`elazarl/goproxy` v1.9.4 with the `ConnectHijack` pipelined-bytes patch; see pitfalls).
 - `config/` — `config.toml`, `checkers.toml`, `sites.txt`, `regexp.txt`.
 - `third_party/hysteria/` — vendored `apernet/hysteria` v2.14.0; root `go.mod` replaces the upstream module.
 
@@ -144,6 +145,7 @@ workers = 600
 check_budget = "90s"
 
 [collector]
+state_file = "data/sites.idx"
 cycle_sleep = "25m"
 max_sites_per_cycle = 60
 max_candidates_per_site = 1000
@@ -162,7 +164,17 @@ static_links_file = ""
 | Move pool compaction under `mu` | Checker stalls during fsync | `compactAsync`: snapshot, write without lock, flush delta |
 | Call `log.Fatalf` after bind | Skips queue save/pool flush | Log and keep serving |
 | `/ready` on `Len()` | Reports healthy with no proven proxy | Use `Bucket.ProvenCount` |
-| Dedup/probe by host:port | Credentials/schema variants collapse | Key by `Key()` (full URL including creds) |
+| Dedup/probe by host:port | Credentials/schema variants collapse | Key by `Key()` (full URL including creds); candidate-set fingerprints also use `Candidate.key()` |
+| Fingerprint sources without credentials | UUID/password rotation on one host:port reads as unchanged | Hash `Schema`, `Prefer` and `Candidate.key()`; never host:port alone |
+| Demote sources without probe-outage freeze | A global probe outage drops every source to low-yield | Wire `SetProbeOutage` from `statsLoop`; outage span is shifted out on recovery |
+| Save per-source state outside `writeFileAtomicTo` | Partial `sites.idx` / leaked temp files | Use `writeFileAtomicTo` with `tmpPatternSiteStats`; register state dir in `SweepOrphanTMP` |
+| Cache extracted `Candidate` slices by body hash | Candidate strings are substrings of the page body, so a few entries pin whole up-to-8 MB pages (pprof: ~300 MB live heap) | Compare the stored `BodyHash` before calling `Extract`; never reintroduce a candidate-slice memo |
+| Keep extracted `Candidate`/`Proxy` strings aliasing the page body | A live Proxy's `Host`/credential substring keeps the entire up-to-8 MB source page reachable | `Extract` ends with `ownCandidateStrings` (`Candidate.ownStrings` clones every body-derived string); keep it when adding candidate fields |
+| Extract a page without a candidate/match cap | One huge source produced a ~271 MB candidate slice (heap 363 MB, VmHWM 852 MB, 10m30s cycle) before `max_candidates_per_site` sampled it | Keep `maxExtractCandidates` (20k) and the match limits in `extract`/`findAtQuadTokens`/`extractSpys`; truncation is deterministic and candidate fingerprints cover the kept prefix |
+| Upgrade goproxy without checking the CONNECT hijack patch | v1.9.4/1.9.5 drop the buffered bytes a client pipelines with CONNECT (`ClientHello` lost → tunnel hangs) | Keep `replace github.com/elazarl/goproxy => ./third_party/goproxy`; `case ConnectHijack` must wrap `proxyClient` with `bufferedClientReader`; `TestFrontTunnelsPipelinedConnectPayload` pins it |
+| Fold a dedup validation with only `stampCheck` | A restored one-proof proxy never reaches stable's 2-proof threshold, and fresh slow/TLS evidence is lost | Use `Proxy.applyCheckProof` in `Bucket.addLocked`; it increments `okTotal` and copies latency/slow/honesty; `TestBucketDedupFoldsValidationProof` pins it |
+| Sort/reseed startup seeds after `maxSeeds` cap | Stable-restoring encrypted proven proxies could fall outside the seed budget | `RevalidateSeeded` sorts by `seedPriority` before capping; `TestRevalidateSeededPrioritizesEncryptedProvenSeeds` |
+| Change extractor behavior without invalidating state | Stored fingerprints/validators skip re-extraction of pages after an extractor upgrade | Bump `extractorFingerprintVersion` for built-in extractor changes; `Extractor.fingerprint()` also hashes `regexp.txt`; mismatch on `Load` clears content state and re-dues sources |
 | Unwrap a QUIC stream before returning it | `Read` may return `(n>0, io.EOF)`; `crypto/tls` drops the record | Wrap in `eofDataConn` (TUIC/Hysteria2 do) |
 | Leave forward fronts open on non-loopback | Open proxy abuse | Set `proxy_auth` (and `require_proxy_auth = true`); `deny_destinations` blocks literal private targets |
 | Add a subscription format in collector code | Extractor already routes profile documents | Extend `proxy/subscription.go`; return `ok=false` for unrelated JSON |

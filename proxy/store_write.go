@@ -40,6 +40,9 @@ const (
 	// Good-file rotation (goodWriter.rotateLocked): same atomic-replace rules
 	// as every other writer.
 	tmpPatternGood = ".good-*.tmp"
+	// Source registry state (sitestats.go Save): validators, fingerprints and
+	// poll due times across restarts.
+	tmpPatternSiteStats = ".site-stats-*.tmp"
 )
 
 func writeFileAtomic(path string, data []byte) error {
@@ -95,7 +98,7 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 // files. Safe at startup: no writer has run yet, so every matching file is an
 // orphan by definition.
 func SweepOrphanTMP(dirs ...string) {
-	patterns := []string{tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood, "debug_proxies.txt.tmp*"}
+	patterns := []string{tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood, tmpPatternSiteStats, "debug_proxies.txt.tmp*"}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
 		if dir == "" || dir == "." {

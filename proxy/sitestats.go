@@ -1,7 +1,11 @@
 package proxy
 
 import (
+	"encoding/json"
+	"io"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +40,36 @@ type SiteStat struct {
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"last_modified,omitempty"`
 
+	// Cross-cycle content fingerprints. BodyHash is the SHA-256 of the last
+	// fetched body; CandHash is the order-independent fingerprint of its
+	// extracted candidate sockets. An unchanged page (or a page whose only
+	// edits are timestamps/ads) is skipped before emit instead of feeding the
+	// same candidates to the checker every cycle.
+	BodyHash   string    `json:"body_hash,omitempty"`
+	CandHash   uint64    `json:"cand_hash,omitempty"`
+	CandCount  int       `json:"cand_count,omitempty"`
+	LastChange time.Time `json:"last_change,omitempty"`
+	Unchanged  int64     `json:"unchanged_streak,omitempty"`
+	// NextDue is the earliest time this source should be fetched again. Zero
+	// means "due now"; changed sources stay at the base interval, unchanged
+	// ones back off (2x, 4x, 8x base capped at maxSitePollInterval), and
+	// low-yield proven sources poll lowYieldPollFactor times rarer.
+	NextDue time.Time `json:"next_due,omitempty"`
+
+	// Recent-quality window. WinStart opens a tumbling sourceWindow; the
+	// counters inside it feed recent live yield and dead-ratio scoring.
+	// EmitSince starts a trial when a source emits candidates: a source with
+	// no recent live pass stays in the exploration band until a live pass
+	// clears it, sourceTrialWindow expires, or a large zero-live burst hits
+	// sourceDeadGrace and falls to low-yield. LastLive is the most recent live
+	// pass, kept across windows.
+	WinStart   time.Time `json:"win_start,omitempty"`
+	WinCycles  int       `json:"win_cycles,omitempty"`
+	WinEmitted int       `json:"win_emitted,omitempty"`
+	WinLive    int       `json:"win_live,omitempty"`
+	EmitSince  time.Time `json:"emit_since,omitempty"`
+	LastLive   time.Time `json:"last_live,omitempty"`
+
 	// untracked marks a stat synthesized for one Order call because the
 	// registry is at its cap. Its Priority is already final and it must not be
 	// scored again, nor confused with a tracked entry.
@@ -57,9 +91,40 @@ type SiteRegistry struct {
 	rng   *rand.Rand
 	cycle int64
 	// Cooldown policy, copied from collector.site_max_fails / site_cooldown.
-	failLimit int
-	cooldown  time.Duration
+	failLimit    int
+	cooldown     time.Duration
+	baseInterval time.Duration
+	// clock is overridable in tests; production always uses time.Now.
+	clock func() time.Time
+	// Probe-outage freeze (see SetProbeOutage).
+	probeOutage bool
+	outageAt    time.Time
+	// extractorFingerprint identifies the extractor that produced the stored
+	// content hashes and validators (see Extractor.fingerprint). A mismatch on
+	// Load clears those fields so sources are re-extracted once.
+	extractorFingerprint string
 }
+
+// SetExtractorFingerprint records which extractor version/pattern set owns the
+// persisted content fingerprints. Call before Load.
+func (r *SiteRegistry) SetExtractorFingerprint(fp string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.extractorFingerprint = fp
+}
+
+const (
+	defaultSiteBaseInterval = 25 * time.Minute
+	maxSitePollInterval     = 6 * time.Hour
+	maxUnchangedStreak      = 8
+
+	// Recent-quality scoring windows.
+	sourceWindow       = 6 * time.Hour    // tumbling recent-yield window
+	sourceTrialWindow  = 2 * time.Hour    // emitted candidates get this long to prove live
+	sourceDeadGrace    = 30 * time.Minute // minimum wait before a dead burst demotes
+	sourceDeadBurst    = 200              // zero-live emissions that count as dead evidence
+	lowYieldPollFactor = 4                // low-yield sources are fetched this much rarer
+)
 
 // NewSiteRegistry returns an empty registry using the given cooldown policy.
 func NewSiteRegistry(failLimit int, cooldown time.Duration) *SiteRegistry {
@@ -70,12 +135,80 @@ func NewSiteRegistry(failLimit int, cooldown time.Duration) *SiteRegistry {
 		cooldown = 30 * time.Minute
 	}
 	return &SiteRegistry{
-		stats:     make(map[string]*SiteStat),
-		alive:     make(map[string]int),
-		rng:       rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- selection jitter, not cryptographic
-		failLimit: failLimit,
-		cooldown:  cooldown,
+		stats:        make(map[string]*SiteStat),
+		alive:        make(map[string]int),
+		rng:          rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- selection jitter, not cryptographic
+		failLimit:    failLimit,
+		cooldown:     cooldown,
+		baseInterval: defaultSiteBaseInterval,
+		clock:        time.Now,
 	}
+}
+
+func (r *SiteRegistry) now() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
+
+// SetProbeOutage freezes quality demotion while the checker's probe path is
+// down. A global probe outage makes every source look dead; without the freeze
+// healthy sources would finish their trial and drop to the low-yield band, and
+// the demotion would only reverse when the probe recovers. On recovery the
+// outage span is added back to trial/live/window timestamps so it counts as
+// neutral time.
+func (r *SiteRegistry) SetProbeOutage(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if on == r.probeOutage {
+		return
+	}
+	now := r.now()
+	if on {
+		r.probeOutage = true
+		r.outageAt = now
+		return
+	}
+	r.probeOutage = false
+	if r.outageAt.IsZero() {
+		return
+	}
+	if d := now.Sub(r.outageAt); d > 0 {
+		shift := func(t time.Time) time.Time {
+			if t.IsZero() {
+				return t
+			}
+			if !t.After(r.outageAt) {
+				return t.Add(d) // started before the outage: pause it
+			}
+			return now // started during the outage: effective age zero
+		}
+		for _, s := range r.stats {
+			s.EmitSince = shift(s.EmitSince)
+			s.LastLive = shift(s.LastLive)
+			s.WinStart = shift(s.WinStart)
+		}
+	}
+	r.outageAt = time.Time{}
+}
+
+// SetBaseInterval sets the normal (changed-source) polling interval; unchanged
+// sources back off in multiples of it. A non-positive value keeps the default.
+func (r *SiteRegistry) SetBaseInterval(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if d <= 0 {
+		d = defaultSiteBaseInterval
+	}
+	r.baseInterval = d
+}
+
+func (r *SiteRegistry) intervalLocked() time.Duration {
+	if r.baseInterval <= 0 {
+		return defaultSiteBaseInterval
+	}
+	return r.baseInterval
 }
 
 // Track makes sure every URL of the current source list has a stat entry, so
@@ -109,7 +242,7 @@ func (r *SiteRegistry) Failed(url string) bool {
 	if s.CoolUntil.IsZero() {
 		return false // not cooling: leave the streak alone (limit not yet reached)
 	}
-	if !time.Now().Before(s.CoolUntil) {
+	if !r.now().Before(s.CoolUntil) {
 		s.CoolUntil = time.Time{}
 		// Decay the failure streak with the cooldown. Without this Fails
 		// stays >= failLimit forever after the first cooldown, so the very
@@ -139,20 +272,42 @@ func (r *SiteRegistry) ResetCooldown(url string) bool {
 	cooling := !s.CoolUntil.IsZero()
 	s.CoolUntil = time.Time{}
 	s.Fails = 0
+	s.NextDue = time.Time{} // operator retry-now bypasses backoff/cooldown
 	return cooling
 }
 
-// Record files the outcome of one fetch attempt and maintains the cooldown. It
-// returns true when this failure armed (or re-armed) the cooldown, so the
-// caller can log the transition.
+// Record files the outcome of one fetch attempt and maintains the cooldown.
+// It is the legacy entry point for callers that do not carry content
+// fingerprints; the collector uses RecordFetch.
 func (r *SiteRegistry) Record(url string, ok bool, found, emitted int, note string) bool {
+	return r.RecordFetch(url, ok, found, emitted, true, "", 0, 0, note)
+}
+
+// RecordFetch files the outcome of one fetch attempt, including its content
+// fingerprint and whether the content changed. It returns true when this
+// failure armed (or re-armed) the cooldown, so the caller can log the
+// transition.
+func (r *SiteRegistry) rollWindowLocked(s *SiteStat, now time.Time) {
+	if s.WinStart.IsZero() {
+		s.WinStart = now
+		return
+	}
+	if now.Sub(s.WinStart) >= sourceWindow {
+		s.WinStart = now
+		s.WinCycles = 0
+		s.WinEmitted = 0
+		s.WinLive = 0
+	}
+}
+
+func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.statLocked(url)
 	if s == nil {
 		return false // registry full: no telemetry for this source
 	}
-	now := time.Now()
+	now := r.now()
 	s.Cycles++
 	s.Found = found
 	s.Emitted = emitted
@@ -164,16 +319,220 @@ func (r *SiteRegistry) Record(url string, ok bool, found, emitted int, note stri
 		s.Fails = 0
 		s.CoolUntil = time.Time{}
 		s.LastOK = now
+		r.rollWindowLocked(s, now)
+		s.WinCycles++
+		if bodyHash != "" {
+			s.BodyHash = bodyHash
+			s.CandHash = candHash
+			s.CandCount = candCount
+		}
+		if emitted > 0 {
+			s.WinEmitted += emitted
+			// The first emission opens a trial; once that trial expires the
+			// source stays low-yield (emitting again must not refresh the
+			// clock every cycle) until a live pass clears EmitSince.
+			if s.EmitSince.IsZero() {
+				s.EmitSince = now
+			}
+		}
+		if changed {
+			s.Unchanged = 0
+			s.LastChange = now
+		} else if s.Unchanged < maxUnchangedStreak {
+			s.Unchanged++
+		}
+		s.NextDue = now.Add(r.pollIntervalLocked(s, now))
 		return false
 	}
 	s.OK = false
 	s.Fails++
 	if s.Fails < r.failLimit {
+		s.NextDue = now.Add(r.intervalLocked())
 		return false
 	}
 	armed := !s.CoolUntil.After(now)
 	s.CoolUntil = now.Add(r.cooldown)
+	s.NextDue = s.CoolUntil
 	return armed
+}
+
+// pollIntervalLocked returns how long to wait before the next fetch. A source
+// whose content keeps changing stays at the base interval; an unchanged one
+// backs off 2x, 4x, then 8x, capped at maxSitePollInterval. Low-yield proven
+// sources are fetched lowYieldPollFactor times less often so dead lists stop
+// consuming fetch slots and check budget. Sources with no live proxies back
+// off faster once they have repeated a few times.
+func (r *SiteRegistry) pollIntervalLocked(s *SiteStat, now time.Time) time.Duration {
+	var mult time.Duration
+	switch {
+	case s.Unchanged <= 0:
+		mult = 1
+	case s.Unchanged <= 2:
+		mult = 2
+	case s.Unchanged <= 6:
+		mult = 4
+	default:
+		mult = 8
+	}
+	if s.Unchanged >= 3 && r.alive[s.URL] == 0 {
+		mult = 8
+	}
+	if r.scoreBandLocked(s, now) == bandLowYield {
+		mult *= lowYieldPollFactor
+	}
+	d := r.intervalLocked() * mult
+	if d > maxSitePollInterval {
+		d = maxSitePollInterval
+	}
+	return d
+}
+
+// Due returns the sources that are due at now, most urgent first: never-fetched
+// sources (zero NextDue) lead, then the longest-overdue ones. Input order is
+// preserved for equal due times, so callers pass the registry's priority order
+// and priority still breaks ties. Sources in failure cooldown are skipped until
+// the cooldown expires.
+func (r *SiteRegistry) Due(urls []string, now time.Time) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	type dueItem struct {
+		url string
+		due time.Time
+	}
+	items := make([]dueItem, 0, len(urls))
+	for _, u := range urls {
+		s := r.stats[u]
+		if s == nil {
+			items = append(items, dueItem{url: u})
+			continue
+		}
+		if s.Cooling(now) {
+			continue
+		}
+		if !s.NextDue.IsZero() && now.Before(s.NextDue) {
+			continue
+		}
+		items = append(items, dueItem{url: u, due: s.NextDue})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].due.IsZero() != items[j].due.IsZero() {
+			return items[i].due.IsZero()
+		}
+		if !items[i].due.Equal(items[j].due) {
+			return items[i].due.Before(items[j].due)
+		}
+		return false
+	})
+	out := make([]string, len(items))
+	for i := range items {
+		out[i] = items[i].url
+	}
+	return out
+}
+
+// Prune drops stats for sources no longer present in sites.txt, keeping the
+// registry and the persisted state bounded to the current list.
+func (r *SiteRegistry) Prune(urls []string) {
+	keep := make(map[string]struct{}, len(urls))
+	for _, u := range urls {
+		keep[u] = struct{}{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for u := range r.stats {
+		if _, ok := keep[u]; !ok {
+			delete(r.stats, u)
+		}
+	}
+}
+
+type siteStatsFile struct {
+	Version   int        `json:"version"`
+	Extractor string     `json:"extractor,omitempty"`
+	Sites     []SiteStat `json:"sites"`
+}
+
+// Save writes the registry atomically. Missing parent directories are
+// created; an empty path is a no-op.
+func (r *SiteRegistry) Save(path string) error {
+	if path == "" {
+		return nil
+	}
+	r.mu.Lock()
+	out := make([]SiteStat, 0, len(r.stats))
+	for _, s := range r.stats {
+		cp := *s
+		cp.untracked = false
+		cp.Alive = r.alive[s.URL]
+		out = append(out, cp)
+	}
+	fp := r.extractorFingerprint
+	r.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].URL < out[j].URL })
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- data directory needs owner traversal; Windows ACLs apply
+			return err
+		}
+	}
+	return writeFileAtomicTo(path, tmpPatternSiteStats, func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(siteStatsFile{Version: 2, Extractor: fp, Sites: out})
+	})
+}
+
+// Load reads a previously saved registry. A missing file is not an error; the
+// registry simply starts cold. Entries are capped by maxTrackedSites.
+func (r *SiteRegistry) Load(path string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- path comes from trusted config/data roots
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var f siteStatsFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	invalidate := r.extractorFingerprint != "" && f.Extractor != r.extractorFingerprint
+	for i := range f.Sites {
+		s := f.Sites[i]
+		if s.URL == "" {
+			continue
+		}
+		if _, exists := r.stats[s.URL]; exists {
+			continue
+		}
+		if len(r.stats) >= maxTrackedSites {
+			break
+		}
+		if invalidate {
+			// Extraction behavior changed: the old body/candidate hashes and
+			// validators cannot prove what the new extractor will emit.
+			// Clearing validators forces a full 200, clearing NextDue makes the
+			// source due now, and the quality/telemetry history survives.
+			s.ETag = ""
+			s.LastModified = ""
+			s.BodyHash = ""
+			s.CandHash = 0
+			s.CandCount = 0
+			s.Unchanged = 0
+			s.LastChange = time.Time{}
+			s.NextDue = time.Time{}
+		}
+		s.untracked = false
+		s.Alive = 0
+		if s.Unchanged > maxUnchangedStreak {
+			s.Unchanged = maxUnchangedStreak
+		}
+		cp := s
+		r.stats[s.URL] = &cp
+	}
+	return nil
 }
 
 // UpdateValidators updates the ETag and Last-Modified for a site after a successful fetch.
@@ -232,7 +591,7 @@ func (r *SiteRegistry) ZeroYield(minCycles, sampleLimit int) (count int, sample 
 	if minCycles < 1 {
 		minCycles = 1
 	}
-	now := time.Now()
+	now := r.now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, s := range r.stats {
@@ -249,10 +608,30 @@ func (r *SiteRegistry) ZeroYield(minCycles, sampleLimit int) (count int, sample 
 }
 
 // SetAlive replaces the per-source live counts (from the bucket) and recomputes
-// priorities.
+// priorities. A rise in a source's live count is a live pass: the strongest
+// recovery signal, so it ends the trial immediately, stamps LastLive into the
+// recent window, and pulls an idle backoff schedule back to the base interval.
 func (r *SiteRegistry) SetAlive(counts map[string]int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
+	for url, s := range r.stats {
+		prev := r.alive[url]
+		cur := counts[url]
+		if cur <= prev {
+			continue
+		}
+		r.rollWindowLocked(s, now)
+		s.WinLive += cur - prev
+		s.LastLive = now
+		s.EmitSince = time.Time{}
+		if !s.Cooling(now) {
+			base := r.intervalLocked()
+			if !s.NextDue.IsZero() && s.NextDue.After(now.Add(base)) {
+				s.NextDue = now.Add(base)
+			}
+		}
+	}
 	r.alive = counts
 }
 
@@ -274,44 +653,145 @@ func (r *SiteRegistry) sortLocked(out []SiteStat) {
 	})
 }
 
-// Priority bands. The gaps are far wider than any realistic yield score, so a
-// source can never be promoted out of its band by a single lucky cycle.
+// Priority bands: productive proven > exploration (untried, or a source
+// without a recent live pass while a trial is running) > low-yield proven >
+// failing > cooling. The bands are far wider than any in-band score, so one
+// update can never jump a band.
 const (
-	bandProven     int64 = 1 << 50 // fetched successfully, may still be cooling
-	bandUnproven   int64 = 1 << 40 // never fetched: explore, but after the proven
-	bandFailing    int64 = 0       // fetched and failed: lowest
-	priorityJitter       = 1000    // width of the rotating slice within a band
+	bandCooling    int64 = 0
+	bandFailing    int64 = 1 << 20
+	bandLowYield   int64 = 2 << 20
+	bandUnproven   int64 = 3 << 20
+	bandProductive int64 = 4 << 20
+	bandSpan       int64 = 1 << 20
+	inBandMax            = bandSpan - 1
+	priorityJitter       = 1000 // width of the rotating slice within a band
 )
 
-// scoreLocked is the fetch-order score. Sources that have proven they produce
-// live proxies lead, sources nobody has tried come next, and sources that keep
-// failing sink to the bottom. Within a band, live output dominates (it is the
-// only number that reflects the checker's verdict), then the last yield, then
-// a penalty for repeated failures.
-//
-// epoch is the current cycle. It fixes the jitter for unproven sources:
-// Order and sortLocked used to jitter them differently (a re-rolled rng.Intn
-// in sortLocked, a hash of the cycle in Order), so the admin page showed a
-// fetch order that the collector never used.
-func (r *SiteRegistry) scoreLocked(s *SiteStat, epoch int64) int64 {
+// scoreBandLocked classifies one source from its recent evidence:
+//   - cooling: in failure cooldown (always last);
+//   - failing: last fetch failed;
+//   - productive: proven, with live proxies now or a live pass within
+//     sourceWindow;
+//   - exploration: never fetched, or no recent live pass with a trial still
+//     running (new candidates awaiting validation) or frozen by a probe
+//     outage;
+//   - low-yield: proven with no recent live result and no trial (dead ratio
+//     or zero yield).
+func (r *SiteRegistry) scoreBandLocked(s *SiteStat, now time.Time) int64 {
+	if s.Cooling(now) {
+		return bandCooling
+	}
+	if s.Cycles > 0 && !s.OK {
+		return bandFailing
+	}
 	if s.Cycles == 0 {
-		return unprovenScore(s.URL, epoch)
+		return bandUnproven
 	}
-	yield := int64(8)*int64(r.alive[s.URL]) + int64(s.Emitted) - 4*int64(s.Fails)
-	if s.OK {
-		return bandProven + yield
+	if r.productiveLocked(s, now) {
+		return bandProductive
 	}
-	return bandFailing + yield
+	if r.probeOutage || r.trialLocked(s, now) {
+		return bandUnproven
+	}
+	return bandLowYield
 }
 
-// unprovenScore is the deterministic-per-cycle jitter for sources nobody has
-// fetched, so the whole list is sorted against one stable value instead of a
-// re-rolled one.
-func unprovenScore(url string, epoch int64) int64 {
+func (r *SiteRegistry) productiveLocked(s *SiteStat, now time.Time) bool {
+	if r.alive[s.URL] > 0 {
+		return true
+	}
+	return !s.LastLive.IsZero() && now.Sub(s.LastLive) <= sourceWindow
+}
+
+// trialLocked reports whether fresh candidates still deserve the exploration
+// band. A source that emitted sourceDeadBurst candidates without a single live
+// pass after sourceDeadGrace is dead evidence even before the full trial ends:
+// that is the dead-ratio + fetch-cost guard.
+func (r *SiteRegistry) trialLocked(s *SiteStat, now time.Time) bool {
+	if s.EmitSince.IsZero() {
+		return false
+	}
+	elapsed := now.Sub(s.EmitSince)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	if elapsed >= sourceTrialWindow {
+		return false
+	}
+	if s.WinLive == 0 && s.WinEmitted >= sourceDeadBurst && elapsed >= sourceDeadGrace {
+		return false
+	}
+	return true
+}
+
+func clampInBand(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	if v > inBandMax {
+		return inBandMax
+	}
+	return v
+}
+
+// scoreLocked is the fetch-order score. Recent live yield decides the
+// productive band; low-yield proven sources sink below exploration so dead
+// lists stop taking slots from untried ones; failing and cooling sources sink
+// further. Within a band, live output dominates and emission volume is treated
+// as cost.
+//
+// epoch is the current cycle. It fixes the jitter for exploration sources:
+// Order and sortLocked used to jitter them differently, so the admin page
+// showed a fetch order that the collector never used.
+func (r *SiteRegistry) scoreLocked(s *SiteStat, epoch int64) int64 {
+	if s.Cycles == 0 {
+		return bandUnproven + jitterScore(s.URL, epoch)
+	}
+	now := r.now()
+	switch r.scoreBandLocked(s, now) {
+	case bandProductive:
+		alive := int64(r.alive[s.URL])
+		v := alive*8 + int64(s.WinLive)*4 - int64(s.WinEmitted)/50
+		return bandProductive + clampInBand(v)
+	case bandUnproven:
+		return bandUnproven + jitterScore(s.URL, epoch)
+	case bandLowYield:
+		cost := int64(s.WinCycles)*100 + int64(s.WinEmitted)
+		if cost > inBandMax/2 {
+			cost = inBandMax / 2
+		}
+		return bandLowYield + inBandMax/2 - cost
+	case bandFailing:
+		fails := int64(s.Fails)
+		if fails > inBandMax/2/16 {
+			fails = inBandMax / 2 / 16
+		}
+		return bandFailing + inBandMax/2 - fails*16
+	default: // bandCooling
+		v := int64(inBandMax / 2)
+		if r.cooldown > 0 && !s.CoolUntil.IsZero() {
+			remain := s.CoolUntil.Sub(now)
+			if remain < 0 {
+				remain = 0
+			}
+			if remain > r.cooldown {
+				remain = r.cooldown
+			}
+			v = inBandMax/2 - int64(float64(remain)/float64(r.cooldown)*float64(inBandMax/2))
+		}
+		return bandCooling + clampInBand(v)
+	}
+}
+
+// jitterScore is the deterministic-per-cycle jitter for exploration sources,
+// so the whole list is sorted against one stable value instead of a re-rolled
+// one.
+func jitterScore(url string, epoch int64) int64 {
 	if epoch < 0 {
 		epoch = 0
 	}
-	return bandUnproven + int64((hashStr(url)+uint64(epoch)*2654435761)%priorityJitter)
+	return int64((hashStr(url) + uint64(epoch)*2654435761) % priorityJitter)
 }
 
 // Order returns the current fetch order for the given source list: every URL of
@@ -328,7 +808,7 @@ func (r *SiteRegistry) Order(urls []string) []string {
 			// Registry full and this URL is new. Score it as unproven without
 			// tracking it: dropping it from the fetch order would silently stop
 			// collecting from it entirely.
-			out = append(out, &SiteStat{URL: u, Priority: unprovenScore(u, epoch), untracked: true})
+			out = append(out, &SiteStat{URL: u, Priority: bandUnproven + jitterScore(u, epoch), untracked: true})
 			continue
 		}
 		out = append(out, s)

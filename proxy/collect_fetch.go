@@ -34,6 +34,12 @@ type fetchResult struct {
 	// render, and cool down after site_max_fails — then keep failing from
 	// the cooldown branch until the remote content happened to change.
 	notModified bool
+	// unchanged reports a 200 whose body or candidate-set fingerprint matches
+	// the previous fetch: healthy, but nothing new to emit.
+	unchanged bool
+	bodyHash  string
+	candHash  uint64
+	candCount int
 }
 
 // collectViaAttemptTimeout caps a single via-proxy fetch. Dead/blackholed
@@ -202,7 +208,6 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	if isCaptchaLower(lower) {
 		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body))}
 	}
-	cands := c.ext.ExtractCached(body)
 
 	// Update cached validators on successful fetch (200)
 	newETag := resp.Header.Get("ETag")
@@ -211,13 +216,35 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 		c.stats.UpdateValidators(site, newETag, newLastMod)
 	}
 
-	note := fmt.Sprintf("200 %d bytes %d cands", len(body), len(cands))
-	if len(cands) == 0 {
+	// Same body as last time: skip extraction and candidate cloning entirely.
+	bodyHash := bodyHashBytes(body)
+	if candHash, candCount, ok := c.unchangedBody(site, bodyHash); ok {
+		return fetchResult{
+			note:     fmt.Sprintf("200 %d bytes %d cands (unchanged)", len(body), candCount),
+			bodyHash: bodyHash, candHash: candHash, candCount: candCount,
+			unchanged: true,
+		}
+	}
+	cands := c.ext.Extract(body)
+	candHash := candidateSetHash(cands)
+	candCount := len(cands)
+
+	note := fmt.Sprintf("200 %d bytes %d cands", len(body), candCount)
+	if candCount == 0 {
 		if h := jsHint(lower, len(body)); h != "" {
 			note += " " + h
 		}
 	}
-	return fetchResult{cands: cands, note: note}
+	if c.unchangedContent(site, bodyHash, candHash, candCount) {
+		return fetchResult{
+			cands: cands, note: note + " (unchanged)", bodyHash: bodyHash,
+			candHash: candHash, candCount: candCount, unchanged: true,
+		}
+	}
+	return fetchResult{
+		cands: cands, note: note, bodyHash: bodyHash,
+		candHash: candHash, candCount: candCount,
+	}
 }
 
 // viaProxyUsable reports whether the HTTP fetch path can route through p:
@@ -315,7 +342,6 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	if isCaptchaLower(lowerBody(body)) {
 		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr())}
 	}
-	cands := c.ext.ExtractCached(body)
 
 	// Update cached validators on successful fetch (200)
 	newETag := resp.Header.Get("ETag")
@@ -324,7 +350,30 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 		c.stats.UpdateValidators(site, newETag, newLastMod)
 	}
 
-	return fetchResult{cands: cands, note: fmt.Sprintf("via %s: 200 %d bytes %d cands", p.Addr(), len(body), len(cands))}
+	// Same body as last time: skip extraction and candidate cloning entirely.
+	bodyHash := bodyHashBytes(body)
+	if candHash, candCount, ok := c.unchangedBody(site, bodyHash); ok {
+		return fetchResult{
+			note:     fmt.Sprintf("via %s: 200 %d bytes %d cands (unchanged)", p.Addr(), len(body), candCount),
+			bodyHash: bodyHash, candHash: candHash, candCount: candCount,
+			unchanged: true,
+		}
+	}
+	cands := c.ext.Extract(body)
+	candHash := candidateSetHash(cands)
+	candCount := len(cands)
+
+	note := fmt.Sprintf("via %s: 200 %d bytes %d cands", p.Addr(), len(body), candCount)
+	if c.unchangedContent(site, bodyHash, candHash, candCount) {
+		return fetchResult{
+			cands: cands, note: note + " (unchanged)", bodyHash: bodyHash,
+			candHash: candHash, candCount: candCount, unchanged: true,
+		}
+	}
+	return fetchResult{
+		cands: cands, note: note, bodyHash: bodyHash,
+		candHash: candHash, candCount: candCount,
+	}
 }
 
 // getTransport returns a cached http.Transport for the given proxy.

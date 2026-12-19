@@ -237,6 +237,34 @@ func (p *Proxy) stampCheck(ns int64) {
 	atomic.StoreInt64(&p.lastCheck, ns)
 }
 
+// applyCheckProof folds a freshly validated duplicate onto the resident proxy.
+// A successful validation is another proof of life: okTotal must grow so a
+// restored proxy (one persisted proof) can reach the stable export's two-proof
+// threshold after its first revalidation. The old path only copied lastCheck,
+// which is why a restart left stable empty until the periodic revalidator ran
+// (or an operator forced it). Slow-check and TLS-honesty evidence follow the
+// fresh result; inconclusive honesty (rank 0) leaves prior evidence alone.
+func (p *Proxy) applyCheckProof(fresh *Proxy) {
+	if fresh == nil {
+		return
+	}
+	lc := fresh.lastCheckNanos()
+	if lc == 0 {
+		return
+	}
+	p.stampCheck(lc)
+	if fresh.OKTotal() > 0 {
+		atomic.AddInt64(&p.okTotal, 1)
+	}
+	if l := fresh.Latency(); l > 0 {
+		p.sampleLatency(l)
+	}
+	p.MarkCheckSlow(fresh.CheckIsSlow())
+	if rank := fresh.TLSHonestyRank(); rank != 0 {
+		p.MarkTLSHonesty(rank > 0)
+	}
+}
+
 // MarkCheckFail records one failed revalidation and returns the streak. The
 // revalidation loop demotes the entry only after demote_after_fails strikes:
 // a single failed pass is usually our side of the wire (a throttled test

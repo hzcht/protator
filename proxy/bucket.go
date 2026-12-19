@@ -239,16 +239,14 @@ func (b *Bucket) addLocked(p *Proxy) (added bool, evicted *Proxy) {
 	}
 	key := p.Key()
 	if idx, ok := b.index[key]; ok {
-		// Dedup hit: the caller just re-validated an existing member. Refresh
-		// its validation stamp so it holds the warm tier, but do NOT promote
-		// it into the hot tail: bulk revalidation of a huge queue must not
-		// flood the curated tail with merely-"validated once" proxies — hot
-		// stays reserved for genuine serving proof (MarkServeOK on a real
-		// response) and for newly discovered candidates, which earned their
-		// shot the moment they entered the queue.
-		if lc := p.lastCheckNanos(); lc != 0 {
-			b.proxies[idx].stampCheck(lc)
-		}
+		// Dedup hit: the caller just re-validated an existing member. Fold the
+		// fresh proof onto the resident (including okTotal and check evidence),
+		// but do NOT promote it into the hot tail: bulk revalidation of a huge
+		// queue must not flood the curated tail with merely-"validated once"
+		// proxies — hot stays reserved for genuine serving proof (MarkServeOK on
+		// a real response) and for newly discovered candidates, which earned
+		// their shot the moment they entered the queue.
+		b.proxies[idx].applyCheckProof(p)
 		return false, nil
 	}
 	if len(b.proxies) >= b.max {

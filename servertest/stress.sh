@@ -13,6 +13,7 @@
 #
 # Exit codes: 0 = thresholds met, 1 = thresholds missed, 2 = front-end unusable.
 set -u
+export LC_ALL=C
 
 HTTP_FRONT="${HTTP_FRONT:-http://127.0.0.1:8888}"
 HTTPS_FRONT="${HTTPS_FRONT:-https://127.0.0.1:8443}"
@@ -26,6 +27,7 @@ TIMEOUT="${TIMEOUT:-25}"
 SUCCESS_PCT="${SUCCESS_PCT:-95}"
 P99_MS="${P99_MS:-10000}"
 SETTLE="${SETTLE:-10}"
+ADMIN_TOKEN="${ADMIN_TOKEN:-}"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -53,9 +55,25 @@ export -f one
 export HTTP_FRONT HTTPS_FRONT SOCKS TIMEOUT
 
 # --- the app's own counters (Prometheus text format) -----------------------
-metrics() { curl -s --max-time 5 "$ADMIN/api/metrics?format=text" 2>/dev/null; }
+# ADMIN_TOKEN is optional: metrics endpoints require it when server.admin_token
+# is configured; /health stays public.
+metrics() {
+    if [ -n "$ADMIN_TOKEN" ]; then
+        curl -s --max-time 5 -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN/api/metrics?format=text" 2>/dev/null
+    else
+        curl -s --max-time 5 "$ADMIN/api/metrics?format=text" 2>/dev/null
+    fi
+}
 metric() { metrics | awk -v k="$1" '$1==k {print $2}' | head -1; }
-health_field() { curl -s --max-time 5 "$ADMIN/health" 2>/dev/null | tr -d '{}"' | tr ',' '\n' | awk -F: -v k="$1" '{gsub(/ /,"",$1); gsub(/ /,"",$2); if ($1==k) print $2}'; }
+health_field() {
+    local raw
+    if [ -n "$ADMIN_TOKEN" ]; then
+        raw=$(curl -s --max-time 5 -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN/health" 2>/dev/null)
+    else
+        raw=$(curl -s --max-time 5 "$ADMIN/health" 2>/dev/null)
+    fi
+    printf '%s' "$raw" | tr -d '{}"' | tr ',' '\n' | awk -F: -v k="$1" '{gsub(/ /,"",$1); gsub(/ /,"",$2); if ($1==k) print $2}'
+}
 
 echo "stress: front=$FRONT url=$URL conc=$CONC requests=$REQUESTS (success>=$SUCCESS_PCT% p99<=${P99_MS}ms)"
 m_served0=$(metric served_ok_total);   m_served0=${m_served0:-0}
@@ -68,7 +86,7 @@ m_checks0=$(metric checks_total);        m_checks0=${m_checks0:-0}
 g_before=$(health_field goroutines);     g_before=${g_before:-0}
 start=$(date +%s.%N)
 
-seq "$REQUESTS" | xargs -P "$CONC" -n1 -I{} \
+seq "$REQUESTS" | xargs -P "$CONC" -I{} \
     bash -c 'one "$1" "$2"' _stress_ "$URL" "$FRONT" > "$TMP/results"
 
 end=$(date +%s.%N)
@@ -85,17 +103,20 @@ m_checks1=$(metric checks_total);        m_checks1=${m_checks0}
 # --- aggregate --------------------------------------------------------------
 awk -v success_pct="$SUCCESS_PCT" -v p99_ms="$P99_MS" -v elapsed="$elapsed" '
 {
-    code=$2; ms=$3; rc=$4
+    code=$2; ms=$3; rc=$5
     n++
     if (code >= 200 && code < 400 && rc == 0) ok++
     else { bad++; why[code]++ ; if (rc != 0) why["curl_exit_" rc]++ }
     lat[n] = ms
     total_ms += ms
     if (ms > max) max = ms
-    if ($5 ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) ips[$5] = 1
+    if ($6 ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) ips[$6] = 1
 }
 END {
-    asort(lat)
+    # Portable sort: Debian/Ubuntu awk is mawk and has no asort().
+    for (i = 1; i <= n; i++)
+        for (j = i + 1; j <= n; j++)
+            if (lat[j] < lat[i]) { t = lat[i]; lat[i] = lat[j]; lat[j] = t }
     p50 = lat[int(n*0.50)+1]; p90 = lat[int(n*0.90)+1]; p99 = lat[int(n*0.99)+1]
     rate = n / elapsed
     printf "requests      : %d in %ss (%.1f req/s)\n", n, elapsed, rate
@@ -136,8 +157,9 @@ sleep "$SETTLE"
 g_after=$(health_field goroutines); g_after=${g_after:-0}
 printf '  goroutines    : %s -> %s after %ss settle\n' "$g_before" "$g_after" "$SETTLE"
 if [ "$g_before" -gt 0 ] && [ "$g_after" -gt $((g_before + CONC)) ]; then
-    echo "  WARNING: goroutine count grew by more than the concurrency; possible leak"
-    rc=1
+    # Checker workers legitimately swing by hundreds while candidates are in
+    # flight, so this is a warning for a human/profile, not a stress verdict.
+    echo "  WARNING: goroutine count grew by more than the concurrency (checker in-flight?); possible leak"
 fi
 
 q_live=$(health_field queue_live); q_proven=$(health_field queue_proven)

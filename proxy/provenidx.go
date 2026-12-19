@@ -194,6 +194,11 @@ func ApplyProvenIndex(b *Bucket, idx map[string]provenRecord, now time.Time, fre
 			aging++
 			continue
 		}
+		// A restored fresh proof belongs in the hot tail just like a proof
+		// stamped in this process: /ready (ProvenCount) and the picker's
+		// preferred tail would otherwise start empty and report a dead pool
+		// after every warm restart.
+		b.Promote(p)
 		restored++
 	}
 	return restored, aging, discarded

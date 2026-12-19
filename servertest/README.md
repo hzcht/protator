@@ -34,6 +34,15 @@ running").
 
 `curl` is the only dependency (ships with Windows 10+ and every Linux).
 
+### Load test (`stress.sh`)
+
+`servertest/stress.sh` hammers one front with concurrent requests and reports
+success rate, latency percentiles, distinct exit IPs and the app's own counter
+deltas (`FRONT=http|https|socks5`, `REQUESTS`, `CONC`, `URL`, `SUCCESS_PCT`,
+`P99_MS`). Set `ADMIN_TOKEN` to the configured `server.admin_token` so the
+metrics/health counter deltas work (`/health` is public, `/api/metrics` is
+token-gated); the percentiles use a portable awk sort (mawk has no `asort`).
+
 ### Two curl flags that are easy to get wrong
 
 - **HTTPS proxy**: `-k` only relaxes verification of the *target*. The proxy's

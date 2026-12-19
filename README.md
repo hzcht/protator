@@ -37,7 +37,7 @@ For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, 
 Open `http://127.0.0.1:9090/` (or `https://` on the same port; set `server.admin_token` to require a token, except `/health` and `/ready`).
 
 - **Live proxies** — scopes `hot` (curated proving tail), `served` (carried client traffic recently), `checked` (validated recently), `all` (whole queue). Filter by `?country=US&asn=AS12345`; download `text`, `csv` or `jsonl`; retest selected rows or drop one from the queue.
-- **Sources** — per-source yield, live count, failures and cooldown from `sites.txt`; reset cooldown or delete sources.
+- **Sources** — per-source yield, live count, failures, next-due schedule and cooldown from `sites.txt`; reset cooldown or delete sources.
 - **24h history** — one sample per minute: queue sizes and request/check/dial-failure rates.
 - **sites.txt** — edit sources in place (validated, normalized, atomic write with `.bak`, reloaded next cycle).
 - **Logs** — tail of the rotating `collector`/`checker`/`serve`/`system` logs.
@@ -58,7 +58,7 @@ Sources can also be client-config subscription documents: Xray/V2Ray JSON (singl
 
 ## How it works
 
-1. **Collect** — `sites.txt` URLs are fetched directly, retried through live proxies, then via headless browser if `use_browser` is enabled. Extraction uses universal IP:port/share-link patterns, `regexp.txt`, spys XOR decoding, `document.write` reconstruction and subscription parsing. Sources are ordered by telemetry and capped per site/cycle.
+1. **Collect** — `sites.txt` URLs are fetched directly, retried through live proxies, then via headless browser if `use_browser` is enabled. Extraction uses universal IP:port/share-link patterns, `regexp.txt`, spys XOR decoding, `document.write` reconstruction and subscription parsing; a page is deterministically bounded to 20k unique candidates before per-site sampling. Startup seeds queue before the first collector cycle (bounded barrier) so a cold fresh cycle cannot starve revalidation. Each source is scheduled by due time and recent quality: an unchanged body (matching SHA-256 or 304) is detected before extraction and skipped before emit, as is a changed body with the same candidate-set fingerprint (credentials included); unchanged sources back off (2x/4x/8x base, capped 6h); low-yield/dead sources rank behind exploration and poll 4x rarer; per-source validators, fingerprints, recent-quality window, next-due state and the extractor fingerprint persist atomically in `data/sites.idx` (a changed extractor invalidates stored content fingerprints and validators). `max_sites_per_cycle` caps the most urgent due sources per cycle; a forced wake (`Collect now`) bypasses the schedule.
 2. **Validate** — bogon check, one TCP pre-dial per candidate (skipped for UDP `hy2`/`tuic`), protocol-specific tunnel, self-IP anonymity race across `self_ip_urls`, leak/e2e checks, content tests from `checkers.toml`, optional exit-honesty TLS probe, GeoIP lookup. `check_budget` bounds the whole candidate.
 3. **Queue** — live proxies are kept in memory and in `data/proxy.lst` (atomic save each minute when dirty; warm-tier proof in `data/proven.idx`). Revalidation runs every 15 minutes, stale-first. Failed candidates go to `data/candidates.lst` with source attribution and are re-probed periodically.
 4. **Serve** — picker prefers the `hot` tail, then the proven pool, then the whole queue; within a tier: proof freshness, consecutive failures, latency EMA, in-flight load. Transport opens a fresh chain per request, supervises the first response byte and fails over with replayed early bytes on CONNECT.
@@ -75,6 +75,7 @@ Sources can also be client-config subscription documents: Xray/V2Ray JSON (singl
 | `data/proven.idx` | Warm-tier sidecar (proof of life, latency, source, geo). |
 | `data/good_proxies.last` | Audit of accepted proxies, capped at `storage.good_file_max_lines`. |
 | `data/candidates.lst` | Failed-candidate pool with source suffix. |
+| `data/sites.idx` | Per-source validators, content fingerprints, extractor fingerprint, recent-quality window and next-due schedule (atomic save each cycle; missing starts cold). |
 | `data/debug_proxies.txt` | Last N freshly validated proxies. |
 | `data/logs/` | Rotating `collector`, `checker`, `serve`, `system` logs. |
 | `data/GeoIP2-City.mmdb` | Optional MaxMind database for country/ASN lookup. |

@@ -95,7 +95,7 @@ func TestRevalidateSeededIsRateLimited(t *testing.T) {
 	// 100 seeds at 1000/sec must take at least ~90ms, not return instantly.
 	// (An instant return is the flood this guards against.)
 	start := time.Now()
-	go RevalidateSeeded(context.Background(), cands, snap, 1000, 0)
+	go RevalidateSeeded(context.Background(), cands, snap, 1000, 0, nil)
 	for i := 0; i < n; i++ {
 		<-cands
 	}
@@ -118,7 +118,7 @@ func TestRevalidateSeededSkipsWhenChannelFull(t *testing.T) {
 	before := Stats.RevalSeedSkipped.Load()
 	done := make(chan struct{})
 	go func() {
-		RevalidateSeeded(context.Background(), cands, snap, 1000, 0)
+		RevalidateSeeded(context.Background(), cands, snap, 1000, 0, nil)
 		close(done)
 	}()
 	select {
@@ -139,14 +139,68 @@ func TestRevalidateSeededDefaultRate(t *testing.T) {
 	snap := []*Proxy{{Schema: "http", Host: "10.2.2.2", Port: 80}}
 	cands := make(chan Candidate, 1)
 	done := make(chan struct{})
-	go func() {
-		RevalidateSeeded(context.Background(), cands, snap, 0, 0)
-		close(done)
-	}()
+	go RevalidateSeeded(context.Background(), cands, snap, 0, 0, done)
 	select {
 	case <-cands:
 	case <-time.After(2 * time.Second):
 		t.Fatal("default rate did not feed the seed")
 	}
 	<-done
+}
+
+// The startup barrier is only useful if done closes after the last seed has
+// been offered (and even when the channel is full and seeds are skipped).
+func TestRevalidateSeededClosesDone(t *testing.T) {
+	snap := []*Proxy{
+		{Schema: "http", Host: "10.3.3.1", Port: 3128},
+		{Schema: "http", Host: "10.3.3.2", Port: 3128},
+		{Schema: "http", Host: "10.3.3.3", Port: 3128},
+	}
+	cands := make(chan Candidate, len(snap))
+	done := make(chan struct{})
+	go RevalidateSeeded(context.Background(), cands, snap, 1000, 0, done)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("done was not closed after seeding")
+	}
+	if len(cands) != len(snap) {
+		t.Fatalf("queued %d seeds, want %d", len(cands), len(snap))
+	}
+}
+
+func TestRevalidateSeededPrioritizesEncryptedProvenSeeds(t *testing.T) {
+	http := &Proxy{Schema: "http", Host: "10.5.0.1", Port: 8080}
+	http.MarkAlive(time.Millisecond)
+	provenSS := &Proxy{Schema: "ss", Host: "10.5.0.2", Port: 8388}
+	provenSS.SetSS("aes-256-gcm", "secret")
+	provenSS.MarkAlive(time.Millisecond)
+	plainSS := &Proxy{Schema: "ss", Host: "10.5.0.3", Port: 8388}
+	plainSS.SetSS("aes-256-gcm", "secret")
+	snap := []*Proxy{http, plainSS, provenSS}
+	cands := make(chan Candidate, len(snap))
+	done := make(chan struct{})
+	go RevalidateSeeded(context.Background(), cands, snap, 1000, 0, done)
+	<-done
+	first, second := <-cands, <-cands
+	if first.Host != "10.5.0.2" {
+		t.Fatalf("first seed = %s:%d, want encrypted+proven 10.5.0.2:8388", first.Host, first.Port)
+	}
+	if second.Host != "10.5.0.3" {
+		t.Fatalf("second seed = %s:%d, want encrypted 10.5.0.3:8388", second.Host, second.Port)
+	}
+}
+
+func TestRevalidateSeededClosesDoneOnCancel(t *testing.T) {
+	snap := []*Proxy{{Schema: "http", Host: "10.4.4.1", Port: 3128}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cands := make(chan Candidate, len(snap))
+	done := make(chan struct{})
+	go RevalidateSeeded(ctx, cands, snap, 1000, 0, done)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("done was not closed after context cancellation")
+	}
 }

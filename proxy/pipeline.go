@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -149,6 +150,30 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 	return nil
 }
 
+// seedPriority orders startup seeds: encrypted protocols (the only ones the
+// stable export can use) with an existing proof come first so one fresh
+// validation reaches the two-proof threshold immediately.
+func seedPriority(p *Proxy) int {
+	if p == nil {
+		return 0
+	}
+	encrypted := false
+	switch p.Schema {
+	case "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
+		encrypted = true
+	}
+	switch {
+	case encrypted && p.OKTotal() > 0:
+		return 3
+	case encrypted:
+		return 2
+	case p.OKTotal() > 0:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // RevalidateSeeded feeds the seeded proxies into the validation pipeline once,
 // at a controlled rate and up to a cap. Dumping all 65k seeds into the channel
 // at once floods the checker: the fresh candidates from the collector and the
@@ -162,8 +187,17 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 // candidates are the only way the pool grows, while a queue seed missed here
 // is picked up by the next periodic pass. Skips are counted in
 // reval_seed_skipped_total instead of being silent.
-func RevalidateSeeded(ctx context.Context, candidates chan<- Candidate, snap []*Proxy, rate, maxSeeds int) {
+//
+// done, when non-nil, is closed after the feeder returns (including on panic
+// or context cancellation). The service uses it as a startup barrier so the
+// collector cannot fill candidate_channel with fresh floods before the seed
+// batch is queued, which used to leave stable without fresh proofs and the
+// home gate fail-closed for ~20 minutes after a restart.
+func RevalidateSeeded(ctx context.Context, candidates chan<- Candidate, snap []*Proxy, rate, maxSeeds int, done chan<- struct{}) {
 	defer RecoverPanic("revalidate: seeds")
+	if done != nil {
+		defer close(done)
+	}
 	if rate <= 0 {
 		rate = 200 // seeds per second
 	}
@@ -181,6 +215,14 @@ func RevalidateSeeded(ctx context.Context, candidates chan<- Candidate, snap []*
 		// exists to prevent.
 		maxSeeds = 5000
 	}
+	// Revalidate the entries that can restore the curated stable slice first:
+	// encrypted, previously-proven proxies lead, then other encrypted ones,
+	// then the rest. The fresh collector cycle is held behind the startup
+	// barrier, so these seed validations are what bring /ready and the home
+	// gate back after a restart.
+	sort.SliceStable(snap, func(i, j int) bool {
+		return seedPriority(snap[i]) > seedPriority(snap[j])
+	})
 	if len(snap) > maxSeeds {
 		snap = snap[:maxSeeds]
 	}

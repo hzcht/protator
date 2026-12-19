@@ -256,6 +256,13 @@ tls_probe_host = "api.ipify.org:443"
 [collector]
 sites_file = "config/sites.txt"
 regex_file = "config/regexp.txt"
+# Per-source state persisted across restarts: ETag/Last-Modified validators,
+# body and candidate-set fingerprints, extractor fingerprint (algorithm version
+# + regexp.txt hash; a mismatch clears content state and re-due sources),
+# unchanged streak, recent-quality window and next-due poll time. Saved
+# atomically each cycle; a missing file starts cold. Omit/empty uses the
+# default below.
+state_file = "data/sites.idx"
 fetch_workers = 10
 # Number of retry attempts through random live proxies when a direct fetch
 # fails or returns a captcha/challenge page.
@@ -265,8 +272,8 @@ page_timeout = "30s"
 use_browser = false
 browser_headless = true
 cycle_sleep = "25m"
-# Failing sites are reduced to cheap direct attempts for this long
-# after this many consecutive failures.
+# Failing sources are skipped while in this cooldown after site_max_fails
+# consecutive failures; a forced wake still gives them one cheap direct try.
 site_cooldown = "30m"
 site_max_fails = 3
 # A source fetched at least this many times that has emitted zero candidates
@@ -276,8 +283,9 @@ site_max_fails = 3
 # /api/sources.
 site_zero_yield_cycles = 3
 # Cap on the persisted candidate pool. The checker churns a few candidates per
-# second, so a pool much larger than this is dead weight: new candidates get
-# dropped once it is full. 200k is ~10x the checker's hourly throughput.
+# second, so a pool much larger than this is dead weight: once full, the oldest
+# entry is evicted to make room for each new one. 200k is ~10x the checker's
+# hourly throughput.
 max_candidates = 200000
 # Persisted-candidate re-probing: every pool_retry_interval the pool
 # re-emits up to pool_retry_batch candidates (oldest first) for another pass.
@@ -295,7 +303,9 @@ pool_retry_interval = "3m"
 # Cap candidates emitted per site per cycle (0 = no cap). Huge auto-generated
 # lists (100k+) otherwise monopolize the pipeline and starve fresh sites; a
 # uniform sample keeps every source's share fair. The pool retry loop re-visits
-# the rest, so nothing is permanently lost.
+# the rest, so nothing is permanently lost. The extractor first bounds a page
+# to 20k unique candidates in document order (maxExtractCandidates), so
+# extraction memory/CPU stays bounded before this sampler runs.
 #
 # 1000, not 5000: measured 2026-11, the checker moved ~19k candidates/hour
 # (5.4/s, latency-bound), so even 60 sites x 1000 = up to 60k per cycle is
@@ -304,18 +314,16 @@ pool_retry_interval = "3m"
 # minutes. The cap bounds one site's share, it does NOT make a cycle fit the
 # pipeline; that needs the emit counters (collector_emit_*) to be read first.
 max_candidates_per_site = 1000
-# Cap how many sites are fetched per cycle (0 = all of sites.txt). The
-# collector walks sites in priority order: sources that recently produced live
-# proxies first, then ones it has never fetched, then failing ones on their
-# cooldown. A cap therefore spends the cycle's bandwidth on the sites most
-# likely to yield, and the untouched tail is reached on the following cycles
-# (the order rotates, so nothing starves). Raise it to widen the search, lower
-# it to keep a cycle short.
+# Cap how many sites are fetched per cycle (0 = all of sites.txt). Sources are
+# scheduled per source: base interval cycle_sleep, unchanged backoff up to 6h,
+# low-yield/dead sources 4x rarer. The due list is walked most urgent first
+# (never-fetched, then longest overdue), so a cap spends the cycle on due
+# sources and nothing starves. Forced wakes (admin Collect now / empty-queue
+# watchdog) bypass the schedule and fetch the priority-ordered head.
 #
 # With 232 sources and some pages taking 30s+ (retries, challenges), an
-# uncapped cycle runs longer than cycle_sleep and never completes — so the
-# priority order never gets a full pass and the tail is never reached. 60
-# keeps a cycle inside one interval while still covering the productive head.
+# uncapped cycle runs longer than cycle_sleep and never completes; 60 keeps a
+# cycle inside one interval while still covering the due sources.
 max_sites_per_cycle = 60
 # Optional local file of share links or a subscription profile document
 # (Xray JSON / sing-box JSON / Clash YAML), re-read every cycle with source

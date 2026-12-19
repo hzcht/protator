@@ -17,7 +17,7 @@ func extractSpys(text string, emit func(Candidate) bool) {
 	if !containsFoldASCII(text, "document.write") {
 		return
 	}
-	writes := reSpysWrite.FindAllStringSubmatchIndex(text, -1)
+	writes := reSpysWrite.FindAllStringSubmatchIndex(text, maxExtractCandidates)
 	if len(writes) == 0 {
 		return
 	}
@@ -30,7 +30,7 @@ func extractSpys(text string, emit func(Candidate) bool) {
 		if !validHost(host) {
 			continue
 		}
-		terms := reSpysTerm.FindAllStringSubmatch(text[m[4]:m[5]], -1)
+		terms := reSpysTerm.FindAllStringSubmatch(text[m[4]:m[5]], maxExtractCandidates)
 		if len(terms) == 0 {
 			continue
 		}
@@ -58,18 +58,20 @@ func extractSpys(text string, emit func(Candidate) bool) {
 		if !ok {
 			continue
 		}
-		emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])})
+		if !emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])}) {
+			return
+		}
 	}
 }
 
 // collectSpysVars gathers name=value assignments from page script blocks.
 func collectSpysVars(text string) map[string]string {
 	raw := make(map[string]string, 64)
-	for _, sm := range reSpysScript.FindAllStringSubmatch(text, -1) {
+	for _, sm := range reSpysScript.FindAllStringSubmatch(text, maxExtractCandidates) {
 		if len(sm) != 2 {
 			continue
 		}
-		for _, am := range reSpysAssign.FindAllStringSubmatch(sm[1], -1) {
+		for _, am := range reSpysAssign.FindAllStringSubmatch(sm[1], maxExtractCandidates) {
 			if len(am) != 3 {
 				continue
 			}

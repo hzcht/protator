@@ -106,8 +106,16 @@ Passes are derived from the pattern source at startup, never hardcoded:
   whole extraction 241 → ~130 ms, ~105 ms after share-link/spys/dot
   pre-gates, ~81 ms after splitting `#33`/`#44` and the `#51` gate (min of
   runs, `-cpu=1`; junk page ~1.0 ms). Remaining cost is `#20` (~26 ms) and
-  `#52` (~13 ms) on the full-body pass. An unchanged body takes
-  `ExtractCached`: SHA-256 + copy of the parsed result (~1 ms, 1 alloc).
+  `#52` (~13 ms) on the full-body pass. An unchanged body is detected by its
+  stored SHA-256 in the collector before `Extract` runs, so repeat fetches
+  pay only the hash; a changed body runs the full extraction. Extraction is
+  bounded: `maxExtractCandidates` (20k) limits unique candidates and match
+  slices per page deterministically (first N in document order), so an 8 MB
+  generated list cannot allocate hundreds of MB before the collector samples
+  `max_candidates_per_site`. The candidate-set fingerprint covers the kept
+  prefix; `BodyHash` still covers the full body. The extractor fingerprint
+  (algorithm version + `regexp.txt` lines) persisted in `data/sites.idx`
+  invalidates stored fingerprints/validators when either changes.
 
 Restrictions pinned by tests:
 

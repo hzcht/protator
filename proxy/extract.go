@@ -1,11 +1,33 @@
 package proxy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"regexp"
 	"strings"
 )
+
+// extractorFingerprintVersion identifies the built-in extractor algorithm.
+// Bump it whenever extraction behavior changes outside regexp.txt (new
+// universal pattern, decoder, gating rule) so persisted source fingerprints
+// are invalidated on the next start.
+const extractorFingerprintVersion = 1
+
+// extractorFingerprint hashes the algorithm version and the ordered regexp.txt
+// pattern set. Collector state persists it: when regexp.txt or the extractor
+// changes, stale body/candidate hashes and conditional-GET validators are
+// cleared so sources are re-fetched and re-extracted once.
+func extractorFingerprint(regexLines []string) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "protator-extractor-v%d\n", extractorFingerprintVersion)
+	for _, line := range regexLines {
+		_, _ = h.Write([]byte(line))
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 // ipv4RE matches a single IPv4 octet (0-255). Building block of the universal
 // patterns below; keep it minimal since every use is wrapped in \b / full-string
@@ -130,6 +152,15 @@ type sitePass struct {
 	literal string
 }
 
+// maxExtractCandidates bounds the unique candidates collected from one page
+// inside Extractor. A hostile or generated 8 MB list can contain hundreds of
+// thousands of unique tokens; without a bound the candidate slice alone was
+// observed at ~271 MB (VmHWM 852 MB) and the collector only applies
+// max_candidates_per_site after extraction returns. The first N unique
+// candidates in document order are kept deterministically, so a repeated
+// unchanged body still produces the same candidate-set fingerprint.
+const maxExtractCandidates = 20_000
+
 // Extractor pulls host:port candidates out of scraped page bodies using the
 // universal patterns above plus the per-site patterns from regexp.txt.
 type Extractor struct {
@@ -142,13 +173,22 @@ type Extractor struct {
 	// TestExtractGatesNeverDropMatches).
 	passes []sitePass
 
-	// cache is the ExtractCached memo (zero-value usable, extract_cache.go).
-	cache extractCache
+	// fp identifies the compiled pattern set + algorithm version; persisted by
+	// SiteRegistry to invalidate source fingerprints when extraction changes.
+	fp string
+}
+
+// fingerprint returns the extractor identity written to the source state.
+func (e *Extractor) fingerprint() string {
+	if e == nil {
+		return ""
+	}
+	return e.fp
 }
 
 // NewExtractor compiles the extra regexes from regexp.txt.
 func NewExtractor(regexLines []string) (*Extractor, error) {
-	e := &Extractor{}
+	e := &Extractor{fp: extractorFingerprint(regexLines)}
 	for _, line := range regexLines {
 		re, err := regexp.Compile(line)
 		if err != nil {
@@ -181,13 +221,24 @@ func (e *Extractor) Extract(body []byte) []Candidate {
 	// structurally rather than by regex over their JSON/YAML text; a body that
 	// is not a recognised profile falls through to the ordinary extractor.
 	if cands, ok := ParseSubscription(body); ok {
-		return mergeCandidates(nil, cands)
+		return ownCandidateStrings(mergeCandidates(nil, cands))
 	}
 	out := e.extract(decodeJSWrites(string(body)))
 	if decoded := tryBase64Text(body); decoded != "" {
 		out = mergeCandidates(out, e.extract(decodeJSWrites(decoded)))
 	}
-	return out
+	return ownCandidateStrings(out)
+}
+
+// ownCandidateStrings detaches every extracted candidate from the page-body
+// text whose slices those strings are: a learned source page can be up to 8MB,
+// and a single live Proxy holding a substring would keep the entire body
+// reachable for as long as it stays in the queue.
+func ownCandidateStrings(cands []Candidate) []Candidate {
+	for i := range cands {
+		cands[i] = cands[i].ownStrings()
+	}
+	return cands
 }
 
 // mergeCandidates appends src to dst, skipping duplicates. An entry that only
@@ -211,23 +262,30 @@ func mergeCandidates(dst, src []Candidate) []Candidate {
 }
 
 // extract runs the universal and per-site patterns over one text body and
-// returns the candidates it found, in order of first appearance.
+// returns the candidates it found, in order of first appearance, capped at
+// maxExtractCandidates unique candidates. emit returns false once the cap is
+// reached so every pass can stop without materializing the rest of a huge
+// page; when truncated, Extract's returned candidate set (and therefore its
+// candidate-set fingerprint) covers the kept prefix, while BodyHash covers the
+// full body.
 func (e *Extractor) extract(text string) []Candidate {
 	index := make(map[string]int) // candidate key -> position in result
-	var out []Candidate
+	out := make([]Candidate, 0, 64)
 
 	emit := func(c Candidate) bool {
+		if len(out) >= maxExtractCandidates {
+			return false
+		}
 		key := c.key()
 		if i, ok := index[key]; ok {
 			if out[i].Schema == "" && c.Schema != "" {
 				out[i].Schema = c.Schema
-				return true
 			}
-			return false
+			return true
 		}
 		index[key] = len(out)
 		out = append(out, c)
-		return true
+		return len(out) < maxExtractCandidates
 	}
 
 	// 0) Share links (trojan://, vless://, ss://, hy2://, hysteria2://, tuic://),
@@ -257,9 +315,11 @@ func (e *Extractor) extract(text string) []Candidate {
 			if !containsFoldASCII(text, sp.scheme) {
 				continue
 			}
-			for _, loc := range sp.re.FindAllStringIndex(text, -1) {
+			for _, loc := range sp.re.FindAllStringIndex(text, maxExtractCandidates) {
 				if c, ok := sp.parse(text[loc[0]:loc[1]]); ok {
-					emit(c)
+					if !emit(c) {
+						return out
+					}
 				}
 				blank(loc[0], loc[1])
 			}
@@ -294,7 +354,7 @@ func (e *Extractor) extract(text string) []Candidate {
 	recheck := false // the 0b passes blanked text after the pre-scan
 	if ipv4 && hasAtDigit(text) {
 		if hasAnySchemeToken(text) {
-			for _, m := range reSchemeCredV4.FindAllStringSubmatchIndex(text, -1) {
+			for _, m := range reSchemeCredV4.FindAllStringSubmatchIndex(text, maxExtractCandidates) {
 				if len(m) != 10 {
 					continue
 				}
@@ -312,7 +372,9 @@ func (e *Extractor) extract(text string) []Candidate {
 				if strings.Contains(userinfo, ":") && (schema == "http" || schema == "https" || schema == "socks5") {
 					auth = userinfo
 				}
-				emit(Candidate{Host: text[m[6]:m[7]], Port: port, Schema: schema, ProxyAuth: auth})
+				if !emit(Candidate{Host: text[m[6]:m[7]], Port: port, Schema: schema, ProxyAuth: auth}) {
+					return out
+				}
 				blank(m[0], m[1])
 			}
 			if dirty {
@@ -321,7 +383,7 @@ func (e *Extractor) extract(text string) []Candidate {
 				recheck = true
 			}
 		}
-		for _, m := range reBareCredV4.FindAllStringSubmatchIndex(text, -1) {
+		for _, m := range reBareCredV4.FindAllStringSubmatchIndex(text, maxExtractCandidates) {
 			if len(m) != 8 {
 				continue
 			}
@@ -340,7 +402,9 @@ func (e *Extractor) extract(text string) []Candidate {
 			if !ok {
 				continue
 			}
-			emit(Candidate{Host: text[m[4]:m[5]], Port: port, ProxyAuth: userinfo})
+			if !emit(Candidate{Host: text[m[4]:m[5]], Port: port, ProxyAuth: userinfo}) {
+				return out
+			}
 			blank(m[0], m[1])
 		}
 		if dirty {
@@ -377,7 +441,7 @@ func (e *Extractor) extract(text string) []Candidate {
 	// scheme token and a quad, so both gates must hold. An empty "://"
 	// without a scheme token cannot match (extract_gate.go).
 	if ipv4 && hasAnySchemeToken(text) {
-		for _, m := range reSchemeV4.FindAllStringSubmatch(text, -1) {
+		for _, m := range reSchemeV4.FindAllStringSubmatch(text, maxExtractCandidates) {
 			if len(m) != 4 {
 				continue
 			}
@@ -385,7 +449,9 @@ func (e *Extractor) extract(text string) []Candidate {
 			if !ok {
 				continue
 			}
-			emit(Candidate{Host: m[2], Port: port, Schema: normScheme(m[1])})
+			if !emit(Candidate{Host: m[2], Port: port, Schema: normScheme(m[1])}) {
+				return out
+			}
 		}
 	}
 	// 2) bare ip:port — use indices to reject partial IP matches (e.g. 29.30.31.3 from 29.30.31.32)
@@ -416,18 +482,22 @@ func (e *Extractor) extract(text string) []Candidate {
 			if !ok {
 				continue
 			}
-			emit(Candidate{Host: host, Port: port})
+			if !emit(Candidate{Host: host, Port: port}) {
+				return out
+			}
 			// "…:8080:user:pass": keep the anonymous candidate (its creds may
 			// be stale/junk) and add the credentialed one; two keys, two
 			// checks, one of them can win.
 			if auth, ok := credentialColumnAfter(text, m[5]); ok {
-				emit(Candidate{Host: host, Port: port, ProxyAuth: auth})
+				if !emit(Candidate{Host: host, Port: port, ProxyAuth: auth}) {
+					return out
+				}
 			}
 		}
 	}
 	// 3) [ipv6]:port — every match starts with "["
 	if strings.Contains(text, "[") {
-		for _, m := range reBareV6.FindAllStringSubmatch(text, -1) {
+		for _, m := range reBareV6.FindAllStringSubmatch(text, maxExtractCandidates) {
 			if len(m) != 3 {
 				continue
 			}
@@ -439,13 +509,18 @@ func (e *Extractor) extract(text string) []Candidate {
 			if !ok {
 				continue
 			}
-			emit(Candidate{Host: host, Port: port})
+			if !emit(Candidate{Host: host, Port: port}) {
+				return out
+			}
 		}
 	}
 	// 3b) spys.one-style JS-obfuscated ports (computed, no browser needed).
 	// reSpysWrite starts with the IPv4 group, so it needs the same quad.
 	if ipv4 {
 		extractSpys(text, emit)
+		if len(out) >= maxExtractCandidates {
+			return out
+		}
 	}
 
 	// 4) site-specific patterns from regexp.txt. Each one is a full pass over
@@ -490,7 +565,9 @@ func (e *Extractor) extract(text string) []Candidate {
 				if !ok {
 					continue
 				}
-				emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])})
+				if !emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])}) {
+					return out
+				}
 			case len(m) == 4: // one group: an IP with the port in surrounding text
 				host := text[m[2]:m[3]]
 				if !looksLikeIP(host) || !validHost(host) {
@@ -500,7 +577,9 @@ func (e *Extractor) extract(text string) []Candidate {
 				if !ok {
 					continue
 				}
-				emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])})
+				if !emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])}) {
+					return out
+				}
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -136,6 +137,73 @@ func TestCycleFetchesConfiguredWindow(t *testing.T) {
 	}
 	if len(seen) != total {
 		t.Fatalf("covered %d of %d sites in %d cycles", len(seen), total, cycles)
+	}
+}
+
+func TestCollectorRunSchedulesAndWakeForces(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("192.0.2.20:8080\n"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	sites := filepath.Join(dir, "sites.txt")
+	if err := os.WriteFile(sites, []byte(srv.URL+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	cfg.Collector.SitesFile = sites
+	cfg.Collector.StateFile = filepath.Join(dir, "sites.idx")
+	cfg.Collector.CycleSleep = Duration{10 * time.Millisecond}
+	cfg.Collector.HTTPTimeout = Duration{5 * time.Second}
+	cfg.Collector.SiteMaxFails = 3
+	cfg.Collector.SiteCooldown = Duration{time.Minute}
+	cfg.Collector.FetchWorkers = 1
+	col, err := NewCollector(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the source fetched once, then not due for an hour; the loop's
+	// 10ms sleep must not re-fetch it, while a wake forces an emergency pass.
+	col.stats.SetBaseInterval(time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan Candidate, 8)
+	wake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		col.Run(ctx, out, wake)
+	}()
+
+	waitHits := func(want int64) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for hits.Load() < want {
+			if time.Now().After(deadline) {
+				t.Fatalf("server hits = %d, want %d", hits.Load(), want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitHits(1)
+	time.Sleep(120 * time.Millisecond)
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("not-due source was re-fetched: hits = %d, want 1", got)
+	}
+	wake <- struct{}{}
+	waitHits(2)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+	if _, err := os.Stat(cfg.Collector.StateFile); err != nil {
+		t.Fatalf("state file not saved: %v", err)
 	}
 }
 

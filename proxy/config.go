@@ -252,8 +252,13 @@ type CheckerConfig struct {
 
 // CollectorConfig controls proxy list collection.
 type CollectorConfig struct {
-	SitesFile    string   `toml:"sites_file"`
-	RegexFile    string   `toml:"regex_file"`
+	SitesFile string `toml:"sites_file"`
+	RegexFile string `toml:"regex_file"`
+	// StateFile persists per-source telemetry, ETag/Last-Modified validators,
+	// content fingerprints and next-due times across restarts (atomic save each
+	// cycle). Empty gets the default data/sites.idx in fillDefaults; the
+	// constructor's save path treats an empty path as disabled for tests.
+	StateFile    string   `toml:"state_file"`
 	FetchWorkers int      `toml:"fetch_workers"`
 	FetchRetries int      `toml:"fetch_retries"`
 	HTTPTimeout  Duration `toml:"http_timeout"`

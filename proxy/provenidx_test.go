@@ -62,6 +62,9 @@ func TestProvenIndexRoundTripRestoresWarmTier(t *testing.T) {
 	if !b.IsProven(warm) {
 		t.Fatal("restored entry does not count as proven")
 	}
+	if b.ProvenCount() != 1 || b.HotLen() != 1 {
+		t.Fatalf("restored fresh proof not promoted: proven=%d hot=%d", b.ProvenCount(), b.HotLen())
+	}
 	if got := warm.Source(); got != "https://list.example/page1" {
 		t.Errorf("source = %q, want the persisted one", got)
 	}

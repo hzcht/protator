@@ -192,10 +192,16 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			switch verdict, silent, silentChecks := probe.observe(checksDelta, passDelta); verdict {
 			case probeOutage:
 				proxy.Stats.ProbeOutages.Add(1)
+				if collector != nil {
+					collector.Stats().SetProbeOutage(true)
+				}
 				alertf(notifier, "probe_outage", "critical",
 					"checker: CRITICAL no check passed in %d+ minutes (%d checks started) - the probe path (DNS, egress, check_url) is more likely broken than every candidate",
 					silent, silentChecks)
 			case probeRecovered:
+				if collector != nil {
+					collector.Stats().SetProbeOutage(false)
+				}
 				alertf(notifier, "probe_recovered", "info",
 					"checker: first pass after %d minutes of silence (%d checks) - probe path is answering again",
 					silent, silentChecks)
