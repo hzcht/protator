@@ -269,11 +269,17 @@ func TestConfigFromDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.Listen != "0.0.0.0:8888" {
+	if cfg.Server.Listen != "127.0.0.1:8888" {
 		t.Fatalf("listen = %q", cfg.Server.Listen)
 	}
-	if cfg.Server.ListenHTTPS != "0.0.0.0:8443" {
+	if cfg.Server.ListenHTTPS != "127.0.0.1:8443" {
 		t.Fatalf("listen_https = %q", cfg.Server.ListenHTTPS)
+	}
+	if !cfg.Server.RequireProxyAuth {
+		t.Fatal("shipped config must keep server.require_proxy_auth enabled")
+	}
+	if cfg.Socks5.Enabled && cfg.Socks5.Listen != "127.0.0.1:1080" {
+		t.Fatalf("socks5 listen = %q", cfg.Socks5.Listen)
 	}
 	if len(cfg.Checker.SelfIPURLs) == 0 {
 		t.Fatal("no self_ip_urls")

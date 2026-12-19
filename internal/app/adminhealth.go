@@ -19,18 +19,16 @@ import (
 // cannot: a collector that crashed, a revalidation pass that never runs and a
 // queue that is empty of *proven* proxies are all invisible in a length.
 func (a *admin) healthView(tls bool) map[string]interface{} {
-	m := map[string]interface{}{
-		"uptime_seconds":  int(time.Since(a.started).Seconds()),
-		"version":         protatorVersion,
-		"queue_live":      a.bucket.Len(),
-		"queue_hot":       a.bucket.HotLen(),
-		"queue_proven":    a.bucket.ProvenCount(),
-		"pool_candidates": a.pool.Len(),
-		"tls":             tls,
-		"certificate":     a.certView(),
-		"ws_clients":      a.ws.count(),
-		"goroutines":      runtime.NumGoroutine(),
-	}
+	m := versionFields()
+	m["uptime_seconds"] = int(time.Since(a.started).Seconds())
+	m["queue_live"] = a.bucket.Len()
+	m["queue_hot"] = a.bucket.HotLen()
+	m["queue_proven"] = a.bucket.ProvenCount()
+	m["pool_candidates"] = a.pool.Len()
+	m["tls"] = tls
+	m["certificate"] = a.certView()
+	m["ws_clients"] = a.ws.count()
+	m["goroutines"] = runtime.NumGoroutine()
 	if a.candidates != nil {
 		m["candidate_channel"] = map[string]interface{}{
 			"len": len(a.candidates), "cap": cap(a.candidates),

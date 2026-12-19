@@ -242,6 +242,13 @@ type Registry struct {
 	CheckTLSHonest       atomic.Int64 // the exit presented a chain that verified
 	CheckTLSForged       atomic.Int64 // the exit presented a chain that did not
 	CheckTLSInconclusive atomic.Int64 // timeout/reset/missing target: no verdict
+	// Why an inconclusive probe stayed inconclusive. The total alone (42% of
+	// probes on the 2026-12-20 soak) cannot say whether the tunnel never
+	// opened or the handshake stalled; these split it without changing the
+	// verdict.
+	CheckTLSDialFail      atomic.Int64 // the probe could not open a tunnel through the exit
+	CheckTLSTimeout       atomic.Int64 // the TLS handshake ran out of budget
+	CheckTLSHandshakeFail atomic.Int64 // other handshake failure: reset, EOF, bad record
 
 	// Collector.
 	CollectorCycles             atomic.Int64
@@ -416,6 +423,9 @@ func (r *Registry) Reset() {
 	r.CheckTLSHonest.Store(0)
 	r.CheckTLSForged.Store(0)
 	r.CheckTLSInconclusive.Store(0)
+	r.CheckTLSDialFail.Store(0)
+	r.CheckTLSTimeout.Store(0)
+	r.CheckTLSHandshakeFail.Store(0)
 	r.CollectorCycles.Store(0)
 	r.CollectorSitesOK.Store(0)
 	r.CollectorSitesFailed.Store(0)
@@ -521,6 +531,9 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"check_tls_honest_total":                r.CheckTLSHonest.Load(),
 		"check_tls_forged_total":                r.CheckTLSForged.Load(),
 		"check_tls_inconclusive_total":          r.CheckTLSInconclusive.Load(),
+		"check_tls_inconclusive_dial_total":     r.CheckTLSDialFail.Load(),
+		"check_tls_inconclusive_timeout_total":  r.CheckTLSTimeout.Load(),
+		"check_tls_handshake_failed_total":      r.CheckTLSHandshakeFail.Load(),
 		"check_duration_le_1s_total":            r.CheckDurLE1.Load(),
 		"check_duration_le_5s_total":            r.CheckDurLE5.Load(),
 		"check_duration_le_15s_total":           r.CheckDurLE15.Load(),

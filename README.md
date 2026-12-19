@@ -12,19 +12,20 @@ go run -tags with_utls ./main -config config/config.toml
 - `-tags with_utls` enables VLESS Vision (`xtls-rprx-vision`); plain VLESS/REALITY builds without it.
 - `-debug` enables per-site/per-candidate/per-dial log lines (also `main\start.ps1 -Debug`).
 - `-check` validates config and required files without starting listeners.
+- `-version` prints `X.Y.Z (commit, date[, dirty])`; `/health` exposes the same identity as `version`, `commit`, `build_date`, `dirty`.
 - Startup prints `all listeners ready: http=... https=... socks5=... (queue=N)`.
 
 ## Listeners (defaults)
 
 | Protocol | Address | Notes |
 |---|---|---|
-| HTTP | `0.0.0.0:8888` | Plain HTTP and HTTPS via CONNECT |
-| HTTPS | `0.0.0.0:8443` | TLS front; self-signed cert generated at startup unless `tls_cert_file`/`tls_key_file` are set |
-| SOCKS5 | `0.0.0.0:1080` | RFC 1928 CONNECT; optional RFC 1929 auth |
+| HTTP | `127.0.0.1:8888` | Plain HTTP and HTTPS via CONNECT |
+| HTTPS | `127.0.0.1:8443` | TLS front; self-signed cert generated at startup unless `tls_cert_file`/`tls_key_file` are set |
+| SOCKS5 | `127.0.0.1:1080` | RFC 1928 CONNECT; optional RFC 1929 auth |
 | Admin | `127.0.0.1:9090` | UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; one port for HTTP and HTTPS |
 | List service | `127.0.0.1:8899` | `[export]` read-only list endpoint: `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1` |
 
-`server.proxy_auth = ["user:pass"]` enables HTTP Basic auth (`Proxy-Authorization`) on HTTP/HTTPS/CONNECT and RFC 1929 on SOCKS5. With no auth, the daemon warns when any forward front binds a non-loopback address; `server.require_proxy_auth = true` makes that a startup error. `server.deny_destinations` (default private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
+All forward fronts default to loopback, and the shipped `config/config.toml` sets `server.require_proxy_auth = true`, so an unauthenticated non-loopback bind is a startup error. To serve other hosts, bind `0.0.0.0` explicitly and set `server.proxy_auth = ["user:pass"]`, which enables HTTP Basic auth (`Proxy-Authorization`) on HTTP/HTTPS/CONNECT and RFC 1929 on SOCKS5. With no auth, the daemon only warns when a forward front binds a non-loopback address. `server.deny_destinations` (default private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
 
 For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2`, `tuic`.
 

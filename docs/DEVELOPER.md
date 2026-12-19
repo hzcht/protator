@@ -137,7 +137,7 @@ pick_probes = 8
 pick_serve_window = "90s"
 pick_fresh_window = "20m"
 proxy_auth = []
-require_proxy_auth = false
+require_proxy_auth = true
 deny_destinations = ["10.0.0.0/8", "127.0.0.0/8", "192.168.0.0/16", "::1/128", "fc00::/7"]
 
 [checker]
@@ -236,20 +236,80 @@ The client sends nothing; bucket changes are coalesced to at most one delta per 
 
 ## Release checklist
 
-```powershell
-gofumpt -l main internal proxy util   # empty
-go build ./...
-go vet ./...
-go test ./... -count=1
-go test -tags with_utls ./... -count=1
-go test -tags with_utls -race ./... -count=1   # on go-srv or WSL
-golangci-lint run
-gosec ./main/... ./internal/... ./proxy/... ./util/...
-govulncheck ./...
-go mod verify
-```
+A release is a git tag `vX.Y.Z` that points at a commit where the tag, the
+binary and the changelog agree. The `release` job in `.github/workflows/ci.yml`
+checks that agreement and builds the artifacts; everything below is the
+human part that the job cannot decide.
 
-Bump `protatorVersion` in `internal/app/proxy.go` when tagging; tag `vX.Y.Z` and push tags.
+### Before tagging (entry criteria)
+
+All must hold on the exact commit being tagged:
+
+1. **Gates green on that commit**: `test-race`, `quality` and `build-windows`
+   in CI, plus the local commands:
+
+   ```powershell
+   gofumpt -l main internal proxy util   # empty
+   go build ./...
+   go vet ./...
+   go test ./... -count=1
+   go test -tags with_utls ./... -count=1
+   go test -tags with_utls -race ./... -count=1   # on go-srv or WSL
+   golangci-lint run
+   gosec ./main/... ./internal/... ./proxy/... ./util/...
+   govulncheck ./...
+   go mod verify
+   ```
+
+2. **Soak by blast radius**: a change to `collector`, `checker`, `serve` or
+   `storage` needs a 24-hour soak of the release candidate on `go-srv`:
+   `/ready` 200, `stable=12`, `probe_outages_total` flat, heap/RSS plateau,
+   `collector_sites_unchanged_total` and `collector_sites_skipped_not_due_total`
+   rising, zero `pool_write_failures_total`. Other changes need only the smoke
+   pair from item 4.
+3. **Ledger**: no open P0/P1 in `problems.md`; open P2 items are acceptable and
+   are named in the release notes.
+4. **Smoke on the candidate binary**: `servertest/check.sh` with no FAIL and one
+   round of `servertest/stress.sh` PASS (all three fronts).
+5. **Docs**: every user-visible change is under `[Unreleased]` in
+   `CHANGELOG.md`, each release section has at most one `### Type` subsection
+   per type (CI fails duplicates), and
+   `./bin/protator -check -config config/config.toml` passes.
+
+### Cutting the release
+
+1. Bump `protatorVersion` in `internal/app/version.go` to `X.Y.Z`.
+2. Replace `## [Unreleased]` with `## [X.Y.Z] - YYYY-MM-DD` and leave a fresh
+   empty `## [Unreleased]` with the standard subsection headings.
+3. Commit `chore(release): vX.Y.Z`, then tag and push:
+
+   ```powershell
+   git tag -a vX.Y.Z -m "protator vX.Y.Z"
+   git push github master --follow-tags
+   ```
+
+   (`origin` is unreachable; `github` is the canonical remote.)
+4. Watch the tag pipeline: the `release` job compares the tag with
+   `protatorVersion`, requires the matching CHANGELOG section, builds
+   `linux/amd64` and `windows/amd64` with `-tags with_utls`, publishes
+   `SHA256SUMS` and creates the GitHub release from the CHANGELOG section.
+
+### Release candidates and hotfixes
+
+- Pre-release soak builds are tagged `vX.Y.Z-rc.N` (same gates; `protatorVersion`
+  carries the suffix while testing and drops it for the final tag of the same
+  code). A failed soak gets a fix and `rc.N+1`, never a moved tag.
+- A hotfix is the next patch tag from `master`: minimal fix, full gate set,
+  smoke pair. The 24-hour soak is waived only when the change touches neither
+  `collector`, `checker`, `serve` nor `storage`, and the reason goes into the
+  tag annotation.
+- Never move or delete a pushed tag; a bad release becomes the next patch.
+
+Build identity: `protator -version` prints `X.Y.Z (commit, date[, dirty])` from
+the VCS metadata Go embeds at build time, and `/health` exposes `version`,
+`commit`, `build_date`, `dirty`. `deploy/deploy.sh` refuses a dirty tree unless
+`ALLOW_DIRTY=1` and fails when the installed binary does not report HEAD, so a
+deployed binary can be matched to a tag from the soak log or `/health` alone.
 
 ## Useful commands
 

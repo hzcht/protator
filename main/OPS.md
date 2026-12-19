@@ -6,13 +6,13 @@ Protator собирает открытые списки прокси, прове
 
 | Порт по умолчанию | Назначение |
 |---|---|
-| `0.0.0.0:8888` | HTTP forward-прокси (обычные HTTP-запросы и CONNECT для HTTPS) |
-| `0.0.0.0:8443` | HTTPS forward-прокси (TLS); самоподписанный сертификат создаётся при старте, если не заданы `tls_cert_file`/`tls_key_file` |
-| `0.0.0.0:1080` | SOCKS5 (CONNECT) |
+| `127.0.0.1:8888` | HTTP forward-прокси (обычные HTTP-запросы и CONNECT для HTTPS) |
+| `127.0.0.1:8443` | HTTPS forward-прокси (TLS); самоподписанный сертификат создаётся при старте, если не заданы `tls_cert_file`/`tls_key_file` |
+| `127.0.0.1:1080` | SOCKS5 (CONNECT) |
 | `127.0.0.1:9090` | Админка: UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; один порт отвечает и по HTTP, и по HTTPS |
 | `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1`; `format=singbox` требует `stable=1` |
 
-Forward-фронты по умолчанию открыты. При запуске без `server.proxy_auth` на non-loopback адресе в лог пишется предупреждение; `server.require_proxy_auth = true` превращает такую конфигурацию в ошибку запуска.
+Forward-фронты по умолчанию слушают только loopback, а в поставляемом `config/config.toml` включён `server.require_proxy_auth = true`: неаутентифицированный listener на non-loopback адресе — ошибка запуска. Чтобы отдать прокси другим хостам, явно пропишите `listen = "0.0.0.0:..."` и задайте `server.proxy_auth`. Без `proxy_auth` non-loopback bind в лог пишет предупреждение.
 
 - `server.proxy_auth = ["user:pass"]` — HTTP Basic (`Proxy-Authorization`) для HTTP/HTTPS/CONNECT и RFC 1929 для SOCKS5.
 - `server.deny_destinations` — запрет целей по literal IP/CIDR и `localhost` (по умолчанию private/bogon; явный пустой список `[]` отключает ACL). Отказы видны в `destination_denied_total`, ошибки авторизации — в `front_auth_failures_total`.
@@ -105,7 +105,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 | `GET /api/logs?category=...` | хвост логов `collector`/`checker`/`serve`/`system` |
 | `GET /api/config` | действующий конфиг (секреты скрыты) |
 | `GET /api/sources` | телеметрия источников |
-| `GET /api/proxies?scope=hot\|served\|checked\|all&format=txt\|csv\|jsonl` | выборка прокси, фильтры `country`, `asn` |
+| `GET /api/proxies?scope=hot\|served\|checked\|all&format=text\|csv\|jsonl` | выборка прокси, фильтры `country`, `asn` |
 | `POST /api/proxies/revalidate` | перепроверить выбранные прокси |
 | `POST /api/proxies/drop` | удалить выбранные из очереди |
 | `GET/POST/DELETE /api/sites` | чтение/правка/удаление источников |

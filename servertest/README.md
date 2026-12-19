@@ -41,7 +41,9 @@ success rate, latency percentiles, distinct exit IPs and the app's own counter
 deltas (`FRONT=http|https|socks5`, `REQUESTS`, `CONC`, `URL`, `SUCCESS_PCT`,
 `P99_MS`). Set `ADMIN_TOKEN` to the configured `server.admin_token` so the
 metrics/health counter deltas work (`/health` is public, `/api/metrics` is
-token-gated); the percentiles use a portable awk sort (mawk has no `asort`).
+token-gated); set `PROXY_AUTH` to a configured `server.proxy_auth` entry
+(`user:pass`) when front auth is on, so curl sends `--proxy-user` on all three
+fronts. The percentiles use a portable awk sort (mawk has no `asort`).
 
 ### Two curl flags that are easy to get wrong
 

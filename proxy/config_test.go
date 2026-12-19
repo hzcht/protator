@@ -32,6 +32,41 @@ func TestExportDefaults(t *testing.T) {
 	}
 }
 
+// Forward fronts default to loopback: a minimal config must never become an
+// open relay on every interface. Exposing one is an explicit decision, and
+// require_proxy_auth turns an unauthenticated non-loopback bind into an error.
+func TestDefaultFrontListenersLoopback(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	for name, addr := range map[string]string{
+		"server.listen":       c.Server.Listen,
+		"server.listen_https": c.Server.ListenHTTPS,
+		"socks5.listen":       c.Socks5.Listen,
+	} {
+		if !ListenAddrLoopback(addr) {
+			t.Errorf("%s default %q is not loopback", name, addr)
+		}
+	}
+
+	open := Config{
+		Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}},
+		Server:  ServerConfig{Listen: "0.0.0.0:8888", ListenHTTPS: "0.0.0.0:8443", RequireProxyAuth: true},
+		Socks5:  Socks5Config{Enabled: true, Listen: "0.0.0.0:1080"},
+	}
+	if err := open.fillDefaults(); err == nil {
+		t.Fatal("require_proxy_auth accepted an unauthenticated non-loopback front")
+	}
+	open.Server.ProxyAuth = []string{"user:pass"}
+	if err := open.fillDefaults(); err != nil {
+		t.Fatalf("require_proxy_auth rejected an authenticated non-loopback front: %v", err)
+	}
+	if open.Server.Listen != "0.0.0.0:8888" || open.Socks5.Listen != "0.0.0.0:1080" {
+		t.Fatalf("explicit listen addresses were overwritten: %q / %q", open.Server.Listen, open.Socks5.Listen)
+	}
+}
+
 // The webhook is opt-in, but its knobs must be usable as soon as a URL is
 // set. A bad URL fails loudly (and without echoing the token it may carry).
 func TestAlertsDefaultsAndValidation(t *testing.T) {

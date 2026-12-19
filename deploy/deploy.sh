@@ -11,8 +11,24 @@ set -euo pipefail
 REPO=${REPO:-/opt/proj}
 UNIT=${UNIT:-protator}
 CONFIG=${CONFIG:-config/config.toml}
+# A deploy must be reproducible from a commit: a dirty tree builds an
+# unreproducible binary that still reports the same version. Override only
+# for a deliberate ad-hoc test.
+ALLOW_DIRTY=${ALLOW_DIRTY:-0}
 
 cd "$REPO"
+if [ -d .git ] && [ -n "$(git status --porcelain)" ]; then
+  if [ "$ALLOW_DIRTY" != "1" ]; then
+    echo "deploy: refusing to build from a dirty tree at $(git rev-parse --short HEAD); commit first or set ALLOW_DIRTY=1" >&2
+    git status --short >&2
+    exit 1
+  fi
+  echo "deploy: WARNING building from a dirty tree (ALLOW_DIRTY=1)" >&2
+fi
+head_commit=""
+if [ -d .git ]; then
+  head_commit=$(git rev-parse --short=7 HEAD)
+fi
 mkdir -p bin
 tmp="bin/.protator.$$"
 trap 'rm -f "$tmp"' EXIT
@@ -21,6 +37,20 @@ chmod 0755 "$tmp"
 mv -f "$tmp" bin/protator
 trap - EXIT
 echo "deploy: built $REPO/bin/protator"
+
+# Prove what was installed: -version prints "X.Y.Z (commit, date[, dirty])"
+# from the VCS metadata Go embeds at build time.
+installed=$(./bin/protator -version 2>&1 | tail -n 1)
+echo "deploy: installed $installed"
+if [ -n "$head_commit" ]; then
+  case "$installed" in
+    *"($head_commit"*) ;;
+    *)
+      echo "deploy: installed binary does not report HEAD $head_commit" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # Validate the installed config before touching a running service.
 if ./bin/protator -check -config "$CONFIG" >/dev/null 2>&1; then

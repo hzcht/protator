@@ -198,7 +198,7 @@ flowchart TB
 |---|---|
 | `GET /` | Admin UI: Live proxies, Sources, 24h history, sites.txt, Logs |
 | `GET /static/admin.css`, `/static/admin.js` | Embedded assets (no live data) |
-| `GET /health` | Counters, loop heartbeats, gauges, admin TLS certificate state |
+| `GET /health` | Build identity (`version`, `commit`, `build_date`, `dirty`), counters, loop heartbeats, gauges, admin TLS certificate state |
 | `GET /ready` | 200 while proven proxies exist (`Bucket.ProvenCount`), else 503 |
 | `GET /api/sources` | Per-source telemetry |
 | `GET /api/proxies?scope=hot\|served\|checked\|all` | Rows; `format=text\|csv\|jsonl`, `country`, `asn` filters |
@@ -291,9 +291,9 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 
 | Key | Default | Description |
 |---|---|---|
-| `listen` / `listen_https` | `0.0.0.0:8888` / `0.0.0.0:8443` | HTTP/HTTPS forward listeners |
+| `listen` / `listen_https` | `127.0.0.1:8888` / `127.0.0.1:8443` | HTTP/HTTPS forward listeners |
 | `proxy_auth` | `[]` | `user:pass` entries for all forward fronts (HTTP Basic / SOCKS5 RFC 1929) |
-| `require_proxy_auth` | false | Refuse non-loopback open forward listener |
+| `require_proxy_auth` | true | Refuse non-loopback open forward listener |
 | `deny_destinations` | private/bogon CIDRs | Literal-IP/`localhost` target ACL; explicit `[]` disables |
 | `max_proxies` | 2,000,000 | Live queue cap |
 | `serve_retries` | 3 | Failover attempts |
@@ -317,7 +317,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | true | Enable SOCKS5 front |
-| `listen` | `0.0.0.0:1080` | SOCKS5 listener |
+| `listen` | `127.0.0.1:1080` | SOCKS5 listener |
 | `dial_timeout` | 120s | Tunnel dial budget |
 | `idle_timeout` | 5m | Idle relay deadline |
 
@@ -329,7 +329,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `channel_size` | 10,000 | Candidate channel buffer |
 | `self_ip_urls` | 2 services | Exit-IP probe endpoints |
 | `tests_file` | `config/checkers.toml` | Content test templates |
-| `tcp_timeout` | 34s | TCP pre-dial timeout (one per candidate; skipped for hy2/tuic) |
+| `tcp_timeout` | 8s | TCP pre-dial timeout (one per candidate; skipped for hy2/tuic) |
 | `connect_timeout` | 30s | Proxy/TLS connect timeout |
 | `response_timeout` | 60s | HTTP response timeout |
 | `total_timeout` | 60s | Per-attempt ceiling |
@@ -354,7 +354,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `cycle_sleep` | 25m | Delay between cycles; base source poll interval |
 | `max_sites_per_cycle` | 60 | Cap on the most urgent due sources per cycle (0 = all due) |
 | `max_candidates_per_site` | 1000 | Cap per source per cycle |
-| `pool_retry_batch` | 1000 | Pool re-probe batch size |
+| `pool_retry_batch` | 250 | Pool re-probe batch size |
 | `pool_retry_interval` | 3m | Pool re-probe interval |
 | `site_zero_yield_cycles` | 3 | Fetches before a zero-yield source is reported |
 | `use_browser` | false | Playwright fallback |
@@ -372,6 +372,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `debug_proxies_file` | `data/debug_proxies.txt` | Last validated proxies |
 | `save_interval` | 1m | Queue save interval |
 | `revalidate_interval` | 15m | Revalidation interval |
+| `revalidate_workers` | 200 | Parallel revalidation workers |
 | `revalidate_fresh_servers` | 15m | Skip recently served |
 | `revalidate_max_per_pass` | 30000 | Revalidation pass budget |
 | `demote_after_fails` | 2 | Consecutive failed revalidations before removal |

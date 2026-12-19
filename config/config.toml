@@ -1,11 +1,13 @@
 # Transit proxy collector — main configuration.
 
 [server]
-# Local HTTP forward proxy (also serves HTTPS/CONNECT).
-listen = "0.0.0.0:8888"
+# Local HTTP forward proxy (also serves HTTPS/CONNECT). Loopback by default:
+# to serve other hosts, bind 0.0.0.0, set proxy_auth and keep
+# require_proxy_auth = true (an open non-loopback bind is a startup error).
+listen = "127.0.0.1:8888"
 # HTTPS (TLS) forward proxy — separate port, self-signed cert auto-generated
 # unless tls_cert_file + tls_key_file are set.
-listen_https = "0.0.0.0:8443"
+listen_https = "127.0.0.1:8443"
 tls_cert_file = ""
 tls_key_file = ""
 # 0 disables a read/write/idle timeout on the client side (net/http semantics).
@@ -20,9 +22,10 @@ verbose = false
 # Forward-front access control. proxy_auth lists "user:pass" entries accepted
 # by the HTTP, HTTPS/CONNECT and SOCKS5 fronts (HTTP Basic Proxy-Authorization,
 # RFC 1929 on SOCKS5). Empty keeps the fronts open; require_proxy_auth makes a
-# non-loopback open listener a startup error instead of a warning.
+# non-loopback open listener a startup error instead of a warning, so it stays
+# true here and a loopback front starts without credentials.
 proxy_auth = []
-require_proxy_auth = false
+require_proxy_auth = true
 # Tunnel targets clients may not reach: literal IPs/CIDRs (localhost names are
 # refused too, IPv4-mapped addresses are unmapped before matching). Hostnames
 # are resolved by the exit proxy, not here, so they are not matched. An explicit
@@ -173,7 +176,7 @@ admin_rate_per_minute = 60
 [socks5]
 # Local SOCKS5 front-end; tunnels to a random live proxy.
 enabled = true
-listen = "0.0.0.0:1080"
+listen = "127.0.0.1:1080"
 dial_timeout = "120s"
 idle_timeout = "5m"
 
@@ -198,10 +201,13 @@ channel_size = 10000
 connect_timeout = "30s"
 # Fast TCP pre-dial before the expensive HTTP checks (rejects dead hosts).
 # It runs ONCE per candidate, not once per protocol: the socket is the same
-# whichever protocol turns out to be right. Measured 2026-11: 3.25 dials per
-# check before that, 1.77s per dial, and zero SYN timeouts — so this is a
-# ceiling, not the bottleneck.
-tcp_timeout = "34s"
+# whichever protocol turns out to be right. Measured 2026-12-20 soak (73 min,
+# 653 sources): 65,024 pre-dials spent 1.23M dial-seconds (avg 19 s each),
+# 34,833 timed out (53.6%) and 41,296 of 55,099 failed checks (75%) died at
+# this stage — an earlier "zero SYN timeouts" reading was from a smaller,
+# healthier source list. 8s keeps every reachable exit (a live SYN completes
+# in well under a second) while freeing ~200 of 600 worker slots.
+tcp_timeout = "8s"
 tls_handshake_timeout = "30s"
 response_timeout = "60s"
 # Per-ATTEMPT ceiling: one protocol attempt may spend this much. Kept at 60s
@@ -298,7 +304,10 @@ max_candidates = 200000
 # 10000/10000 and the collector's fresh finds waited behind re-probes.
 # Re-tune against the live check_duration_* buckets after the check_budget
 # change: they, not a request-count estimate, say what a check costs now.
-pool_retry_batch = 1000
+# Measured 2026-12-20 (post-fix soak, 53 min): 12,173 re-probe checks (25% of
+# 48,518) returned 44 passes (0.36%) while fresh checks returned 4.6%. 250
+# every 3m keeps the retry path alive at ~1/4 of the check budget.
+pool_retry_batch = 250
 pool_retry_interval = "3m"
 # Cap candidates emitted per site per cycle (0 = no cap). Huge auto-generated
 # lists (100k+) otherwise monopolize the pipeline and starve fresh sites; a

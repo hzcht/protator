@@ -10,6 +10,24 @@ nobody can find.
 
 ### Added
 
+- **Build identity in `-version` and `/health`.** `protatorVersion` stays the
+  single hand-maintained semver (`internal/app/version.go`); commit, build
+  date and dirty flag come from the VCS metadata Go embeds
+  (`runtime/debug.ReadBuildInfo`). `-version` prints `X.Y.Z (commit, date[,
+  dirty])` and `/health` exposes `version`, `commit`, `build_date`, `dirty`,
+  so a soak log or an operator can match a deployed binary to a commit.
+  `TestParseBuildID`, `TestFormatVersion`, `TestVersionFields`.
+- **CI release pipeline on `v*` tags.** `ci.yml` now triggers on tags and adds
+  a `release` job (after `test-race`, `quality`, `build-windows`) that fails
+  when the tag differs from `protatorVersion` or the matching CHANGELOG section
+  is missing, builds `linux/amd64` and `windows/amd64` with `-tags with_utls`,
+  writes `SHA256SUMS` and publishes the GitHub release from the CHANGELOG
+  section.
+- **TLS honesty inconclusive breakdown.** `check_tls_inconclusive_dial_total`,
+  `check_tls_inconclusive_timeout_total` and `check_tls_handshake_failed_total`
+  split the 42% inconclusive probes by cause (tunnel never opened, handshake
+  deadline, reset/EOF/bad record) without changing the verdict.
+  `TestTLSHonestyProbeInconclusiveReasons`.
 - **Per-source scheduling, content fingerprints and recent-quality scoring.**
   `collector.state_file` (default `data/sites.idx`) persists per-source
   ETag/Last-Modified validators, body SHA-256, order-independent
@@ -145,114 +163,6 @@ nobody can find.
   `ip:port` pass cannot cross a tag or a pipe, so these needed shipped
   patterns; `config/regexp.txt` grows 62→64.
   `TestExtractFPLEmbeddedPortSpan` / `TestExtractMarkdownPipeTable` pin both.
-
-### Security
-
-- **`/api/config` no longer publishes `server.proxy_auth` credentials.** The
-  reflection-driven redactor only matched `token`/`password`/`secret`/
-  `key_file`/`webhook_url`, so the forward-front `user:pass` list was rendered
-  in plaintext on the token-gated admin endpoint once auth was configured.
-  `auth` is now a redacted field-name family (boolean knobs such as
-  `require_proxy_auth` stay visible) and empty credential fields render as `""`
-  instead of `<set>`. `TestAdminConfigRedactsAndTokenGates` /
-  `TestRedactedConfigEmptySecrets` pin it.
-- **Proxy credentials no longer reach the logs.** `Proxy.LogURL()` renders
-  `scheme://***@host:port` and every log call site uses it (revalidate
-  suspect/drop lines, collector/checker/serve debug lines). `URL()` is
-  unchanged: the queue file, the export list and admin downloads still carry
-  the credentials. `TestLogURLMasksCredentials` covers plain auth, VLESS UUID,
-  trojan, Shadowsocks, Hysteria2 and TUIC.
-- **`data/instance_err.log` is rotated on start.** The daemon mirrors every
-  file-log line to stderr, so that file is a second full copy of the logs with
-  no cap of its own (54 MB in 12 days). `main/rotate-log.ps1` moves it to `.1`
-  past `-MaxErrLogMB` (default 32) and keeps `-KeepErrLogs` (default 2)
-  generations; `start.ps1` calls it before launching.
-
-### Fixed
-
-- **Collector rotation window respects `max_sites_per_cycle`.** `rotateWindow`
-  appended the whole tail of the ordered list whenever a cycle started past
-  the head, so cycles fetched 60–632 sources instead of the configured 60; one
-  such cycle emitted 87.8k candidates (14.6% of a day) and flooded the checker
-  in a single burst. The tail is now capped at `n` before wrapping, so every
-  cycle takes exactly one window and the rotation still covers the list.
-  `TestRotateWindowCapsAndWraps` pins window size, in-window uniqueness and
-  full coverage across consecutive cycles; `TestCycleFetchesConfiguredWindow`
-  drives the real `cycle` HTTP path against an `httptest` server (7 sites,
-  window 3) and fails on the old tail bug (4 sites fetched in cycle 2).
-- **31 additional sources in `config/sites.txt`.** Every URL was checked for
-  duplicates, UTF-8/BOM/CRLF and extractor yield before inclusion; the curated
-  list is now 653 unique sources, and a batch extractor run over the 31 new
-  entries produced candidates on 31/31 (30–9985 each). Dead, blocked, empty or
-  already-present candidates were skipped; a full-network diagnostic of the
-  new list was not re-run, so the 622-source per-source health table reflects
-  the earlier inventory.
-- **`config/sites.txt` cleaned and checked against the shipped patterns.**
-  The source list now has 622 unique URLs: 28 accidental `#[…]`
-  suffixes stripped, the header restored, 55 exact duplicates removed, two
-  comma-suffixed URLs fixed (`ermaozi` v2ray list and `grisha-seleznev`
-  sub_base64: 277 and 97 candidates) and two dead tool-syntax catalog
-  entries dropped. The diagnostic run over all 622 sources against the 64
-  shipped patterns gave 553 healthy, 515 with candidates (38 zero, mostly
-  deliberate VMess/SSR/ws/xhttp/port-hopping rejections, index/empty/
-  challenge/JS pages), 59 non-2xx and 10 errors.
-- **A plain string list behind `"proxies"` is no longer swallowed as a
-  subscription.** `{"proxies":["1.2.3.4:8080", …]}` (several JSON lists use
-  this name for plain `ip:port` strings) was treated as a recognised Clash
-  profile with zero usable entries, so `ParseSubscription` returned
-  `([], true)` and the regex extractor never ran. `parseProxiesJSON` now
-  rejects a list with no object entries so the body falls through;
-  `TestParseSubscriptionJSONStringProxies` covers object and array forms.
-- **Share links with the optional empty path (`host:port/?…`) are parsed.**
-  A trailing `/` before the query made `net.SplitHostPort` fail for valid
-  `trojan://` and `vless://` links, dropping whole subscriptions (AzadNet,
-  Mosifree, ripaojiedian). One trailing `/` on the authority is now trimmed;
-  ws/grpc/xhttp and reality-without-key rejections are unchanged.
-  `TestExtractShareLinkWithEmptyPath` pins the parse; ws/grpc/xhttp
-  rejection tests still hold.
-- **A broken stderr mirror no longer loses file-log lines.** The sink wrote
-  stderr first and returned on its error, so a closed pipe or a full disk
-  behind `instance_err.log` silently dropped the same line from the rotated
-  category file. The file is now written first and the stderr mirror is best
-  effort; `TestFileLogSinkSurvivesStderrFailure` pins it.
-
-- **VLESS wire compatibility.** Corrected the request field order (addons
-  before the command, port before the address) and copied the REALITY token
-  into `hello.Raw[39:71]`, which uTLS actually sends. The previous code wrote
-  a header no Xray server could parse and left the REALITY token off the wire.
-- **Vision framing and splice.** Replaced the hand-written Vision state
-  machine with `sing-vmess`; the old code kept framing after
-  `commandPaddingEnd` and could not handle `commandPaddingDirect`.
-- **Hysteria2/TUIC connection reuse.** Cached QUIC clients are shared across
-  streams and released on shutdown, half-close is forwarded when supported,
-  Hysteria2 DNS honours the dial context, and the UDP factory tracks every
-  socket. Tests use IPv6 loopback under WSL to avoid the kernel's malformed
-  IPv4 IP_TOS cmsg.
-- **Vendored Hysteria2 core.** `third_party/hysteria` pins v2.14.0 with the
-  advisory length limits; the root `go.mod` replaces the upstream module so
-  `govulncheck` audits the built source and no longer flags `GO-2026-5288`.
-- **Credentialed plain proxies survived the queue save.** `Proxy.AppendURL`
-  (what `SaveBucketAtomic` writes) omitted the userinfo for `http`, `https`
-  and `socks5` proxies, so a restart resurrected them without the password
-  and collapsed two credentials on one host:port into one anonymous line.
-  `URL()` now builds through `AppendURL` (one renderer cannot drift), and
-  `TestSaveBucketAtomicPreservesCredentials` pins the save/reload round trip.
-- **`#remarks` fragments no longer poison link parsing.** `ParseProxyLine`
-  kept the `#name` fragment on VLESS/Trojan query parameters (so
-  `type=tcp#home-phone-1` was rejected as an unknown transport) and on plain
-  lines (rejected as a bad port). The fragment is stripped after the userinfo
-  split, so a raw `#` inside a Trojan password still survives.
-- **Toolchain and x/net advisory bump.** `toolchain go1.27.5`,
-  `golang.org/x/net v0.64.0` and `golang.org/x/crypto v0.60.0`; clears the
-  `GO-2026-7037`..`GO-2026-7052` stdlib/x-net advisories on `govulncheck`.
-- **QUIC streams no longer lose the last TLS record.** TUIC/Hysteria2 streams
-  can return the final bytes and `io.EOF` in one `Read`; `crypto/tls` treated
-  that as a plain error and dropped the payload, so HTTPS through TUIC
-  failed/hung while plain HTTP worked. Both dialers now wrap the stream in
-  `eofDataConn` (delays EOF to the next `Read`, forwards `CloseWrite`). Found
-  by the live TUIC test; `TestEOFDataConnDelaysCoalescedEOF` pins it.
-
-### Added
 
 - **VLESS REALITY + VLESS-Vision.** REALITY uses `github.com/metacubex/utls`
   TLS 1.3: X25519 key share, HKDF-SHA256 `REALITY`, AES-GCM session ID and
@@ -554,32 +464,117 @@ nobody can find.
   `protocol_client_invalidations_total` through `proxy.Stats`, so a
   re-handshake storm is visible instead of looking like a slow upstream.
 
-### Changed
+### Security
 
-- **The bucket's waiting paths stopped allocating a fresh timer per poll.**
-  The `time.After` safety polls in `Random`/`PickHealthy` now share one
-  caller-owned `time.Timer` (`waitQueue`, 500 ms `emptyQueuePoll` tick) —
-  no per-iteration churn on the serving path.
-- **Code documented.** One `doc.go` per package (`proxy`, `main`); doc
-  comments on the tricky internals (`Duration`'s TOML round-trip, the atomic
-  file writer, `noiseWriter`, the mixed admin listener, `ProxyMeta`
-  accessors, health counters); `util` marked Deprecated.
-
-- **The extractor skips every pass a body cannot match.** Each pattern's
-  parse is analyzed at startup (`needsIPv4`), so a quad-less body runs none
-  of the 59 site patterns that require an IPv4 quad (all but the IPv6 table
-  one). The cred/scheme passes gained the same cheap filters (`'@'` followed
-  by a digit; ASCII-case "http"/"socks"). Scheme regexes use the same explicit
-  ASCII-case grammar instead of Go's broader Unicode `(?i)`, keeping the
-  filters and downstream URI dispatch consistent. All filters are one linear
-  scan and provably never drop a possible match.
-- **`config/regexp.txt` deduplicated and its CSV separator rewritten.** The
-  universal bare pass already covers `\b(ip:port)\b` (removed), the
-  ditatompel line was byte-identical to proxy-list.org's (removed), and the
-  CSV separator became the single-byte class `(?:\A|[,;\r\n])` — additive
-  only (a lone `\r` separator is newly tolerated).
+- **Forward fronts default to loopback.** `fillDefaults` now defaults
+  `server.listen`, `server.listen_https` and `socks5.listen` to `127.0.0.1`
+  and the shipped `config/config.toml` sets `server.require_proxy_auth = true`:
+  an unauthenticated non-loopback bind is a startup error. Serving other hosts
+  takes an explicit `0.0.0.0` bind plus `server.proxy_auth`. README, OPS,
+  ARCHITECTURE and DEVELOPER updated; `TestDefaultFrontListenersLoopback`.
+- **`/api/config` no longer publishes `server.proxy_auth` credentials.** The
+  reflection-driven redactor only matched `token`/`password`/`secret`/
+  `key_file`/`webhook_url`, so the forward-front `user:pass` list was rendered
+  in plaintext on the token-gated admin endpoint once auth was configured.
+  `auth` is now a redacted field-name family (boolean knobs such as
+  `require_proxy_auth` stay visible) and empty credential fields render as `""`
+  instead of `<set>`. `TestAdminConfigRedactsAndTokenGates` /
+  `TestRedactedConfigEmptySecrets` pin it.
+- **Proxy credentials no longer reach the logs.** `Proxy.LogURL()` renders
+  `scheme://***@host:port` and every log call site uses it (revalidate
+  suspect/drop lines, collector/checker/serve debug lines). `URL()` is
+  unchanged: the queue file, the export list and admin downloads still carry
+  the credentials. `TestLogURLMasksCredentials` covers plain auth, VLESS UUID,
+  trojan, Shadowsocks, Hysteria2 and TUIC.
+- **`data/instance_err.log` is rotated on start.** The daemon mirrors every
+  file-log line to stderr, so that file is a second full copy of the logs with
+  no cap of its own (54 MB in 12 days). `main/rotate-log.ps1` moves it to `.1`
+  past `-MaxErrLogMB` (default 32) and keeps `-KeepErrLogs` (default 2)
+  generations; `start.ps1` calls it before launching.
 
 ### Fixed
+
+- **Collector rotation window respects `max_sites_per_cycle`.** `rotateWindow`
+  appended the whole tail of the ordered list whenever a cycle started past
+  the head, so cycles fetched 60–632 sources instead of the configured 60; one
+  such cycle emitted 87.8k candidates (14.6% of a day) and flooded the checker
+  in a single burst. The tail is now capped at `n` before wrapping, so every
+  cycle takes exactly one window and the rotation still covers the list.
+  `TestRotateWindowCapsAndWraps` pins window size, in-window uniqueness and
+  full coverage across consecutive cycles; `TestCycleFetchesConfiguredWindow`
+  drives the real `cycle` HTTP path against an `httptest` server (7 sites,
+  window 3) and fails on the old tail bug (4 sites fetched in cycle 2).
+- **31 additional sources in `config/sites.txt`.** Every URL was checked for
+  duplicates, UTF-8/BOM/CRLF and extractor yield before inclusion; the curated
+  list is now 653 unique sources, and a batch extractor run over the 31 new
+  entries produced candidates on 31/31 (30–9985 each). Dead, blocked, empty or
+  already-present candidates were skipped; a full-network diagnostic of the
+  new list was not re-run, so the 622-source per-source health table reflects
+  the earlier inventory.
+- **`config/sites.txt` cleaned and checked against the shipped patterns.**
+  The source list now has 622 unique URLs: 28 accidental `#[…]`
+  suffixes stripped, the header restored, 55 exact duplicates removed, two
+  comma-suffixed URLs fixed (`ermaozi` v2ray list and `grisha-seleznev`
+  sub_base64: 277 and 97 candidates) and two dead tool-syntax catalog
+  entries dropped. The diagnostic run over all 622 sources against the 64
+  shipped patterns gave 553 healthy, 515 with candidates (38 zero, mostly
+  deliberate VMess/SSR/ws/xhttp/port-hopping rejections, index/empty/
+  challenge/JS pages), 59 non-2xx and 10 errors.
+- **A plain string list behind `"proxies"` is no longer swallowed as a
+  subscription.** `{"proxies":["1.2.3.4:8080", …]}` (several JSON lists use
+  this name for plain `ip:port` strings) was treated as a recognised Clash
+  profile with zero usable entries, so `ParseSubscription` returned
+  `([], true)` and the regex extractor never ran. `parseProxiesJSON` now
+  rejects a list with no object entries so the body falls through;
+  `TestParseSubscriptionJSONStringProxies` covers object and array forms.
+- **Share links with the optional empty path (`host:port/?…`) are parsed.**
+  A trailing `/` before the query made `net.SplitHostPort` fail for valid
+  `trojan://` and `vless://` links, dropping whole subscriptions (AzadNet,
+  Mosifree, ripaojiedian). One trailing `/` on the authority is now trimmed;
+  ws/grpc/xhttp and reality-without-key rejections are unchanged.
+  `TestExtractShareLinkWithEmptyPath` pins the parse; ws/grpc/xhttp
+  rejection tests still hold.
+- **A broken stderr mirror no longer loses file-log lines.** The sink wrote
+  stderr first and returned on its error, so a closed pipe or a full disk
+  behind `instance_err.log` silently dropped the same line from the rotated
+  category file. The file is now written first and the stderr mirror is best
+  effort; `TestFileLogSinkSurvivesStderrFailure` pins it.
+
+- **VLESS wire compatibility.** Corrected the request field order (addons
+  before the command, port before the address) and copied the REALITY token
+  into `hello.Raw[39:71]`, which uTLS actually sends. The previous code wrote
+  a header no Xray server could parse and left the REALITY token off the wire.
+- **Vision framing and splice.** Replaced the hand-written Vision state
+  machine with `sing-vmess`; the old code kept framing after
+  `commandPaddingEnd` and could not handle `commandPaddingDirect`.
+- **Hysteria2/TUIC connection reuse.** Cached QUIC clients are shared across
+  streams and released on shutdown, half-close is forwarded when supported,
+  Hysteria2 DNS honours the dial context, and the UDP factory tracks every
+  socket. Tests use IPv6 loopback under WSL to avoid the kernel's malformed
+  IPv4 IP_TOS cmsg.
+- **Vendored Hysteria2 core.** `third_party/hysteria` pins v2.14.0 with the
+  advisory length limits; the root `go.mod` replaces the upstream module so
+  `govulncheck` audits the built source and no longer flags `GO-2026-5288`.
+- **Credentialed plain proxies survived the queue save.** `Proxy.AppendURL`
+  (what `SaveBucketAtomic` writes) omitted the userinfo for `http`, `https`
+  and `socks5` proxies, so a restart resurrected them without the password
+  and collapsed two credentials on one host:port into one anonymous line.
+  `URL()` now builds through `AppendURL` (one renderer cannot drift), and
+  `TestSaveBucketAtomicPreservesCredentials` pins the save/reload round trip.
+- **`#remarks` fragments no longer poison link parsing.** `ParseProxyLine`
+  kept the `#name` fragment on VLESS/Trojan query parameters (so
+  `type=tcp#home-phone-1` was rejected as an unknown transport) and on plain
+  lines (rejected as a bad port). The fragment is stripped after the userinfo
+  split, so a raw `#` inside a Trojan password still survives.
+- **Toolchain and x/net advisory bump.** `toolchain go1.27.5`,
+  `golang.org/x/net v0.64.0` and `golang.org/x/crypto v0.60.0`; clears the
+  `GO-2026-7037`..`GO-2026-7052` stdlib/x-net advisories on `govulncheck`.
+- **QUIC streams no longer lose the last TLS record.** TUIC/Hysteria2 streams
+  can return the final bytes and `io.EOF` in one `Read`; `crypto/tls` treated
+  that as a plain error and dropped the payload, so HTTPS through TUIC
+  failed/hung while plain HTTP worked. Both dialers now wrap the stream in
+  `eofDataConn` (delays EOF to the next `Read`, forwards `CloseWrite`). Found
+  by the live TUIC test; `TestEOFDataConnDelaysCoalescedEOF` pins it.
 
 - **The binary warns when it starts in a subdirectory of a git checkout.**
   `warnNestedLayout` catches the old `main/` duplicate layout before the
@@ -631,6 +626,49 @@ nobody can find.
   the wrong identity. The credential is now part of the frozen identity
   (URL/Key) for http/https/socks5 and dropped for socks4, matching the
   extractor's socks4 rule.
+
+### Changed
+
+- **TCP pre-dial timeout cut from 34s to 8s.** The 2026-12-20 soak showed the
+  pre-dial stage spending 1.23M dial-seconds over 73 min (65,024 dials, avg
+  19 s; 34,833 timeouts, 53.6%) and 41,296 of 55,099 failed checks (75%)
+  dying there — the original 34s ceiling was measured on a smaller, healthier
+  source list. A live SYN completes in well under a second, so 8s keeps
+  reachable exits and frees roughly 200 of 600 worker slots.
+- **Pool re-probe batch tuned to measured yield.** Default and shipped
+  `collector.pool_retry_batch` drop from 20000/1000 to 250: the 2026-12-20
+  soak showed 12,173 re-probe checks (25% of the check budget) returning 44
+  passes (0.36%) against 4.6% for fresh checks. `TestPoolRetryBatchDefault`.
+- **Release discipline documented and enforced.** The release checklist in
+  `docs/DEVELOPER.md` now states entry criteria (green CI on the tagged
+  commit, 24h rc soak for collector/checker/serve/storage changes, no open
+  P0/P1, check + stress smoke, exact CHANGELOG shape), the rc and hotfix
+  rules, and the cutting steps; CI rejects duplicate `### Type` subsections in
+  a release section; `deploy/deploy.sh` refuses a dirty tree unless
+  `ALLOW_DIRTY=1`, prints the installed `-version` and fails when it does not
+  report HEAD.
+- **The bucket's waiting paths stopped allocating a fresh timer per poll.**
+  The `time.After` safety polls in `Random`/`PickHealthy` now share one
+  caller-owned `time.Timer` (`waitQueue`, 500 ms `emptyQueuePoll` tick) —
+  no per-iteration churn on the serving path.
+- **Code documented.** One `doc.go` per package (`proxy`, `main`); doc
+  comments on the tricky internals (`Duration`'s TOML round-trip, the atomic
+  file writer, `noiseWriter`, the mixed admin listener, `ProxyMeta`
+  accessors, health counters); `util` marked Deprecated.
+
+- **The extractor skips every pass a body cannot match.** Each pattern's
+  parse is analyzed at startup (`needsIPv4`), so a quad-less body runs none
+  of the 59 site patterns that require an IPv4 quad (all but the IPv6 table
+  one). The cred/scheme passes gained the same cheap filters (`'@'` followed
+  by a digit; ASCII-case "http"/"socks"). Scheme regexes use the same explicit
+  ASCII-case grammar instead of Go's broader Unicode `(?i)`, keeping the
+  filters and downstream URI dispatch consistent. All filters are one linear
+  scan and provably never drop a possible match.
+- **`config/regexp.txt` deduplicated and its CSV separator rewritten.** The
+  universal bare pass already covers `\b(ip:port)\b` (removed), the
+  ditatompel line was byte-identical to proxy-list.org's (removed), and the
+  CSV separator became the single-byte class `(?:\A|[,;\r\n])` — additive
+  only (a lone `\r` separator is newly tolerated).
 
 ### Performance
 
@@ -692,6 +730,9 @@ nobody can find.
 
 ### Documentation
 
+- **`CHANGELOG.md` `[Unreleased]` deduplicated.** Two `### Added` and two
+  `### Fixed` blocks were merged into one section per type (content unchanged);
+  the CI `changelog sections` step keeps it that way.
 - **The stability pass is documented where it lives.** `docs/REGEX.md` gains
   the anchored path's runtime window budget (why a class-run tail cannot be
   charged at plan time, and what the legacy fallback guarantees);

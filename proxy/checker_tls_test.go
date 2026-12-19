@@ -79,6 +79,7 @@ func TestTLSHonestyProbeInconclusiveLeavesEvidenceAlone(t *testing.T) {
 	p.MarkTLSHonesty(true) // prior evidence must survive an inconclusive probe
 
 	// A closed port: the tunnel fails, which says nothing about honesty.
+	d0 := Stats.CheckTLSDialFail.Load()
 	c := tlsProbeChecker(t, "127.0.0.1:1", "127.0.0.1", nil)
 	c.tlsHonestyProbe(p, 2*time.Second)
 	if got := p.TLSHonestyRank(); got != tlsHonest {
@@ -86,6 +87,94 @@ func TestTLSHonestyProbeInconclusiveLeavesEvidenceAlone(t *testing.T) {
 	}
 	if n := Stats.CheckTLSInconclusive.Load(); n != 1 {
 		t.Fatalf("CheckTLSInconclusive = %d, want 1", n)
+	}
+	if n := Stats.CheckTLSDialFail.Load() - d0; n != 1 {
+		t.Fatalf("CheckTLSDialFail delta = %d, want 1", n)
+	}
+}
+
+// The 42% inconclusive rate (2026-12-20 soak) needs a reason breakdown: a
+// tunnel that never opened is a different problem from an exit that accepted
+// the tunnel and then stalled the handshake. Both stay inconclusive, but they
+// land in different counters.
+func TestTLSHonestyProbeInconclusiveReasons(t *testing.T) {
+	p := proxyThrough(t)
+
+	// serveStall accepts connections and keeps them open until the listener
+	// closes; serveClose closes each connection immediately.
+	accept := func(ln net.Listener, closeNow bool) chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var held []net.Conn
+			defer func() {
+				for _, c := range held {
+					_ = c.Close()
+				}
+			}()
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				if closeNow {
+					_ = conn.Close()
+					continue
+				}
+				held = append(held, conn)
+			}
+		}()
+		return done
+	}
+	dialListener := func() (net.Listener, string) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln, ln.Addr().String()
+	}
+
+	// A listener that accepts and stays silent: dial succeeds, TLS handshake
+	// runs out of budget -> timeout counter (not the handshake-failure one).
+	stall, stallAddr := dialListener()
+	stallDone := accept(stall, false)
+	t0 := Stats.CheckTLSTimeout.Load()
+	h0 := Stats.CheckTLSHandshakeFail.Load()
+	tlsProbeChecker(t, stallAddr, "127.0.0.1", nil).tlsHonestyProbe(p, 300*time.Millisecond)
+	_ = stall.Close()
+	<-stallDone
+	if got := p.TLSHonestyRank(); got != tlsUnknown {
+		t.Fatalf("timed-out probe changed evidence: rank %d, want %d", got, tlsUnknown)
+	}
+	if n := Stats.CheckTLSTimeout.Load() - t0; n != 1 {
+		t.Fatalf("CheckTLSTimeout delta = %d, want 1", n)
+	}
+	if n := Stats.CheckTLSHandshakeFail.Load() - h0; n != 0 {
+		t.Fatalf("CheckTLSHandshakeFail delta = %d, want 0 for a timeout", n)
+	}
+
+	// A listener that accepts and closes at once: handshake gets EOF -> the
+	// non-timeout handshake counter.
+	closer, closerAddr := dialListener()
+	closerDone := accept(closer, true)
+	h1 := Stats.CheckTLSHandshakeFail.Load()
+	tlsProbeChecker(t, closerAddr, "127.0.0.1", nil).tlsHonestyProbe(p, 2*time.Second)
+	_ = closer.Close()
+	<-closerDone
+	if n := Stats.CheckTLSHandshakeFail.Load() - h1; n != 1 {
+		t.Fatalf("CheckTLSHandshakeFail delta = %d, want 1 for an immediate close", n)
+	}
+}
+
+// pool_retry_batch defaults and the shipped config both stay small: the
+// re-probe path is measured at 0.36% yield against 4.6% fresh.
+func TestPoolRetryBatchDefault(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c.Collector.PoolRetryBatch != 250 {
+		t.Fatalf("pool_retry_batch default = %d, want 250", c.Collector.PoolRetryBatch)
 	}
 }
 

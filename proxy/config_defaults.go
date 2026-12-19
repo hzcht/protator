@@ -74,11 +74,15 @@ func (c *Config) fillServerDefaults() error {
 	if c.Server.AdminRatePerMinute <= 0 {
 		c.Server.AdminRatePerMinute = 60
 	}
+	// Loopback by default: a minimal config must never become an open relay
+	// on every interface. Exposing a front is explicit - bind a non-loopback
+	// address and set server.proxy_auth (with require_proxy_auth = true to
+	// make an unauthenticated non-loopback bind a startup error).
 	if c.Server.Listen == "" {
-		c.Server.Listen = "0.0.0.0:8888"
+		c.Server.Listen = "127.0.0.1:8888"
 	}
 	if c.Server.ListenHTTPS == "" {
-		c.Server.ListenHTTPS = "0.0.0.0:8443"
+		c.Server.ListenHTTPS = "127.0.0.1:8443"
 	}
 	if c.Server.MaxProxies <= 0 {
 		c.Server.MaxProxies = 2000000
@@ -184,6 +188,9 @@ func (c *Config) fillServerDefaults() error {
 }
 
 func (c *Config) fillSocks5Defaults() {
+	if c.Socks5.Listen == "" {
+		c.Socks5.Listen = "127.0.0.1:1080"
+	}
 	if c.Socks5.DialTimeout.Duration <= 0 {
 		c.Socks5.DialTimeout = Duration{time.Second * 12}
 	}
@@ -314,8 +321,12 @@ func (c *Config) fillCollectorDefaults() {
 	if c.Collector.SiteZeroYieldCycles <= 0 {
 		c.Collector.SiteZeroYieldCycles = 3
 	}
+	// 20000 was a pre-measurement guess: the 2026-12-20 soak showed re-probe
+	// passes at 0.36% against 4.6% for fresh checks, so the default now
+	// matches the shipped config's small batch instead of flooding the
+	// checker with the whole pool every few minutes.
 	if c.Collector.PoolRetryBatch <= 0 {
-		c.Collector.PoolRetryBatch = 20000
+		c.Collector.PoolRetryBatch = 250
 	}
 	if c.Collector.PoolRetryInterval.Duration <= 0 {
 		c.Collector.PoolRetryInterval = Duration{time.Minute * 3}

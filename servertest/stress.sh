@@ -28,6 +28,10 @@ SUCCESS_PCT="${SUCCESS_PCT:-95}"
 P99_MS="${P99_MS:-10000}"
 SETTLE="${SETTLE:-10}"
 ADMIN_TOKEN="${ADMIN_TOKEN:-}"
+# Optional forward-front credentials ("user:pass" as configured in
+# server.proxy_auth). Passed to curl with --proxy-user, never embedded in a
+# URL, so it stays out of `ps` output and error messages.
+PROXY_AUTH="${PROXY_AUTH:-}"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -45,6 +49,7 @@ one() {
         https)  args+=(-k --proxy-insecure -x "$HTTPS_FRONT") ;;
         socks5) args+=(-k --socks5-hostname "$SOCKS") ;;
     esac
+    if [ -n "$PROXY_AUTH" ]; then args+=(--proxy-user "$PROXY_AUTH"); fi
     local raw rc line body
     raw=$(curl "${args[@]}" "$url" 2>/dev/null); rc=$?
     line=$(printf '%s\n' "$raw" | grep '^__STATS__' | tail -n 1)
@@ -52,7 +57,7 @@ one() {
     printf '%s %s %s\n' "${line:-__STATS__ 000 0 0}" "$rc" "$body"
 }
 export -f one
-export HTTP_FRONT HTTPS_FRONT SOCKS TIMEOUT
+export HTTP_FRONT HTTPS_FRONT SOCKS TIMEOUT PROXY_AUTH
 
 # --- the app's own counters (Prometheus text format) -----------------------
 # ADMIN_TOKEN is optional: metrics endpoints require it when server.admin_token

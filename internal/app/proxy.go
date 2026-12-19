@@ -18,11 +18,6 @@ import (
 	"protator/proxy"
 )
 
-// Version answers "which build is in production". The first tag (v0.1.0,
-// 2026-11-09) defines 0.1.0; builds from tagged commits report exactly that,
-// working-tree builds report it too until the next bump.
-const protatorVersion = "0.1.0"
-
 // warnNestedLayout catches the stale-duplicate layout: running the binary from
 // main/ instead of the repository root resolves config/ and data/ inside the
 // subdirectory, so the service silently reads old files. A .git in the current
@@ -80,7 +75,7 @@ func Run() {
 	logx.SetDebug(opts.debug)
 
 	if opts.showVersion {
-		log.Printf("protator %s", protatorVersion)
+		log.Printf("protator %s", displayVersion())
 		return
 	}
 	warnNestedLayout()

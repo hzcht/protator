@@ -330,6 +330,7 @@ func (c *Checker) tlsHonestyProbe(p *Proxy, budget time.Duration) {
 	conn, err := dialProxy(p, total, ctx, "tcp", c.tlsProbeAddr)
 	if err != nil {
 		Stats.CheckTLSInconclusive.Add(1)
+		Stats.CheckTLSDialFail.Add(1)
 		return
 	}
 	defer func() { _ = conn.Close() }()
@@ -342,6 +343,11 @@ func (c *Checker) tlsHonestyProbe(p *Proxy, budget time.Duration) {
 			return
 		}
 		Stats.CheckTLSInconclusive.Add(1)
+		if isProbeTimeout(err) {
+			Stats.CheckTLSTimeout.Add(1)
+		} else {
+			Stats.CheckTLSHandshakeFail.Add(1)
+		}
 		return
 	}
 	p.MarkTLSHonesty(true)
@@ -360,6 +366,16 @@ func isCertChainRejection(err error) bool {
 	}
 	var hostname x509.HostnameError
 	return errors.As(err, &hostname)
+}
+
+// isProbeTimeout separates "the exit never finished the handshake" from "the
+// socket reset or spoke something else" in the inconclusive breakdown.
+func isProbeTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // transportFor returns a per-check transport routing through p with
