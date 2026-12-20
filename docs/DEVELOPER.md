@@ -23,10 +23,9 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
   - collection: `collector.go`, `collect_fetch.go`, `source_fingerprint.go`, `extract.go`, `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`, `subscription.go`, `sitestats.go`, `browser.go`, `hysteria2.go`, `tuic.go`, `tuic_dial.go`, `shadowsocks.go`, `clientcache.go`, `protocolclients.go`.
   - validation: `checker.go`, `checker_probe.go`, `checkstage.go`, `vless_validate.go`, `vless_reality.go`, `vless_build*.go`, `tlsutil.go`.
   - model and persistence: `model.go`, `model_url.go`, `model_parse.go`, `model_candidate.go`, `model_proto.go`, `store.go`, `store_write.go`, `provenidx.go`, `pool.go`, `stats.go`, `config.go`, `config_defaults.go`, `guard.go`, `debugproxies.go`.
-- `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). Home-gate refresh is automatic: `protator-gate-sync.timer` runs 30 s after boot then every 2 min, fetches the loopback stable export (snapshot rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config changed. Do not hand-edit generated files; change `deploy/gate/` or the export source and use `protator-gate-sync --dry-run` to check.
-- `third_party/` — local replaced modules: `hysteria/` (audited `apernet/hysteria` v2.14.0) and `goproxy/` (`elazarl/goproxy` v1.9.4 with the `ConnectHijack` pipelined-bytes patch; see pitfalls).
+- `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). `protator-gate-sync.timer` runs 30 s after boot then every 2 min, fetches the loopback stable export (snapshot rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config changed. Do not hand-edit generated files; change `deploy/gate/` or the export source and check with `protator-gate-sync --dry-run`.
+- `third_party/` — local replaced modules: `hysteria/` (audited `apernet/hysteria` v2.14.0, replaced in root `go.mod`) and `goproxy/` (`elazarl/goproxy` v1.9.4 with the `ConnectHijack` pipelined-bytes patch; see pitfalls).
 - `config/` — `config.toml`, `checkers.toml`, `sites.txt`, `regexp.txt`.
-- `third_party/hysteria/` — vendored `apernet/hysteria` v2.14.0; root `go.mod` replaces the upstream module.
 
 ## Design constraints
 
@@ -112,10 +111,12 @@ WSL has an older Go (`/usr/local/go`); use `go1.27.5` from the server or ensure 
 
 ### CI
 
-`.github/workflows/ci.yml`:
+`.github/workflows/ci.yml` runs on pushes to `master`, `v*` tags and pull requests:
+
 - `test-race`: `go test -tags with_utls ./... -race -count=1`, plus a second pass on the race-sensitive tests (`TestServeConnect`, `TestFrontTunnelsConnect`, `TestSocks5`, `TestCandidatePool`, `TestPinPool`, `TestProxyTransport`, `TestDialTrojan`, `TestDialVLESS`).
 - `quality`: `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy util`, `govulncheck`.
 - `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l main internal proxy util`.
+- `release` (on `v*` tags): checks tag/`protatorVersion`/CHANGELOG agreement, builds `linux/amd64` and `windows/amd64` with `-tags with_utls`, publishes `SHA256SUMS` and creates the GitHub release from the CHANGELOG section. Tags containing `-` are marked prerelease.
 
 ## Logging
 
@@ -186,7 +187,7 @@ static_links_file = ""
 
 - **Live list**: `data/debug_proxies.txt` contains the last N validated proxy URLs; test one directly with `curl -x socks5://host:port https://httpbin.org/ip`.
 - **Metrics**: `GET /api/metrics` (JSON) or `?format=text` (Prometheus). `queue:` log line prints per-second rates every minute.
-- **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`, plus `check_duration_*` and `check_tcp_*`; `fresh_checks_*` vs `reprobe_checks_*` split `checks_total` into new intake and persisted-pool re-probes. See `proxy/checkstage.go`.
+- **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`; TLS honesty evidence `check_tls_honest_total`, `check_tls_forged_total`, `check_tls_inconclusive_total` (`check_tls_inconclusive_dial_total`, `check_tls_inconclusive_timeout_total`, `check_tls_handshake_failed_total`); `check_duration_*` and `check_tcp_*`. `fresh_checks_*` vs `reprobe_checks_*` split `checks_total` into new intake and persisted-pool re-probes. See `proxy/checkstage.go`.
 - **Serving funnel**: `dial_ok_total` → `tunnels_established_total` → `first_byte_ok_total` → `served_ok_total`; `dial_fail_*` classes; `evictions_dial_total`/`evictions_serve_total`; `reval_dropped_total`, `reval_doubt_total`; latency bands `serve_dial_le_*`, `serve_ttfb_le_*`; `serve_attempts_*`; queue wait counters.
 - **Logs**: `GET /api/logs?category=collector|checker|serve|system` or files under `data/logs/`.
 - **Home gate**: `systemctl list-timers protator-gate-sync.timer`, `journalctl -u protator-gate-sync.service`, `systemctl is-active protator-gate.service`; `protator-gate-sync --dry-run` validates without writing. Tunnels refresh automatically from the loopback export snapshot; logs show counts/status only.
@@ -225,7 +226,7 @@ The client sends nothing; bucket changes are coalesced to at most one delta per 
 | Symptom | Likely cause | Action |
 |---|---|---|
 | Checker CPU saturated | too many self-IP URLs / high timeouts | 2-3 `self_ip_urls`, tune `total_timeout`/`check_budget` |
-| Pool fills, channel full | `pool_retry_batch` too high | Reduce to 1000 (3m interval) |
+| Pool fills, channel full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m) |
 | Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60` |
 | Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); keep `revalidate_fresh_servers=15m` |
 | Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m` |
@@ -236,10 +237,9 @@ The client sends nothing; bucket changes are coalesced to at most one delta per 
 
 ## Release checklist
 
-A release is a git tag `vX.Y.Z` that points at a commit where the tag, the
-binary and the changelog agree. The `release` job in `.github/workflows/ci.yml`
-checks that agreement and builds the artifacts; everything below is the
-human part that the job cannot decide.
+A release is a git tag `vX.Y.Z` on a commit where the tag, binary and
+changelog agree. The `release` job in `.github/workflows/ci.yml` checks that
+agreement and builds the artifacts; the steps below are the human part.
 
 ### Before tagging (entry criteria)
 
@@ -307,10 +307,9 @@ All must hold on the exact commit being tagged:
 - Never move or delete a pushed tag; a bad release becomes the next patch.
 
 Build identity: `protator -version` prints `X.Y.Z (commit, date[, dirty])` from
-the VCS metadata Go embeds at build time, and `/health` exposes `version`,
-`commit`, `build_date`, `dirty`. `deploy/deploy.sh` refuses a dirty tree unless
-`ALLOW_DIRTY=1` and fails when the installed binary does not report HEAD, so a
-deployed binary can be matched to a tag from the soak log or `/health` alone.
+VCS metadata embedded at build time; `/health` exposes `version`, `commit`,
+`build_date`, `dirty`. `deploy/deploy.sh` refuses a dirty tree unless
+`ALLOW_DIRTY=1` and fails unless the installed binary reports HEAD.
 
 ## Useful commands
 

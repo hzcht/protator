@@ -26,14 +26,14 @@ The bare credential form is best-effort: its userinfo class has no leading
 boundary and permits hyphens, so a token glued to prose
 (`contact-user:pass@1.2.3.4:8080`) is read as a hyphenated username. A left
 boundary would truncate legitimate hyphenated usernames. Prefer the scheme
-form when certainty matters; validation rejects credentials a proxy refuses.
+form; validation rejects credentials a proxy refuses.
 
-URI schemes — and the JS source literals (`<script>`, `document.write`) the
-spys pass matches — are ASCII-case-insensitive. Those regexes use explicit
-byte classes (`[vV]`, `[sS]`, ...) and their pre-gates use the same ASCII
-folding. Do not replace one side independently with Go's `(?i)`: Unicode
-simple folding also admits LONG S and KELVIN SIGN, while URI scheme syntax, JS
-source and downstream dispatch are ASCII.
+URI schemes and the JS source literals the spys pass matches (`<script>`,
+`document.write`) are ASCII-case-insensitive. Those regexes use explicit byte
+classes (`[vV]`, `[sS]`, ...) and their pre-gates use the same ASCII folding.
+Do not replace one side independently with Go's `(?i)`: Unicode simple folding
+also admits LONG S and KELVIN SIGN, while URI scheme syntax, JS source and
+downstream dispatch are ASCII.
 
 Patterns in `regexp.txt` target shapes where the address and port are **not
 adjacent** — tables, JSON records, path-style links. Groups are auto-detected:
@@ -99,23 +99,24 @@ Passes are derived from the pattern source at startup, never hardcoded:
   quad are probed at quad offsets inside a parse-derived window bound: tail
   children advance by maximum match length, unbounded single-class repeats
   (`\s*`, `[^>]*`) by the first byte outside the class. The probe must match
-  legacy `FindAll` exactly — same matches, spans and order.
+  legacy `FindAll` exactly: same matches, spans and order.
   `TestSiteAnchoredPathMatchesFindAll` runs both over every fixture body,
   including dense-digit pages that disable anchoring by sparsity.
   Measured on `go-srv`: an IP-leading pattern ~9 → ~0.5 ms on a 130 KB page;
   whole extraction 241 → ~130 ms, ~105 ms after share-link/spys/dot
   pre-gates, ~81 ms after splitting `#33`/`#44` and the `#51` gate (min of
   runs, `-cpu=1`; junk page ~1.0 ms). Remaining cost is `#20` (~26 ms) and
-  `#52` (~13 ms) on the full-body pass. An unchanged body is detected by its
-  stored SHA-256 in the collector before `Extract` runs, so repeat fetches
-  pay only the hash; a changed body runs the full extraction. Extraction is
-  bounded: `maxExtractCandidates` (20k) limits unique candidates and match
-  slices per page deterministically (first N in document order), so an 8 MB
-  generated list cannot allocate hundreds of MB before the collector samples
-  `max_candidates_per_site`. The candidate-set fingerprint covers the kept
-  prefix; `BodyHash` still covers the full body. The extractor fingerprint
-  (algorithm version + `regexp.txt` lines) persisted in `data/sites.idx`
-  invalidates stored fingerprints/validators when either changes.
+  `#52` (~13 ms) on the full-body pass.
+
+Extraction is bounded per page: `maxExtractCandidates` (20k) limits unique
+candidates and match slices deterministically (first N in document order), so
+an 8 MB generated list cannot allocate hundreds of MB before
+`max_candidates_per_site` samples it. The candidate-set fingerprint covers the
+kept prefix; `BodyHash` covers the full body. The collector checks the stored
+SHA-256 before `Extract`, so repeat fetches pay only the hash; a changed body
+runs full extraction. The extractor fingerprint (algorithm version +
+`regexp.txt` lines) in `data/sites.idx` invalidates stored fingerprints and
+validators when either changes.
 
 Restrictions pinned by tests:
 

@@ -12,7 +12,7 @@ Protator собирает открытые списки прокси, прове
 | `127.0.0.1:9090` | Админка: UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; один порт отвечает и по HTTP, и по HTTPS |
 | `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1`; `format=singbox` требует `stable=1` |
 
-Forward-фронты по умолчанию слушают только loopback, а в поставляемом `config/config.toml` включён `server.require_proxy_auth = true`: неаутентифицированный listener на non-loopback адресе — ошибка запуска. Чтобы отдать прокси другим хостам, явно пропишите `listen = "0.0.0.0:..."` и задайте `server.proxy_auth`. Без `proxy_auth` non-loopback bind в лог пишет предупреждение.
+Forward-фронты по умолчанию слушают только loopback. В поставляемом `config/config.toml` включён `server.require_proxy_auth = true`: неаутентифицированный listener на non-loopback адресе — ошибка запуска. Чтобы отдать прокси другим хостам, явно пропишите `listen = "0.0.0.0:..."` и задайте `server.proxy_auth`. При `require_proxy_auth = false` и пустом `proxy_auth` non-loopback bind только пишет предупреждение в лог.
 
 - `server.proxy_auth = ["user:pass"]` — HTTP Basic (`Proxy-Authorization`) для HTTP/HTTPS/CONNECT и RFC 1929 для SOCKS5.
 - `server.deny_destinations` — запрет целей по literal IP/CIDR и `localhost` (по умолчанию private/bogon; явный пустой список `[]` отключает ACL). Отказы видны в `destination_denied_total`, ошибки авторизации — в `front_auth_failures_total`.
@@ -30,7 +30,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\main\start.ps1 -Check   # 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\main\stop.ps1           # graceful stop
 ```
 
-`start.ps1` убивает предыдущий экземпляр, собирает бинарник (с `-tags with_utls`) при необходимости и запускает его в фоне. Не запускайте скрипт через пайп (`| Out-File`, `Tee-Object`) или фоновую оболочку с таймаутом: процесс унаследует stdout и будет убит вместе с оболочкой. Для фонового запуска используйте `Start-Process` (как это делает сам `start.ps1`).
+`start.ps1` убивает предыдущий экземпляр, при необходимости собирает бинарник (с `-tags with_utls`) и запускает его в фоне. Не запускайте скрипт через пайп (`| Out-File`, `Tee-Object`) или фоновую оболочку с таймаутом: процесс унаследует stdout и умрёт вместе с оболочкой. Для фона используйте `Start-Process` (так делает сам `start.ps1`).
 
 `data/instance_err.log` — stderr-редирект демона, в него дублируются все файловые логи. Перед запуском `start.ps1` вызывает `main/rotate-log.ps1`: файл больше 32 MB (`-MaxErrLogMB`) переименовывается в `.1`, хранятся 2 поколения (`-KeepErrLogs`).
 
@@ -81,9 +81,13 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 
 `sites.txt`: одна URL-подпись на строку, `#` — комментарий. Строки нормализуются (github blob → raw), дубликаты убираются. Админка редактирует файл атомарно с `.bak`; коллектор перечитывает его в начале каждого цикла.
 
-- Источники планируются по due-времени и свежему качеству: база — `cycle_sleep`; неизменённые (304, совпавший SHA-256 тела до извлечения или совпавший fingerprint набора кандидатов с кредами) не эмитятся и уходят в backoff 2x/4x/8x (максимум 6ч), изменённые остаются на базе; низко-выходные/мёртвые источники ранжируются ниже exploration и опрашиваются в 4 раза реже. За цикл берётся не больше `max_sites_per_cycle` самых срочных due-источников; принудительный wake (`Collect now`) обходит расписание. Извлечение одной страницы детерминированно ограничено 20k уникальных кандидатов (`maxExtractCandidates`) до сэмплирования `max_candidates_per_site`; стартовые seed'ы ставятся в очередь раньше первого цикла сбора (барьер до 35с), чтобы рестарт не оставлял stable/gate пустыми.
-- Состояние источников (ETag/Last-Modified, fingerprint, окно качества, `NextDue` и fingerprint экстрактора — версия алгоритма + хэш `regexp.txt`) атомарно сохраняется в `collector.state_file` (по умолчанию `data/sites.idx`) каждый цикл; отсутствие файла — холодный старт, удаление файла в простое сбрасывает валидаторы и backoff. При смене `regexp.txt` или алгоритма экстрактора сохранённые ETag/Last-Modified и content-fingerprint сбрасываются, `NextDue` обнуляется (источники перепроверяются один раз), телеметрия качества сохраняется.
-- После рестарта свежие proofs из `proven.idx` возвращаются в hot-tail (`/ready` снова 200), а startup seed'ы идут первыми (encrypted+proven в начале очереди) и барьер до 35с не даёт fresh-циклу занять `candidate_channel` раньше них. Новая успешная проверка существующего прокси засчитывается как ещё один proof (`okTotal`), поэтому восстановленный прокси попадает в stable-выдачу после первой же ревалидации.
+- Источники планируются по due-времени и свежему качеству: база — `cycle_sleep`. Неизменённые (304, совпавший SHA-256 тела до извлечения или совпавший fingerprint набора кандидатов с кредами) не эмитятся и уходят в backoff 2x/4x/8x (максимум 6ч); изменённые остаются на базе. Низко-выходные/мёртвые источники ранжируются ниже exploration и опрашиваются в 4 раза реже.
+- За цикл берётся не больше `max_sites_per_cycle` самых срочных due-источников; принудительный wake (`Collect now`) обходит расписание.
+- Извлечение одной страницы детерминированно ограничено 20k уникальных кандидатов (`maxExtractCandidates`) до сэмплирования `max_candidates_per_site`. Стартовые seed'ы ставятся в очередь раньше первого цикла сбора (барьер до 35с), чтобы рестарт не оставлял stable/gate пустыми.
+- Состояние источников (ETag/Last-Modified, fingerprint, окно качества, `NextDue` и fingerprint экстрактора — версия алгоритма + хэш `regexp.txt`) атомарно сохраняется в `collector.state_file` (по умолчанию `data/sites.idx`) каждый цикл. Отсутствие файла — холодный старт; удаление файла в простое сбрасывает валидаторы и backoff.
+- При смене `regexp.txt` или алгоритма экстрактора сохранённые ETag/Last-Modified и content-fingerprint сбрасываются, `NextDue` обнуляется (источники перепроверяются один раз), телеметрия качества сохраняется.
+- После рестарта свежие proofs из `proven.idx` возвращаются в hot-tail (`/ready` снова 200). Startup seed'ы идут первыми (encrypted+proven в начале очереди), а барьер до 35с не даёт fresh-циклу занять `candidate_channel` раньше них.
+- Новая успешная проверка существующего прокси засчитывается как ещё один proof (`okTotal`), поэтому восстановленный прокси попадает в stable-выдачу после первой же ревалидации.
 - Ошибки фетча переводят источник в cooldown (`site_cooldown`) после `site_max_fails`; на время cooldown источник пропускается планировщиком (принудительный wake даёт одну дешёвую прямую попытку). Сбросить cooldown можно в админке или через `/api/sources/cooldown`.
 - Во время `probe_outage` понижение качества источников заморожено, а время простоя вычитается из trial/live-окон при восстановлении.
 - Источники, которые не дают кандидатов после `site_zero_yield_cycles` циклов, попадают в gauge `collector_zero_yield_sources` и в лог (раз в 10 минут).
@@ -99,7 +103,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 | Маршрут | Назначение |
 |---|---|
 | `GET /` | UI: Live proxies, Sources, 24h history, sites.txt, Logs |
-| `GET /health` | состояние, heartbeat-и, метрики, сертификат админки |
+| `GET /health` | состояние (включая `version`, `commit`, `build_date`, `dirty`), heartbeat-и, метрики, сертификат админки |
 | `GET /ready` | 200 при proven-прокси, иначе 503 |
 | `GET /api/metrics` | счётчики, rates, gauges (`?format=text` — Prometheus) |
 | `GET /api/logs?category=...` | хвост логов `collector`/`checker`/`serve`/`system` |
@@ -123,6 +127,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 
 - **Serve funnel**: `dial_ok_total`, `tunnels_established_total`, `first_byte_ok_total`, `served_ok_total`; ошибки `dial_fail_*_total`, вытеснения `evictions_dial_total`/`evictions_serve_total`; задержки `serve_dial_le_*`/`serve_ttfb_le_*`, попытки `serve_attempts_*`, ожидание очереди `serve_queue_waits_total`.
 - **Check funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`; длительности `check_duration_*`; TCP `check_tcp_*`.
+- **TLS honesty**: `check_tls_honest_total`, `check_tls_forged_total`, `check_tls_inconclusive_total`; причины `check_tls_inconclusive_dial_total`, `check_tls_inconclusive_timeout_total`, `check_tls_handshake_failed_total`.
 - **Ревалидация**: `reval_checked_total`, `reval_dropped_total`, `reval_doubt_total` (провал засчитан как strike, запись не удалена).
 - **Проверки**: `fresh_checks_total`/`fresh_checks_passed_total` и `reprobe_checks_total`/`reprobe_checks_passed_total` — разбивка `checks_total` на свежие кандидаты и повторные проверки пула.
 - **Пул/очередь**: `reval_*`, `pool_*`, `collector_*` (включая `collector_sites_unchanged_total` и `collector_sites_skipped_not_due_total`), `credentials_*`, `protocol_client_*`, `front_auth_failures_total`, `destination_denied_total`, `export_*`, `webhook_*`, `admin_rate_limited_total`. `cert_alerts_total` считает переходы алертов срока сертификата.
@@ -136,7 +141,7 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 | Симптом | Причина / действие |
 |---|---|
 | Очередь пуста, `/ready` 503 | Проверьте `/api/sources`, cooldown-ы и лог коллектора; нажмите `Collect now`; при пустом списке источников добавьте рабочие URL в `sites.txt`. |
-| Много `dial_fail_failures`/`dial_fail_*` | Умирает пул или проблемы с сетью; проверьте `check_fail_*` и `reval_dropped_total`; при необходимости уменьшите `serve_max_fails`/`serve_retries`. |
+| Много `dial_fail_*_total` или частое событие `dial_failures` | Умирает пул или проблемы с сетью; проверьте `check_fail_*` и `reval_dropped_total`; при необходимости уменьшите `serve_max_fails`/`serve_retries`. |
 | `reval_doubt_total` растёт, `reval_dropped_total` стоит | Проверки нестабильны (тормозят test-сервисы или uplink), а не пул: проверьте `self_ip_urls`/`checkers.toml`, при необходимости увеличьте `demote_after_fails`. |
 | `cert_alerts_total` растёт или `/health` показывает `certificate.expired` | Сертификат TLS-фронта вошёл в 30-дневное окно или истёк: HTTPS-апы начнут падать с TLS-ошибкой, похожей на смерть пула. Замените `tls_cert_file`/`tls_key_file` и перезапустите (hot-reload нет) или удалите пару для самоподписанного; `-check` отклоняет истёкшую пару. |
 | Очередь быстро сокращается | Смотрите `queue_shrink` и `collector_*`: коллектор не успевает или источники умерли; проверьте `max_sites_per_cycle`, `max_candidates_per_site`, `collector.log`. |
@@ -169,14 +174,19 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 
 ## 10. Отдельная подписка для домашнего шлюза
 
-`[export] stable_size = 12` задаёт размер курируемой stable-выборки. `?stable=1` отдаёт только зашифрованные протоколы (`vless`, `trojan`, `ss`, `hy2`, `tuic`) с двумя успешными проверками, без страйков ревалидации/обслуживания, не медленные, без поддельного TLS и с доказательством не старше 30 минут; для VLESS/Trojan обязателен TLS, для Hysteria2/TUIC запрещён `insecure`. Сортировка: число успешных проверок, затем задержка, свежесть, TLS-honesty и ключ. `format=singbox` возвращает готовые outbound-объекты sing-box с тегами `pt-<10 hex>`; ответ содержит учётные данные, поэтому слушатель экспорта должен оставаться на loopback.
+`[export] stable_size = 12` задаёт размер курируемой stable-выборки. `?stable=1` отдаёт только зашифрованные протоколы (`vless`, `trojan`, `ss`, `hy2`, `tuic`) с двумя успешными проверками, без страйков ревалидации/обслуживания, не медленные, без поддельного TLS и с доказательством не старше 30 минут; для VLESS/Trojan обязателен TLS, для Hysteria2/TUIC запрещён `insecure`.
 
-Туннели обновляются автоматически, а не прописаны статично. `protator-gate-sync.timer` запускает синхронизацию через 30 с после загрузки и затем каждые 2 минуты (`OnBootSec=30s`, `OnUnitActiveSec=2min`, `AccuracySec=15s`); она забирает свежий срез loopback-экспорта, который пересобирается каждые `export.refresh_minutes` (по умолчанию 5 минут). Новый стабильный туннель появляется в шлюзе после ближайшей пересборки экспорта и тика таймера (в худшем случае примерно через 5–7 минут). Между синхронизациями `/etc/protator-gate/config.json` — последний удачный снимок: `sing-box` не обращается к экспорту на каждое соединение. Если конфиг изменился, выполняются `sing-box check`, атомарная замена с `config.json.bak` и перезапуск `protator-gate.service`; при неизменном конфиге перезапуска нет, а при ошибке загрузки, валидации или рестарта сохраняется/откатывается прошлый конфиг. `/var/www/sub/protator.json` перегенерируется автоматически при изменении набора пользователей.
+Сортировка: число успешных проверок, затем задержка, свежесть, TLS-honesty и ключ.
+
+`format=singbox` возвращает готовые outbound-объекты sing-box с тегами `pt-<10 hex>`; ответ содержит учётные данные, поэтому слушатель экспорта должен оставаться на loopback.
+
+Туннели обновляются автоматически. `protator-gate-sync.timer` запускает синхронизацию через 30 с после загрузки и затем каждые 2 минуты (`OnBootSec=30s`, `OnUnitActiveSec=2min`, `AccuracySec=15s`); она забирает свежий срез loopback-экспорта, который пересобирается каждые `export.refresh_minutes` (по умолчанию 5 минут). Новый стабильный туннель появляется в шлюзе после ближайшей пересборки экспорта и тика таймера (в худшем случае примерно через 5–7 минут). Между синхронизациями `/etc/protator-gate/config.json` — последний удачный снимок; `sing-box` не обращается к экспорту на каждое соединение.
+
+При изменении конфига выполняются `sing-box check`, атомарная замена с `config.json.bak` и перезапуск `protator-gate.service`; без изменений перезапуска нет. Ошибка загрузки, валидации или рестарта сохраняет/откатывает прошлый конфиг. `/var/www/sub/protator.json` перегенерируется автоматически при изменении набора пользователей.
 
 Изолированный шлюз разворачивается из `deploy/gate/` на хосте с основным `sing-box` (`/etc/sing-box/config.json`, `192.168.31.137`):
 
 - `protator-gate-sync.py` опрашивает `http://127.0.0.1:18899/?stable=1&format=singbox&count=1000`, валидирует outbound-объекты, копирует пользователей из основного VLESS inbound и рендерит отдельный `/etc/protator-gate/config.json` (права 0600) для `protator-gate.service`: собственный VLESS inbound на `0.0.0.0:8444`, `urltest` `protator-auto` поверх stable-точек, те же direct-правила (`geosite-ru`, `geoip-ru`, private) и DNS. При пустом stable-списке финальный outbound — `block` (fail-closed).
-- Перед установкой конфиг проверяется `sing-box check`; при ошибке загрузки/валидации прошлый конфиг сохраняется. Замена атомарная, перед ней пишется `config.json.bak`; при неудачном рестарте конфиг откатывается.
 - Отдельная подписка генерируется в `/var/www/sub/protator.json` (права 0644, профили `protator-<name>`) и не меняет `/var/www/sub/vpn1.json`, основной `sing-box`, Xray, `Auto_Balancer` и провайдерский refresh.
 - `protator-gate.service` запускает отдельный `sing-box` с `AF_NETLINK` и `CAP_NET_ADMIN`/`CAP_NET_RAW` (без `CAP_NET_BIND_SERVICE`: порт 8444 > 1024); `vpn-agent` в `inet vpnctl` дропает заблокированные источники также на TCP 8444.
 
@@ -192,4 +202,8 @@ sudo systemctl enable --now protator-gate-sync.timer
 sudo systemctl start protator-gate-sync.service
 ```
 
-Проверка: `systemctl is-active protator-gate.service`, `systemctl list-timers protator-gate-sync.timer`, затем открыть подписку `http://192.168.31.137:8080/protator.json` в Happ. Для проверки stable-экспорта считайте только число элементов, не выводя тело ответа: `curl -fsS 'http://127.0.0.1:18899/?stable=1&format=singbox&count=1000' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'`. Историю автообновлений смотрите через `journalctl -u protator-gate-sync.service -n 5 --no-pager`: синхронизация пишет только `stable`, `profiles`, `state` и факт изменения конфига/подписки — без UUID, паролей и outbound-ссылок.
+Проверка:
+
+- `systemctl is-active protator-gate.service`; `systemctl list-timers protator-gate-sync.timer`; открыть подписку `http://192.168.31.137:8080/protator.json` в Happ.
+- Число элементов stable-экспорта (тело ответа не выводится): `curl -fsS 'http://127.0.0.1:18899/?stable=1&format=singbox&count=1000' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'`.
+- История автообновлений: `journalctl -u protator-gate-sync.service -n 5 --no-pager`. Синхронизация пишет только `stable`, `profiles`, `state` и факт изменения конфига/подписки, без UUID, паролей и outbound-ссылок.
