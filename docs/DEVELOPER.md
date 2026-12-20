@@ -97,7 +97,7 @@ The production sing-box refreshes on a timer; retry a live test once if it hits 
 ### Deployment
 
 - `deploy/protator.service` — hardened systemd unit for the `/opt/proj` layout (binary `/opt/proj/bin/protator`, writes limited to `data/` and `config/`). On `go-srv` port 8443 belongs to sing-box; set `server.listen_https` to a free port before enabling it.
-- `deploy/deploy.sh` — builds with `-tags with_utls`, atomically replaces `bin/protator`, runs `-check`, restarts the unit when enabled, and optionally waits for `READY_URL`:
+- `deploy/deploy.sh` - refuses a dirty tree unless `ALLOW_DIRTY=1`, builds with `-tags with_utls` into a temp file and atomically replaces `bin/protator`, verifies the installed `-version` reports HEAD, runs `-check`, restarts the unit when enabled, and optionally waits for `READY_URL`:
   `REPO=/opt/proj READY_URL=http://127.0.0.1:9090/ready ./deploy/deploy.sh`
 - First install: `sudo install -m 0644 deploy/protator.service /etc/systemd/system/protator.service && sudo systemctl daemon-reload && sudo systemctl enable --now protator`.
 
@@ -113,8 +113,8 @@ WSL has an older Go (`/usr/local/go`); use `go1.27.5` from the server or ensure 
 
 `.github/workflows/ci.yml` runs on pushes to `master`, `v*` tags and pull requests:
 
-- `test-race`: `go test -tags with_utls ./... -race -count=1`, plus a second pass on the race-sensitive tests (`TestServeConnect`, `TestFrontTunnelsConnect`, `TestSocks5`, `TestCandidatePool`, `TestPinPool`, `TestProxyTransport`, `TestDialTrojan`, `TestDialVLESS`).
-- `quality`: `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy util`, `govulncheck`.
+- `test-race`: `go test -tags with_utls ./... -race -count=1`, plus a `-count=2` pass on the race-sensitive tests (`TestServeConnect`, `TestFrontTunnelsConnect`, `TestSocks5`, `TestSOCKS5`, `TestSocksSettle`, `TestCandidatePool`, `TestPinPool`, `TestProxyTransport`, `TestDialTrojan`, `TestDialVLESS`).
+- `quality`: changelog section check (no duplicate `###` type per release), `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy util`, `govulncheck`.
 - `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l main internal proxy util`.
 - `release` (on `v*` tags): checks tag/`protatorVersion`/CHANGELOG agreement, builds `linux/amd64` and `windows/amd64` with `-tags with_utls`, publishes `SHA256SUMS` and creates the GitHub release from the CHANGELOG section. Tags containing `-` are marked prerelease.
 
@@ -214,12 +214,13 @@ Adding a tab: add the panel + tab button in `index.html`, the handler in the mat
 WebSocket `/ws` (token-gated like the rest of admin except `/health`, `/ready`, `/`, `/static/*`):
 
 ```json
-// server -> client on connect and on changes
-{"type":"state","health":{...},"proxies":[...],"sources":[...],"history":[...]}
-{"type":"update","health":{...},"proxies":[...],"history":[...]}
+// server -> client on connect
+{"type":"state","health":{...},"proxies":[...],"truncated":false,"sources":[...],"history":[...]}
+// server -> client on changes
+{"type":"delta","health":{...},"added":[...],"removed":[...],"updated":[...],"truncated":false}
 ```
 
-The client sends nothing; bucket changes are coalesced to at most one delta per second, with a full heal every 60 s or after a burst.
+The client sends nothing; bucket changes are coalesced to at most one `delta` per second, with a full heal every 60 s or after a burst.
 
 ## Performance tuning
 
@@ -232,7 +233,7 @@ The client sends nothing; bucket changes are coalesced to at most one delta per 
 | Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m` |
 | `reval_doubt_total` rises, drops flat | flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
 | `probe_outages_total` rises | checks run, nothing passes for 15 min | The probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |
-| `cert_alerts_total` rises or `/health` says `certificate.expired` | TLS pair entered the 30-day window or expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `/check` fails an expired configured pair |
+| `cert_alerts_total` rises or `/health` says `certificate.expired` | TLS pair entered the 30-day window or expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `-check` fails an expired configured pair |
 | `collector_zero_yield_sources` > 0 | source produces nothing | Inspect `/api/sources`; fix or remove the source |
 
 ## Release checklist
@@ -280,7 +281,7 @@ All must hold on the exact commit being tagged:
 
 1. Bump `protatorVersion` in `internal/app/version.go` to `X.Y.Z`.
 2. Replace `## [Unreleased]` with `## [X.Y.Z] - YYYY-MM-DD` and leave a fresh
-   empty `## [Unreleased]` with the standard subsection headings.
+   empty `## [Unreleased]`.
 3. Commit `chore(release): vX.Y.Z`, then tag and push:
 
    ```powershell

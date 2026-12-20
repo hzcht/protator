@@ -67,10 +67,10 @@ block_url_suffixes = [".gif", ".jpg", ".svg", ".woff", ".ttf"]
 dial_timeout = "5s"
 tls_handshake_timeout = "8s"
 response_header_timeout = "10s"
-# Idle-pool limits for the checker's and collector's HTTP clients (which keep
-# their own connection pools). The serving transport forces
-# DisableKeepAlives — one fresh chain per client request — so these do nothing
-# on the serving path despite living in [server].
+# Idle-pool limits on the forward dialer's HTTP transport. The serving
+# transport forces DisableKeepAlives — one fresh chain per client request — so
+# the idle pool is never populated and these have no effect on the serving
+# path; the checker and collector build their own transports and pools.
 max_idle_conns = 128
 idle_conn_timeout = "90s"
 # Serving-path resilience: fresh proxy per client request, transparent retry
@@ -405,12 +405,14 @@ keep = 5
 
 [export]
 # The list distribution service: a plain HTTP listener that hands out live
-# (proven-tier) proxies to external consumers. GET /?count=N&format=txt|json
+# (proven-tier) proxies to external consumers. GET /?count=N&format=txt|json|singbox
 #   txt  - one proxy URL per line, scheme://host:port (credentials included
 #          when the proxy has them, same lines as the admin .txt download)
 #   json - [{"url":...,"schema":...,"host":...,"port":...}, ...]
-# Optional filters: ?schema=http|https|socks4|socks5|vless|trojan narrows the
-# snapshot without re-checking anything; it composes with count and format.
+#   singbox - sing-box outbound objects (requires stable=1; see below)
+# Optional filters: ?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic
+# narrows the snapshot without re-checking anything (hysteria2 is an alias for
+# hy2); it composes with count and format.
 # The served list is a RANDOM SAMPLE of the proven tier (served or validated
 # within the 15-minute liveness window), rebuilt every refresh_minutes —
 # consecutive rebuilds hand out different proxies, requests between rebuilds

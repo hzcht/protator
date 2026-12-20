@@ -53,12 +53,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now protator
 ```
 
-Обновление: `REPO=/opt/proj READY_URL=http://127.0.0.1:9090/ready ./deploy/deploy.sh`. Скрипт собирает `bin/protator`, атомарно заменяет бинарник, проверяет конфиг (`-check`), перезапускает unit (если включён) и ждёт `/ready`.
+Обновление: `REPO=/opt/proj READY_URL=http://127.0.0.1:9090/ready ./deploy/deploy.sh`. Скрипт отказывается собирать из грязного дерева (`ALLOW_DIRTY=1` снимает запрет для отладочной сборки), собирает `bin/protator` через временный файл, проверяет, что установленный бинарник сообщает HEAD (`-version`), проверяет конфиг (`-check`), перезапускает unit (если включён) и ждёт `/ready`.
 
 Проверка после старта:
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:9090/health
+```bash
+curl -fsS http://127.0.0.1:9090/health
 ```
 
 `/ready` возвращает 200 только при наличии proven-прокси в очереди (`Bucket.ProvenCount`), иначе 503.
@@ -94,11 +94,11 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 - Поддерживаются HTML/текстовые списки, share-links (`vless://`, `trojan://`, `ss://`, `hy2://`, `tuic://`), base64-подписки и клиентские конфиги (Xray/V2Ray JSON, sing-box JSON, Clash JSON/YAML).
 - `collector.static_links_file` — локальный файл share-links или подписки; перечитывается каждый цикл с source `static://<path>`.
 
-`regexp.txt`: по одному regex на строку, `#` — комментарий. Нужны 1–2 capture groups (ip+port в любом порядке). Универсальные шаблоны и декодеры (`document.write`, spys XOR, base64) встроены в код. Формат и ограничения описаны в `docs/REGEX.md`.
+`regexp.txt`: по одному regex на строку, `#` — комментарий. Нужны 1–2 capture groups: две (ip и port в любом порядке) или одна с IP и портом в предшествующем тексте; группы определяются автоматически. Универсальные шаблоны и декодеры (`document.write`, spys XOR, base64) встроены в код. Формат и ограничения описаны в `docs/REGEX.md`.
 
 ## 5. Админка и API
 
-Основные маршруты (кроме `/health` и `/ready` требуют `admin_token`, если он задан):
+Основные маршруты (без токена открыты `/`, `/static/*`, `/health` и `/ready`; остальные требуют `admin_token`, если он задан):
 
 | Маршрут | Назначение |
 |---|---|
@@ -117,7 +117,7 @@ Invoke-RestMethod http://127.0.0.1:9090/health
 | `POST /api/collector/wake` | внеочередной цикл коллектора |
 | `POST /api/shutdown` | graceful stop (drain, save, flush) |
 | `GET /api/stats/history` | 1440 минутных сэмплов для графиков |
-| `GET /ws` | WebSocket-обновления (state/update) |
+| `GET /ws` | WebSocket-обновления (state/delta) |
 
 Профилирование: `/debug/pprof/...` на админ-порту (за токеном).
 
@@ -143,7 +143,7 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 | Очередь пуста, `/ready` 503 | Проверьте `/api/sources`, cooldown-ы и лог коллектора; нажмите `Collect now`; при пустом списке источников добавьте рабочие URL в `sites.txt`. |
 | Много `dial_fail_*_total` или частое событие `dial_failures` | Умирает пул или проблемы с сетью; проверьте `check_fail_*` и `reval_dropped_total`; при необходимости уменьшите `serve_max_fails`/`serve_retries`. |
 | `reval_doubt_total` растёт, `reval_dropped_total` стоит | Проверки нестабильны (тормозят test-сервисы или uplink), а не пул: проверьте `self_ip_urls`/`checkers.toml`, при необходимости увеличьте `demote_after_fails`. |
-| `cert_alerts_total` растёт или `/health` показывает `certificate.expired` | Сертификат TLS-фронта вошёл в 30-дневное окно или истёк: HTTPS-апы начнут падать с TLS-ошибкой, похожей на смерть пула. Замените `tls_cert_file`/`tls_key_file` и перезапустите (hot-reload нет) или удалите пару для самоподписанного; `-check` отклоняет истёкшую пару. |
+| `cert_alerts_total` растёт или `/health` показывает `certificate.expired` | Сертификат TLS-фронта (тот же файл использует админка) вошёл в 30-дневное окно или истёк: клиенты HTTPS-фронта начнут получать TLS-ошибку, похожую на смерть пула. Замените `tls_cert_file`/`tls_key_file` и перезапустите (hot-reload нет) или удалите пару для самоподписанного; `-check` отклоняет истёкшую пару. |
 | Очередь быстро сокращается | Смотрите `queue_shrink` и `collector_*`: коллектор не успевает или источники умерли; проверьте `max_sites_per_cycle`, `max_candidates_per_site`, `collector.log`. |
 | Все запросы 502/ошибка CONNECT | Проверьте `/health` (`queue_live`, `hot`, `proven`), наличие `proxy_auth` у клиента (407), ACL `deny_destinations`, свободные порты и firewall. |
 | `front_auth_failures_total` растёт | Клиент не передаёт или неверно передаёт `Proxy-Authorization` (HTTP/HTTPS) / RFC 1929 (SOCKS5). |
@@ -166,7 +166,7 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 
 **Как проверить один прокси вручную?** Взять URL из `data/debug_proxies.txt` или `/api/proxies?scope=served` и выполнить `curl -x <scheme>://<host>:<port> https://httpbin.org/ip`.
 
-**Как подключить свои прокси или подписку?** Поддерживаются share-links/подписки в `sites.txt` (включая Xray JSON/Clash YAML) и локальный файл `collector.static_links_file`. Локальные и private-адреса отклоняются checker-ом (bogon filter); для тестов используется `allowed / live` harness.
+**Как подключить свои прокси или подписку?** Поддерживаются share-links/подписки в `sites.txt` (включая Xray JSON/Clash YAML) и локальный файл `collector.static_links_file`. Локальные и private-адреса отклоняются checker-ом (bogon filter); интеграционные и live-тесты отключают фильтр полем `allowBogon` у `Checker`, в рабочем конфиге его нет.
 
 **Как сменить порты?** В `config/config.toml` (`[server] listen/listen_https`, `[socks5] listen`, `server.admin_listen`, `[export] listen`) и перезапустить процесс.
 

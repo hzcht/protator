@@ -8,7 +8,7 @@ same window (/api/metrics before/after: served, dial failures, evictions, block
 pages), and the goroutine count before vs after (a leak shows here, not in the
 request stats).
 
-Exit codes: 0 = thresholds met, 1 = thresholds missed, 2 = front-end unusable.
+Exit codes: 0 = thresholds met, 1 = thresholds missed.
 #>
 [CmdletBinding()]
 param(

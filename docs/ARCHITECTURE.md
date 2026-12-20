@@ -222,7 +222,7 @@ flowchart TB
 | `GET /api/logs?category=...` | In-memory log tail (`collector`/`checker`/`serve`/`system`) |
 | `GET /api/config` | Effective config with secrets redacted |
 | `GET /api/stats/history` | 24h ring (1440 samples) |
-| `GET /ws` | WebSocket state/update messages (`state`, `delta`), coalesced ≤1/s with 60 s heals |
+| `GET /ws` | WebSocket state/delta messages (`state` on connect, `delta` on changes), coalesced ≤1/s with 60 s heals |
 | `/debug/pprof/...` | Profiles (token-gated) |
 
 Scopes: `hot` = what the picker samples, `served` = carried real traffic in the window, `checked` = validated in the window, `all` = entire queue including unproven.
@@ -295,17 +295,28 @@ Shapes: `scheme://user:pass@host:port`, bare `user:pass@host:port`, and column f
 
 ## 11. Configuration reference
 
-Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `proxy/config_defaults.go` only fills keys the file omits.
+Defaults below are the shipped `config/config.toml` values. Keys commented out in the shipped file (`admin_token`, `proven_latency_max`, `geoip_db_path`, `geoip_asn_db_path`) are unset there and run with the off/empty value shown; `fillDefaults` in `proxy/config_defaults.go` only fills keys the file omits.
 
 ### `[server]`
 
 | Key | Default | Description |
 |---|---|---|
 | `listen` / `listen_https` | `127.0.0.1:8888` / `127.0.0.1:8443` | HTTP/HTTPS forward listeners |
+| `tls_cert_file` / `tls_key_file` | `""` / `""` | TLS front cert/key pair; must be set together, else an ephemeral self-signed cert is generated at startup |
+| `read_timeout` / `write_timeout` / `idle_timeout` | `60s` / `120s` / `90s` | Client-side HTTP server timeouts (0 disables) |
+| `keep_alives` | true | HTTP keep-alives on the forward fronts |
+| `verbose` | false | goproxy verbose logging |
 | `proxy_auth` | `[]` | `user:pass` entries for all forward fronts (HTTP Basic / SOCKS5 RFC 1929) |
 | `require_proxy_auth` | true | Refuse non-loopback open forward listener |
 | `deny_destinations` | private/bogon CIDRs | Literal-IP/`localhost` target ACL; explicit `[]` disables |
+| `block_connect` | host regex list | CONNECT host:port regexes rejected outright |
+| `waste_hosts` | 4 hosts | Hosts answered locally with an empty `Waste` body |
+| `block_url_suffixes` | `.gif`, `.jpg`, `.svg`, `.woff`, `.ttf` | URL path suffixes answered with the same empty body |
 | `max_proxies` | 2,000,000 | Live queue cap |
+| `dial_timeout` | `5s` | Upstream TCP dial timeout |
+| `tls_handshake_timeout` | `8s` | Upstream TLS handshake timeout |
+| `response_header_timeout` | `10s` | Upstream response-header timeout |
+| `max_idle_conns` / `idle_conn_timeout` | 128 / `90s` | Idle-pool limits on the forward dialer's transport; inert on the serving path while `DisableKeepAlives` is on (checker and collector build their own transports) |
 | `serve_retries` | 3 | Failover attempts |
 | `serve_max_fails` | 3 | Consecutive failures before eviction |
 | `pick_probes` | 8 | Rejection-sampling probes per pick |
@@ -314,12 +325,15 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `serve_total_timeout` | 25s | Per-request budget |
 | `serve_connect_probe` | 3s | CONNECT first-byte deadline |
 | `serve_response_probe` | 3s | Plain HTTP first-byte deadline |
+| `serve_block_detect` | true | Interstitial/block-page detection on 200 text/html responses |
+| `serve_block_max_bytes` | 16384 | Max body bytes read by the block-page sniff |
 | `serve_sniff_timeout` | 3s | Block-page body sniff budget |
 | `serve_require_proven` | false | Fail-closed serving on proven tiers |
 | `serve_pin_by` | `conn` | Stickiness key: `conn` or `client` |
 | `serve_pin_ttl` / `serve_pin_max` | `10m` / 100000 | Pin TTL and table cap |
+| `shutdown_timeout` | `10s` | Graceful-shutdown drain budget (in-flight requests and checker workers; queue saved after drain) |
 | `admin_listen` | `127.0.0.1:9090` | Admin listener (empty disables) |
-| `admin_token` | `""` | Bearer/query token for admin routes except `/health`, `/ready` |
+| `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
 
 ### `[socks5]`
@@ -337,19 +351,22 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 |---|---|---|
 | `workers` | 600 | Parallel validation workers |
 | `channel_size` | 10,000 | Candidate channel buffer |
-| `self_ip_urls` | 2 services | Exit-IP probe endpoints |
+| `self_ip_urls` | 2 HTTP + 1 HTTPS | Exit-IP probes: two HTTP services race for the anonymity verdict; the HTTPS service proves CONNECT tunnelling |
 | `tests_file` | `config/checkers.toml` | Content test templates |
 | `tcp_timeout` | 8s | TCP pre-dial timeout (one per candidate; skipped for hy2/tuic) |
 | `connect_timeout` | 30s | Proxy/TLS connect timeout |
+| `tls_handshake_timeout` | 30s | TLS handshake timeout for checker probe transports |
 | `response_timeout` | 60s | HTTP response timeout |
 | `total_timeout` | 60s | Per-attempt ceiling |
 | `check_budget` | 90s | Whole-candidate ceiling (0 disables) |
 | `probe_order` | `["http","socks5","socks4","https"]` | Protocol probe order for schema-less candidates |
+| `leak_probe_urls` | 2 HTTPS echo endpoints | Header-echo endpoints for transparent-leak detection (empty = off) |
 | `require_stable_exit` | true | Reject rotating exit IPs |
 | `e2e_probe` | true | Serving-path tunnel probe |
 | `tls_probe_host` | `api.ipify.org:443` | Exit-honesty TLS target (`off` disables); evidence only |
 | `proven_latency_max` | 0 (off) | Mark slow validations so the picker demotes them |
-| `geoip_db_path` | `""` | MaxMind City database |
+| `geoip_db_path` | `""` | MaxMind City database (country) |
+| `geoip_asn_db_path` | `""` | MaxMind ASN database (`AS12345 Provider`) |
 
 ### `[collector]`
 
@@ -361,13 +378,18 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `fetch_workers` | 10 | Parallel source fetches |
 | `fetch_retries` | 5 | Via-proxy retries on failure |
 | `http_timeout` | 45s | Fetch timeout |
+| `page_timeout` | 30s | Playwright page timeout (`use_browser`) |
 | `cycle_sleep` | 25m | Delay between cycles; base source poll interval |
+| `site_cooldown` | 30m | Cooldown after `site_max_fails` consecutive fetch failures; a forced wake still makes one direct attempt |
+| `site_max_fails` | 3 | Consecutive fetch failures before a source enters cooldown |
 | `max_sites_per_cycle` | 60 | Cap on the most urgent due sources per cycle (0 = all due) |
 | `max_candidates_per_site` | 1000 | Cap per source per cycle |
+| `max_candidates` | 200000 | Persisted candidate-pool cap (oldest evicted first) |
 | `pool_retry_batch` | 250 | Pool re-probe batch size |
 | `pool_retry_interval` | 3m | Pool re-probe interval |
 | `site_zero_yield_cycles` | 3 | Fetches before a zero-yield source is reported |
 | `use_browser` | false | Playwright fallback |
+| `browser_headless` | true | Run the Playwright browser headless |
 | `static_links_file` | `""` | Local links/subscription file loaded as `static://<path>` |
 
 ### `[storage]`
@@ -380,6 +402,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `proven_file` | `data/proven.idx` | Warm-tier sidecar |
 | `candidates_file` | `data/candidates.lst` | Failed-candidate pool |
 | `debug_proxies_file` | `data/debug_proxies.txt` | Last validated proxies |
+| `debug_proxies_max` | 50 | Lines kept in `debug_proxies.txt` |
 | `save_interval` | 1m | Queue save interval |
 | `revalidate_interval` | 15m | Revalidation interval |
 | `revalidate_workers` | 200 | Parallel revalidation workers |
@@ -416,7 +439,7 @@ Defaults below are the shipped `config/config.toml` values; `fillDefaults` in `p
 | `list_size` | 1000 | Sample size / max per request |
 | `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
 
-`GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|tuic` filters the snapshot before `count`; unknown values return 400. The snapshot is rebuilt every `refresh_minutes`.
+`GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. The snapshot is rebuilt every `refresh_minutes`.
 
 `?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty and key.
 

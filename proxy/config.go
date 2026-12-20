@@ -70,10 +70,11 @@ type ServerConfig struct {
 	ResponseHeader   Duration `toml:"response_header_timeout"`
 	MaxIdleConns     int      `toml:"max_idle_conns"`
 	IdleConnTimeout  Duration `toml:"idle_conn_timeout"`
-	// ^ Both govern the checker's and the collector's clients (which keep
-	// their own idle pools). The serving transport forces
-	// DisableKeepAlives — every client request gets a fresh chain — so these
-	// knobs do nothing on the serving path despite living in [server].
+	// ^ Both configure the idle pool of the forward dialer's HTTP transport.
+	// The serving transport forces DisableKeepAlives - every client request
+	// gets a fresh chain - so the pool is never populated and these knobs do
+	// nothing on the serving path despite living in [server]; the checker and
+	// collector build their own transports with independent pools.
 	// Serving-path resilience: every client request gets a freshly picked
 	// proxy; on dial failure it is retried with a different one.
 	ServeRetries  int `toml:"serve_retries"`
@@ -147,9 +148,9 @@ type ServerConfig struct {
 	// Listening on 127.0.0.1 (or "localhost:port") recommended; the port
 	// carries no proxy traffic and no auth by default.
 	//
-	// admin_token, when set, is required on every request but /health and
-	// /ready, either as "Authorization: Bearer <token>" or as a ?token= query
-	// parameter. It exists for the case admin_listen leaves the loopback
+	// admin_token, when set, is required on every request but /health, /ready
+	// and the static shell (/ and /static/*), either as "Authorization: Bearer
+	// <token>" or as a ?token= query parameter. It exists for the case admin_listen leaves the loopback
 	// interface: the page edits sites.txt and can drop proxies from the queue,
 	// so an unauthenticated listener on a routable address is a remote kill
 	// switch. Empty token + non-loopback address is a loud startup warning,
@@ -171,9 +172,9 @@ type Socks5Config struct {
 }
 
 // ExportConfig controls the list distribution service: a plain HTTP listener
-// that hands out the requested number of live (proven-tier) proxies as txt or
-// json. It is a read-only data channel — no editing, no token, loopback by
-// default, loud warning when bound outside the host.
+// that hands out the requested number of live (proven-tier) proxies as txt,
+// json or singbox. It is a read-only data channel - no editing, no token,
+// loopback by default, loud warning when bound outside the host.
 type ExportConfig struct {
 	Enabled bool   `toml:"enabled"`
 	Listen  string `toml:"listen"`

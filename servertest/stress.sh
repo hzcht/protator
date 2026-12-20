@@ -11,7 +11,7 @@
 #   * goroutine count before vs after (a leak shows here, not in the request
 #     stats)
 #
-# Exit codes: 0 = thresholds met, 1 = thresholds missed, 2 = front-end unusable.
+# Exit codes: 0 = thresholds met, 1 = thresholds missed.
 set -u
 export LC_ALL=C
 

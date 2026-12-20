@@ -29,7 +29,7 @@ All forward fronts default to loopback, and the shipped `config/config.toml` set
 
 `server.deny_destinations` (default private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
 
-For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2`, `tuic`.
+For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2` (`hysteria2` is an alias), `tuic`.
 
 `?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext/no-TLS/insecure Hysteria2/TUIC. It is ranked by successful-proof count, then latency, then freshness.
 
@@ -39,9 +39,9 @@ For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, 
 
 ## Admin page
 
-Open `http://127.0.0.1:9090/` (or `https://` on the same port; set `server.admin_token` to require a token, except `/health` and `/ready`).
+Open `http://127.0.0.1:9090/` (or `https://` on the same port; set `server.admin_token` to require a Bearer header or `?token=` on the API, WebSocket and pprof; only `/`, `/static/*`, `/health` and `/ready` stay open).
 
-- **Live proxies** — scopes `hot` (curated proving tail), `served` (carried client traffic recently), `checked` (validated recently), `all` (whole queue). Filter by `?country=US&asn=AS12345`; download `text`, `csv` or `jsonl`; retest selected rows or drop one from the queue.
+- **Live proxies** — scopes `hot` (curated tail of recently proven proxies the picker samples first), `served` (carried client traffic recently), `checked` (validated recently), `all` (whole queue). Filter by `?country=US&asn=AS12345`; download `text`, `csv` or `jsonl`; retest selected rows or drop one from the queue.
 - **Sources** — per-source yield, live count, failures, next-due schedule and cooldown from `sites.txt`; reset cooldown or delete sources.
 - **24h history** — one sample per minute: queue sizes and request/check/dial-failure rates.
 - **sites.txt** — edit sources in place (validated, normalized, atomic write with `.bak`, reloaded next cycle).
@@ -87,7 +87,7 @@ Sources can also be client-config subscription documents: Xray/V2Ray JSON (singl
 | `data/sites.idx` | Per-source validators, content fingerprints, extractor fingerprint, recent-quality window and next-due schedule (atomic save each cycle; missing starts cold). |
 | `data/debug_proxies.txt` | Last N freshly validated proxies. |
 | `data/logs/` | Rotating `collector`, `checker`, `serve`, `system` logs. |
-| `data/GeoIP2-City.mmdb` | Optional MaxMind database for country/ASN lookup. |
+| `GeoIP2-City.mmdb` / `GeoLite2-ASN.mmdb` | Optional MaxMind databases (not bundled); point `checker.geoip_db_path` / `checker.geoip_asn_db_path` at them for country/ASN lookup. |
 
 ## Build and test
 

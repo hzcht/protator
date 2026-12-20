@@ -358,8 +358,8 @@ func (d *ForwardDialer) dialHTTP(ctx context.Context, network, addr string) (net
 //
 // The consequence, which the config comments must make plain, is that
 // server.max_idle_conns and server.idle_conn_timeout have no effect here: with
-// keep-alives disabled the idle pool is never populated. They still govern the
-// checker's and collector's own clients.
+// keep-alives disabled the idle pool is never populated, and the checker and
+// collector build their own transports with independent pools.
 func (d *ForwardDialer) NewTransport() *http.Transport {
 	return &http.Transport{
 		DialContext:           d.dialHTTP,

@@ -6,7 +6,7 @@ against the expectation, and prints diagnostics: status, latency, which front
 answered, how many distinct exit IPs the rotating pool produced, and whether the
 upstream leaked our own address.
 
-Exit codes: 0 = all passed, 1 = at least one failure, 2 = front-end unreachable.
+Exit codes: 0 = all passed, 1 = at least one failure.
 #>
 [CmdletBinding()]
 param(

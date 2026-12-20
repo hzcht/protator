@@ -17,8 +17,9 @@ import (
 
 // The list distribution service: one more channel for handing out proxies,
 // next to the serving fronts and the admin page. A plain HTTP listener that
-// answers GET / with the requested number of live proxies (txt or json), from
-// a list rebuilt as a random sample of the proven tier every n minutes.
+// answers GET / with the requested number of live proxies (txt, json or
+// singbox), from a list rebuilt as a random sample of the proven tier every n
+// minutes.
 //
 // It is deliberately NOT part of the admin surface: no token, no editing, no
 // per-request ranking. A consumer script polls it on a schedule; the served
