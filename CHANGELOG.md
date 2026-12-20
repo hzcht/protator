@@ -8,6 +8,8 @@ nobody can find.
 
 ## [Unreleased]
 
+## [0.2.0-rc.1] - 2026-12-20
+
 ### Added
 
 - **Build identity in `-version` and `/health`.** `protatorVersion` stays the
@@ -629,6 +631,9 @@ nobody can find.
 
 ### Changed
 
+- **Admin token gate deduplicated.** `tokenFromRequest` and `tokenMatches`
+  (via `crypto/subtle`) replace two copies of the extraction and a
+  hand-rolled compare; `TestTokenFromRequest`, `TestTokenMatches`.
 - **TCP pre-dial timeout cut from 34s to 8s.** The 2026-12-20 soak showed the
   pre-dial stage spending 1.23M dial-seconds over 73 min (65,024 dials, avg
   19 s; 34,833 timeouts, 53.6%) and 41,296 of 55,099 failed checks (75%)

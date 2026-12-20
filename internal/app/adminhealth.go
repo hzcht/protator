@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -323,15 +324,7 @@ func (a *admin) requireAdminToken(next http.HandlerFunc) http.HandlerFunc {
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		given := r.Header.Get("Authorization")
-		if v := strings.TrimPrefix(given, "Bearer "); v != given && v != "" {
-			given = v
-		} else if v := r.URL.Query().Get("token"); v != "" {
-			given = v
-		} else {
-			given = ""
-		}
-		if !constantTimeEqual(given, token) {
+		if !tokenMatches(tokenFromRequest(r), token) {
 			proxy.Stats.AdminAuthFailures.Add(1)
 			writeError(w, http.StatusUnauthorized, "invalid or missing admin token")
 			return
@@ -350,15 +343,7 @@ func (a *admin) requireAdminTokenWS(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		given := r.Header.Get("Authorization")
-		if v := strings.TrimPrefix(given, "Bearer "); v != given && v != "" {
-			given = v
-		} else if v := r.URL.Query().Get("token"); v != "" {
-			given = v
-		} else {
-			given = ""
-		}
-		if !constantTimeEqual(given, token) {
+		if !tokenMatches(tokenFromRequest(r), token) {
 			proxy.Stats.AdminAuthFailures.Add(1)
 			writeError(w, http.StatusUnauthorized, "invalid or missing admin token")
 			return
@@ -367,15 +352,18 @@ func (a *admin) requireAdminTokenWS(next http.Handler) http.Handler {
 	})
 }
 
-// constantTimeEqual compares two tokens without leaking their common prefix
-// length through timing.
-func constantTimeEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
+// tokenFromRequest reads the admin token from Authorization: Bearer (scripts,
+// API clients) or ?token= (the web UI uses the query form on the WebSocket
+// upgrade, where headers cannot be set).
+func tokenFromRequest(r *http.Request) string {
+	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && v != "" {
+		return v
 	}
-	var v byte
-	for i := 0; i < len(a); i++ {
-		v |= a[i] ^ b[i]
-	}
-	return v == 0
+	return r.URL.Query().Get("token")
+}
+
+// tokenMatches compares the presented token with the configured one in
+// constant time (crypto/subtle, same primitive as the forward-front auth).
+func tokenMatches(given, token string) bool {
+	return subtle.ConstantTimeCompare([]byte(given), []byte(token)) == 1
 }

@@ -158,5 +158,7 @@ jobs:
             on && /^### / {sub(/^### /, "#### ")}
             on {print}
           ' CHANGELOG.md > dist/RELEASE_NOTES.md
+          extra=""
+          case "$tag" in *-*) extra="--prerelease" ;; esac
           gh release create "$tag" dist/protator-* dist/SHA256SUMS \
-            --title "protator $tag" --notes-file dist/RELEASE_NOTES.md
+            --title "protator $tag" --notes-file dist/RELEASE_NOTES.md $extra

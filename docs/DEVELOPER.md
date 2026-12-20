@@ -298,7 +298,8 @@ All must hold on the exact commit being tagged:
 
 - Pre-release soak builds are tagged `vX.Y.Z-rc.N` (same gates; `protatorVersion`
   carries the suffix while testing and drops it for the final tag of the same
-  code). A failed soak gets a fix and `rc.N+1`, never a moved tag.
+  code; the release job publishes such a tag as a GitHub prerelease). A failed
+  soak gets a fix and `rc.N+1`, never a moved tag.
 - A hotfix is the next patch tag from `master`: minimal fix, full gate set,
   smoke pair. The 24-hour soak is waived only when the change touches neither
   `collector`, `checker`, `serve` nor `storage`, and the reason goes into the
