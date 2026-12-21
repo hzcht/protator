@@ -362,6 +362,64 @@ func TestEmitPlainBacklogArchivesInsteadOfBlocking(t *testing.T) {
 	}
 }
 
+// When plain intake is paused at high water and proven then drops below low
+// water mid-stream, the SLO latch re-evaluates at each plainRecheckBatch and
+// plain candidates start flowing to the checker channel again instead of being
+// archived to the pool. This is the burst-resume bound: a resumed cycle must
+// not dump its whole list past high water, and once below low water it must
+// not keep archiving.
+func TestEmitResumeAtLowWaterAdmitsPlainAgain(t *testing.T) {
+	b, proved := provenTestBucket(t, 5)
+	cp := newTestPool(t)
+	cfg := &Config{}
+	cfg.Collector.ProvenLowWater = 2
+	cfg.Collector.ProvenHighWater = 5
+	c := &Collector{cfg: cfg, bucket: b, pool: cp, seen: make(map[string]time.Time)}
+
+	// Phase 1: at high water, plain intake is paused — every plain candidate
+	// is archived to the pool, nothing enters the channel.
+	out1 := make(chan Candidate, 4)
+	cands1 := make([]Candidate, 5)
+	for i := range cands1 {
+		cands1[i] = Candidate{Host: "192.0.2.70", Port: 9000 + i, Schema: "http"}
+	}
+	if n := c.emit(context.Background(), "http://site1/", cands1, out1); n != 0 {
+		t.Fatalf("phase 1 emit = %d, want 0 (paused: all plain archived)", n)
+	}
+	if cp.Len() != 5 {
+		t.Fatalf("phase 1 pool Len = %d, want 5 archived", cp.Len())
+	}
+	if !c.intakeSaturated {
+		t.Fatal("phase 1: intake must be latched saturated at high water")
+	}
+
+	// Drop below low water: remove 4 of 5 proven.
+	for i := 0; i < 4; i++ {
+		b.Remove(proved[i])
+	}
+	if got := b.ProvenCount(); got != 1 {
+		t.Fatalf("ProvenCount = %d, want 1", got)
+	}
+	if c.intakeIsSaturated() {
+		t.Fatal("phase 2: saturated must clear at/below low water")
+	}
+
+	// Phase 2: plain intake open again, channel empty — plain candidates flow
+	// to the checker instead of being archived. Channel cap 64 → plainBacklog 8,
+	// so all 3 fit.
+	out2 := make(chan Candidate, 64)
+	cands2 := make([]Candidate, 3)
+	for i := range cands2 {
+		cands2[i] = Candidate{Host: "192.0.2.80", Port: 9000 + i, Schema: "http"}
+	}
+	if n := c.emit(context.Background(), "http://site2/", cands2, out2); n != 3 {
+		t.Fatalf("phase 2 emit = %d, want 3 (plain intake open)", n)
+	}
+	if cp.Len() != 5 {
+		t.Fatalf("phase 2 pool Len = %d, want 5 (unchanged, nothing archived)", cp.Len())
+	}
+}
+
 // via-proxy attempts that failed on the proxy itself must not charge their
 // status class or Retry-After to the target source; target-side answers still
 // feed the aggregate classification.
