@@ -17,13 +17,28 @@ import (
 // URLs are still collected, just not scored.
 const maxTrackedSites = 200000
 
+// failKind classifies why a source fetch failed. The kind drives the source's
+// scheduling policy: not_found is a dead URL, captcha/blocked is an anti-bot
+// answer, rate_limited honors Retry-After, network is transient and backs off
+// exponentially. A failed source's streak only resets on a successful fetch.
+type failKind string
+
+const (
+	failKindOther       failKind = "other"
+	failKindNetwork     failKind = "network"
+	failKindNotFound    failKind = "not_found"
+	failKindCaptcha     failKind = "captcha"
+	failKindBlocked     failKind = "blocked"
+	failKindRateLimited failKind = "rate_limited"
+)
+
 // SiteStat is per-source collection telemetry for one sites.txt entry: what the
 // last fetch produced, how it has been behaving, and how much of what it
 // produced is still alive in the live queue.
 type SiteStat struct {
 	URL       string    `json:"url"`
 	OK        bool      `json:"ok"`
-	Fails     int       `json:"fails"`
+	Fails     int       `json:"fails"`   // consecutive failed fetches; reset only by a success
 	Found     int       `json:"found"`   // candidates extracted, last cycle
 	Emitted   int       `json:"emitted"` // candidates pushed downstream, last cycle
 	Alive     int       `json:"alive"`   // of its candidates, live in the queue now
@@ -34,6 +49,12 @@ type SiteStat struct {
 	LastOK    time.Time `json:"last_ok"`
 	CoolUntil time.Time `json:"cool_until"`
 	LastNote  string    `json:"last_note"`
+	// FailKind is the class of the most recent failure; ExcludedUntil is set
+	// while the source is quarantined after site_exclude_after consecutive
+	// failures (it is skipped even on a forced wake and revives automatically
+	// when the window expires).
+	FailKind      string    `json:"fail_kind,omitempty"`
+	ExcludedUntil time.Time `json:"excluded_until,omitempty"`
 
 	// Conditional GET support: store ETag and Last-Modified from last successful fetch
 	// to send If-None-Match / If-Modified-Since on next fetch (304 = no changes).
@@ -90,9 +111,14 @@ type SiteRegistry struct {
 	alive map[string]int // source -> live proxies in the bucket (refreshed on demand)
 	rng   *rand.Rand
 	cycle int64
-	// Cooldown policy, copied from collector.site_max_fails / site_cooldown.
+	// Cooldown policy, copied from collector.site_max_fails / site_cooldown and
+	// the failure-kind extension (park/exclude). Defaults keep the legacy
+	// 3-fails/30m behaviour for callers that do not set the new policy.
 	failLimit    int
 	cooldown     time.Duration
+	park         time.Duration
+	excludeAfter int
+	excludeDur   time.Duration
 	baseInterval time.Duration
 	// clock is overridable in tests; production always uses time.Now.
 	clock func() time.Time
@@ -140,8 +166,27 @@ func NewSiteRegistry(failLimit int, cooldown time.Duration) *SiteRegistry {
 		rng:          rand.New(rand.NewSource(time.Now().UnixNano())), // #nosec G404 -- selection jitter, not cryptographic
 		failLimit:    failLimit,
 		cooldown:     cooldown,
+		park:         24 * time.Hour,
+		excludeAfter: 5,
+		excludeDur:   7 * 24 * time.Hour,
 		baseInterval: defaultSiteBaseInterval,
 		clock:        time.Now,
+	}
+}
+
+// SetFailurePolicy installs the failure-kind durations and exclusion threshold
+// from collector config. Non-positive values keep the current setting.
+func (r *SiteRegistry) SetFailurePolicy(park, excludeDur time.Duration, excludeAfter int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if park > 0 {
+		r.park = park
+	}
+	if excludeDur > 0 {
+		r.excludeDur = excludeDur
+	}
+	if excludeAfter > 0 {
+		r.excludeAfter = excludeAfter
 	}
 }
 
@@ -244,16 +289,47 @@ func (r *SiteRegistry) Failed(url string) bool {
 	}
 	if !r.now().Before(s.CoolUntil) {
 		s.CoolUntil = time.Time{}
-		// Decay the failure streak with the cooldown. Without this Fails
-		// stays >= failLimit forever after the first cooldown, so the very
-		// next failure re-arms a full 30-minute cooldown — site_max_fails
-		// silently becomes "3 fails ever, then 1 fail per cooldown" and a
-		// flapping source never regains retries/browser fallback.
-		// ResetCooldown zeroes Fails for the same reason.
-		s.Fails = 0
+		if !s.ExcludedUntil.IsZero() && !r.now().Before(s.ExcludedUntil) {
+			s.ExcludedUntil = time.Time{}
+		}
+		// Keep Fails across the cooldown. The streak is the evidence the
+		// exclusion policy counts and the exponential backoff sizes from; a
+		// success is the only thing that clears it. Resetting it here made
+		// "N repeated failures" impossible to observe.
 		return false
 	}
 	return true
+}
+
+// Excluded reports whether the source is quarantined after repeated failures.
+// Excluded sources are skipped by the collector even on a forced wake; the
+// admin "retry now" action clears the quarantine early.
+func (r *SiteRegistry) Excluded(url string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.statLocked(url)
+	if s == nil || s.ExcludedUntil.IsZero() {
+		return false
+	}
+	return r.now().Before(s.ExcludedUntil)
+}
+
+// FilterExcluded returns urls without currently quarantined sources, keeping
+// input order. Used by forced-wake cycles so excluded sources cannot take a
+// slot just to be skipped by fetch.
+func (r *SiteRegistry) FilterExcluded(urls []string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	out := make([]string, 0, len(urls))
+	for _, u := range urls {
+		s := r.stats[u]
+		if s != nil && !s.ExcludedUntil.IsZero() && now.Before(s.ExcludedUntil) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // ResetCooldown clears a site's failure cooldown and its consecutive-failure
@@ -269,9 +345,11 @@ func (r *SiteRegistry) ResetCooldown(url string) bool {
 	if s == nil {
 		return false
 	}
-	cooling := !s.CoolUntil.IsZero()
+	cooling := !s.CoolUntil.IsZero() || !s.ExcludedUntil.IsZero()
 	s.CoolUntil = time.Time{}
+	s.ExcludedUntil = time.Time{}
 	s.Fails = 0
+	s.FailKind = ""
 	s.NextDue = time.Time{} // operator retry-now bypasses backoff/cooldown
 	return cooling
 }
@@ -285,8 +363,13 @@ func (r *SiteRegistry) Record(url string, ok bool, found, emitted int, note stri
 
 // RecordFetch files the outcome of one fetch attempt, including its content
 // fingerprint and whether the content changed. It returns true when this
-// failure armed (or re-armed) the cooldown, so the caller can log the
-// transition.
+// failure armed (or re-armed) a cooldown, so the caller can log the
+// transition. It is the kind-less wrapper for callers that only have a note;
+// the collector uses recordFetchKind with the classified failure kind.
+func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string) bool {
+	return r.recordFetchKind(url, ok, found, emitted, changed, bodyHash, candHash, candCount, note, failKindOther, 0)
+}
+
 func (r *SiteRegistry) rollWindowLocked(s *SiteStat, now time.Time) {
 	if s.WinStart.IsZero() {
 		s.WinStart = now
@@ -300,7 +383,7 @@ func (r *SiteRegistry) rollWindowLocked(s *SiteStat, now time.Time) {
 	}
 }
 
-func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string) bool {
+func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string, kind failKind, retryAfter time.Duration) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.statLocked(url)
@@ -318,6 +401,8 @@ func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, chan
 		s.OK = true
 		s.Fails = 0
 		s.CoolUntil = time.Time{}
+		s.ExcludedUntil = time.Time{}
+		s.FailKind = ""
 		s.LastOK = now
 		r.rollWindowLocked(s, now)
 		s.WinCycles++
@@ -346,14 +431,73 @@ func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, chan
 	}
 	s.OK = false
 	s.Fails++
-	if s.Fails < r.failLimit {
+	if kind == "" {
+		kind = failKindOther
+	}
+	s.FailKind = string(kind)
+
+	// Repeated failures quarantine the source for a long window. The streak
+	// survives cooldown/park expiry; only a successful fetch clears it. It is
+	// scheduled, never deleted from sites.txt.
+	if r.excludeAfter > 0 && s.Fails >= r.excludeAfter {
+		wasCooling := s.Cooling(now)
+		until := now.Add(r.excludeDur)
+		s.ExcludedUntil = until
+		s.CoolUntil = until
+		s.NextDue = until
+		return !wasCooling
+	}
+
+	switch kind {
+	case failKindNotFound:
+		// A 404/410 is a dead URL: park immediately instead of burning
+		// fetch attempts on it, but keep the source for the next day.
+		wasCooling := s.Cooling(now)
+		s.CoolUntil = now.Add(r.park)
+		s.NextDue = s.CoolUntil
+		return !wasCooling
+	case failKindCaptcha, failKindBlocked:
+		if s.Fails >= r.failLimit {
+			wasCooling := s.Cooling(now)
+			s.CoolUntil = now.Add(r.park)
+			s.NextDue = s.CoolUntil
+			return !wasCooling
+		}
+		s.NextDue = now.Add(r.intervalLocked())
+		return false
+	case failKindRateLimited:
+		// Honor Retry-After when the server sent one; otherwise back off for
+		// site_cooldown. Bounded by the park duration so a huge header cannot
+		// freeze a source forever.
+		wait := retryAfter
+		if wait <= 0 {
+			wait = r.cooldown
+		}
+		if r.park > 0 && wait > r.park {
+			wait = r.park
+		}
+		wasCooling := s.Cooling(now)
+		s.CoolUntil = now.Add(wait)
+		s.NextDue = s.CoolUntil
+		return !wasCooling
+	default: // network / other failures: exponential backoff
+		if s.Fails >= r.failLimit {
+			exp := s.Fails - r.failLimit
+			if exp > 16 {
+				exp = 16
+			}
+			delay := r.cooldown * time.Duration(1<<exp)
+			if r.park > 0 && delay > r.park {
+				delay = r.park
+			}
+			wasCooling := s.Cooling(now)
+			s.CoolUntil = now.Add(delay)
+			s.NextDue = s.CoolUntil
+			return !wasCooling
+		}
 		s.NextDue = now.Add(r.intervalLocked())
 		return false
 	}
-	armed := !s.CoolUntil.After(now)
-	s.CoolUntil = now.Add(r.cooldown)
-	s.NextDue = s.CoolUntil
-	return armed
 }
 
 // pollIntervalLocked returns how long to wait before the next fetch. A source
@@ -426,6 +570,78 @@ func (r *SiteRegistry) Due(urls []string, now time.Time) []string {
 	out := make([]string, len(items))
 	for i := range items {
 		out[i] = items[i].url
+	}
+	return out
+}
+
+// SelectDue picks up to limit sources from the due list. It reserves
+// explorePercent of the slots for exploration (never-fetched or still in the
+// unproven band), then fills the rest in registry priority order (productive
+// sources first, low-yield and failing last); leftover slots are backfilled
+// from the remaining due sources so a cycle never idles while work exists.
+// ordered must be the result of Order (priority order); due urgency still
+// decides among equal-priority ranked sources and among exploration sources.
+func (r *SiteRegistry) SelectDue(ordered []string, now time.Time, limit, explorePercent int) []string {
+	due := r.Due(ordered, now)
+	if limit <= 0 || len(due) <= limit {
+		return due
+	}
+	if explorePercent < 0 {
+		explorePercent = 0
+	}
+	if explorePercent > 100 {
+		explorePercent = 100
+	}
+	quota := limit * explorePercent / 100
+	if explorePercent > 0 && quota == 0 {
+		quota = 1
+	}
+	if quota > limit {
+		quota = limit
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rank := make(map[string]int, len(ordered))
+	for i, u := range ordered {
+		rank[u] = i
+	}
+	explore := make([]string, 0, len(due))
+	ranked := make([]string, 0, len(due))
+	for _, u := range due {
+		s := r.stats[u]
+		if s == nil || s.Cycles == 0 || r.scoreBandLocked(s, now) == bandUnproven {
+			explore = append(explore, u)
+			continue
+		}
+		ranked = append(ranked, u)
+	}
+	// Priority order from Order, preserving due urgency within a rank.
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return rank[ranked[i]] < rank[ranked[j]]
+	})
+
+	out := make([]string, 0, limit)
+	// Exploration gets its reserved share first.
+	takeExplore := quota
+	if takeExplore > len(explore) {
+		takeExplore = len(explore)
+	}
+	out = append(out, explore[:takeExplore]...)
+	explore = explore[takeExplore:]
+	// Ranked sources fill the remaining capacity in priority order.
+	for _, u := range ranked {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, u)
+	}
+	// Backfill from the remaining due sources (exploration in urgency order).
+	for _, u := range explore {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, u)
 	}
 	return out
 }

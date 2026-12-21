@@ -280,8 +280,29 @@ browser_headless = true
 cycle_sleep = "25m"
 # Failing sources are skipped while in this cooldown after site_max_fails
 # consecutive failures; a forced wake still gives them one cheap direct try.
+# site_cooldown is also the base for the network-failure exponential backoff
+# and the fallback cooldown for rate-limited answers without Retry-After.
 site_cooldown = "30m"
 site_max_fails = 3
+# Failure-kind policy. 404/410 parks the source for site_park_duration at once;
+# captcha/blocked answers park for the same duration after site_max_fails
+# consecutive failures; network errors back off exponentially (30m, 1h, 2h ...)
+# capped at site_park_duration; 429 honors Retry-After. The streak survives
+# cooldown expiry and resets only on a successful fetch. At site_exclude_after
+# consecutive failures the source is excluded from scheduling for
+# site_exclude_duration (skipped even on a forced wake, auto-revived when the
+# window expires, and never removed from sites.txt). The admin /api/sources
+# row shows fail_kind/excluded_until and its retry-now button clears the state.
+site_park_duration = "24h"
+site_exclude_after = 5
+site_exclude_duration = "168h"
+# SLO intake controller: at/above proven_high_water fresh plain candidates are
+# archived to the candidate pool instead of being sent to the checker
+# (encrypted candidates keep flowing for the stable export/gate); intake
+# resumes at/below proven_low_water. This keeps checking spend tied to the
+# serving tier instead of collecting for its own sake.
+proven_low_water = 150
+proven_high_water = 350
 # A source fetched at least this many times that has emitted zero candidates
 # (and is not cooling) is reported by the one-minute stats loop and counted in
 # collector_zero_yield_sources. Visibility only: scoring keeps such a source
@@ -296,6 +317,10 @@ max_candidates = 200000
 # Persisted-candidate re-probing: every pool_retry_interval the pool
 # re-emits up to pool_retry_batch candidates (oldest first) for another pass.
 # Dead-at-probe-time proxies often come up later, so nothing is ever lost.
+# Re-probing only runs while proven is between proven_low_water and
+# proven_high_water and the candidate channel is mostly empty (the top 75% is
+# reserved for fresh candidates), and it takes at most ~10% of measured check
+# throughput.
 #
 # The rate has to fit inside the checker's throughput, and that throughput is
 # latency-bound: measured 2026-11, 600 workers moved 5.4 candidates/s
@@ -325,15 +350,20 @@ pool_retry_interval = "3m"
 max_candidates_per_site = 1000
 # Cap how many sites are fetched per cycle (0 = all of sites.txt). Sources are
 # scheduled per source: base interval cycle_sleep, unchanged backoff up to 6h,
-# low-yield/dead sources 4x rarer. The due list is walked most urgent first
-# (never-fetched, then longest overdue), so a cap spends the cycle on due
-# sources and nothing starves. Forced wakes (admin Collect now / empty-queue
-# watchdog) bypass the schedule and fetch the priority-ordered head.
+# low-yield/dead sources 4x rarer; failure kinds park/exclude as above. Selection
+# keeps the due urgency order but reserves source_explore_percent of the slots
+# for exploration (never-fetched / still unproven) and fills the rest in yield
+# priority order (productive first), backfilling when few ranked sources are
+# due. Forced wakes (admin Collect now / empty-queue watchdog) bypass the
+# schedule and fetch the priority-ordered head.
 #
 # With 232 sources and some pages taking 30s+ (retries, challenges), an
 # uncapped cycle runs longer than cycle_sleep and never completes; 60 keeps a
 # cycle inside one interval while still covering the due sources.
 max_sites_per_cycle = 60
+# Share of each cycle's source slots reserved for exploration sources
+# (never fetched, or still in the unproven band). 0 uses the default 15.
+source_explore_percent = 15
 # Optional local file of share links or a subscription profile document
 # (Xray JSON / sing-box JSON / Clash YAML), re-read every cycle with source
 # "static://<path>". Also see docs/REGEX.md for the supported formats.
@@ -370,6 +400,11 @@ revalidate_fresh_servers = "15m"
 # can hold 50k+ entries; a per-pass budget (stalest first) always converges
 # instead of chasing a tail that grows faster than it shrinks.
 revalidate_max_per_pass = 30000
+# A periodic pass always revalidates the hot tail (curated proven entries) and
+# only this many cold (non-hot) entries, oldest-checked first. Revalidating
+# every seeded queue entry each interval spent most of the checker budget on
+# proxies the picker rarely reaches. 0 = default 256.
+revalidate_cold_per_pass = 256
 # How many consecutive failed revalidations remove an entry (1 = the old
 # drop-on-first-failure). A single failed pass is usually the wire, not the
 # proxy: the test server throttled us or our uplink blipped. Two strikes come

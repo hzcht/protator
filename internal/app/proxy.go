@@ -163,7 +163,7 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	defer proxy.CloseProtocolClients()
 
 	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
-	collector, wakeCollector := startCollector(ctx, cfg, bucket, candidates, seedDone)
+	collector, wakeCollector := startCollector(ctx, cfg, bucket, pool, candidates, seedDone)
 	// Cached via-proxy fetcher transports hold idle sockets open to dead
 	// upstreams; drop them on the way out.
 	defer collector.CloseTransportCache()
@@ -376,11 +376,12 @@ func warnRevalCapacity(cfg *proxy.Config, bucket *proxy.Bucket) {
 // validation pipeline (see main/sites.txt). It returns the collector (so the
 // admin page can report per-source telemetry) and the wake channel that
 // background loops use to kick an emergency cycle when the queue is empty.
-func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, candidates chan<- proxy.Candidate, seedDone <-chan struct{}) (*proxy.Collector, chan<- struct{}) {
+func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}) (*proxy.Collector, chan<- struct{}) {
 	collector, err := proxy.NewCollector(cfg, bucket)
 	if err != nil {
 		log.Fatalf("collector: %v", err)
 	}
+	collector.SetPool(pool)
 	wake := make(chan struct{}, 1)
 	go func() {
 		if !waitStartupSeeds(ctx, seedDone, startupSeedBarrierTimeout) && ctx.Err() == nil {

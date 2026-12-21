@@ -27,8 +27,14 @@ type sourceRow struct {
 	OK        bool      `json:"ok"`
 	Cooling   bool      `json:"cooling"`
 	CoolUntil time.Time `json:"cool_until,omitempty"`
-	LastFetch time.Time `json:"last_fetch,omitempty"`
-	LastNote  string    `json:"last_note,omitempty"`
+	// FailKind classifies the last failure; Excluded marks the source as
+	// quarantined after repeated consecutive failures (skipped even on a
+	// forced wake until ExcludedUntil, revivable via POST /api/sources/cooldown).
+	FailKind      string    `json:"fail_kind,omitempty"`
+	Excluded      bool      `json:"excluded"`
+	ExcludedUntil time.Time `json:"excluded_until,omitempty"`
+	LastFetch     time.Time `json:"last_fetch,omitempty"`
+	LastNote      string    `json:"last_note,omitempty"`
 	// Yield is the share of emitted candidates that are still alive, as a
 	// percentage. It is the single number that says whether a source earns
 	// its place in the list.
@@ -53,20 +59,25 @@ func (a *admin) sources() []sourceRow {
 	out := make([]sourceRow, 0, len(stats))
 	for _, s := range stats {
 		alive := live[s.URL]
+		now := time.Now()
+		excluded := !s.ExcludedUntil.IsZero() && now.Before(s.ExcludedUntil)
 		row := sourceRow{
-			URL:       s.URL,
-			Alive:     alive,
-			Total:     s.Total,
-			Emitted:   s.Emitted,
-			Found:     s.Found,
-			Cycles:    s.Cycles,
-			Fails:     s.Fails,
-			OK:        s.OK,
-			Cooling:   !s.CoolUntil.IsZero() && time.Now().Before(s.CoolUntil),
-			CoolUntil: s.CoolUntil,
-			LastFetch: s.LastFetch,
-			LastNote:  s.LastNote,
-			Unproven:  s.Cycles == 0,
+			URL:           s.URL,
+			Alive:         alive,
+			Total:         s.Total,
+			Emitted:       s.Emitted,
+			Found:         s.Found,
+			Cycles:        s.Cycles,
+			Fails:         s.Fails,
+			OK:            s.OK,
+			Cooling:       (!s.CoolUntil.IsZero() && now.Before(s.CoolUntil)) || excluded,
+			CoolUntil:     s.CoolUntil,
+			FailKind:      s.FailKind,
+			Excluded:      excluded,
+			ExcludedUntil: s.ExcludedUntil,
+			LastFetch:     s.LastFetch,
+			LastNote:      s.LastNote,
+			Unproven:      s.Cycles == 0,
 		}
 		if s.Total > 0 {
 			row.Yield = float64(alive) * 100 / float64(s.Total)

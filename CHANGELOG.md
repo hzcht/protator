@@ -7,6 +7,31 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **SLO intake controller.** `collector.proven_low_water` (150) and
+  `proven_high_water` (350) gate plain candidate intake on the proven count
+  with hysteresis. At/above high water plain candidates are archived to the
+  candidate pool (`collector_intake_deferred_total`) while encrypted protocols
+  keep flowing for the stable slice; intake resumes at/below low water.
+- **Failure-kind source policy.** Fetch failures are classified (`not_found`,
+  `captcha`, `blocked`, `rate_limited`, `network`, `other`): 404/410 parks a
+  source for `site_park_duration` (24h) at once, captcha/blocked after
+  `site_max_fails`, network errors back off exponentially from `site_cooldown`,
+  429 honors `Retry-After`; `site_exclude_after` (5) consecutive failures
+  exclude a source for `site_exclude_duration` (168h, auto-revived, never
+  removed from `sites.txt`). `SiteStat` persists `fail_kind` and
+  `excluded_until`; `/api/sources` exposes both.
+- **Yield-ranked source selection.** `collector.source_explore_percent` (15)
+  reserves cycle slots for exploration (never-fetched/unproven) sources and
+  fills the rest in yield priority order with backfill.
+- **Low-priority re-probing.** `PoolReprobeLoop` runs only between the proven
+  low/high-water marks and while the candidate channel is below a quarter of
+  its capacity, taking ~10% of measured check throughput.
+- **Hot-focused revalidation.** Periodic revalidation refreshes the whole hot
+  tail plus the oldest `storage.revalidate_cold_per_pass` (256) cold entries
+  instead of the entire live queue.
+
 ## [0.2.0-rc.1] - 2026-12-20
 
 ### Added

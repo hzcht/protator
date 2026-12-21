@@ -292,6 +292,10 @@ type Registry struct {
 	// a volume number; this pair is the starvation signal.
 	CollectorEmitBlocked atomic.Int64
 	CollectorEmitWaitNS  atomic.Int64
+	// CollectorIntakeDeferred counts plain candidates archived to the pool
+	// because the SLO intake controller was saturated (proven tier at high
+	// water). Encrypted candidates bypass the gate and are not counted here.
+	CollectorIntakeDeferred atomic.Int64
 	// CollectorZeroYield is a gauge, not a counter: the number of sources
 	// that have been fetched at least collector.site_zero_yield_cycles times,
 	// have never emitted a candidate, and are not cooling. Set by the stats
@@ -444,6 +448,7 @@ func (r *Registry) Reset() {
 	r.CollectorSiteDones.Store(0)
 	r.CollectorEmitBlocked.Store(0)
 	r.CollectorEmitWaitNS.Store(0)
+	r.CollectorIntakeDeferred.Store(0)
 	r.CollectorZeroYield.Store(0)
 	r.QueueShrinkWarnings.Store(0)
 	r.RevalPasses.Store(0)
@@ -561,6 +566,7 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"admin_rate_limited_total":              r.AdminRateLimited.Load(),
 		"collector_emit_blocked_total":          r.CollectorEmitBlocked.Load(),
 		"collector_emit_wait_ns_total":          r.CollectorEmitWaitNS.Load(),
+		"collector_intake_deferred_total":       r.CollectorIntakeDeferred.Load(),
 		"collector_zero_yield_sources":          r.CollectorZeroYield.Load(),
 		"reval_passes_total":                    r.RevalPasses.Load(),
 		"reval_loop_done_total":                 r.RevalLoopDone.Load(),

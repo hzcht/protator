@@ -316,6 +316,30 @@ func (c *Config) fillCollectorDefaults() {
 	if c.Collector.SiteMaxFails <= 0 {
 		c.Collector.SiteMaxFails = 3
 	}
+	if c.Collector.SiteParkDuration.Duration <= 0 {
+		c.Collector.SiteParkDuration = Duration{24 * time.Hour}
+	}
+	if c.Collector.SiteExcludeAfter <= 0 {
+		c.Collector.SiteExcludeAfter = 5
+	}
+	if c.Collector.SiteExcludeDuration.Duration <= 0 {
+		c.Collector.SiteExcludeDuration = Duration{7 * 24 * time.Hour}
+	}
+	if c.Collector.ProvenLowWater <= 0 {
+		c.Collector.ProvenLowWater = 150
+	}
+	if c.Collector.ProvenHighWater <= 0 {
+		c.Collector.ProvenHighWater = 350
+	}
+	if c.Collector.ProvenLowWater >= c.Collector.ProvenHighWater {
+		c.Collector.ProvenLowWater = c.Collector.ProvenHighWater / 2
+	}
+	if c.Collector.SourceExplorePercent <= 0 {
+		c.Collector.SourceExplorePercent = 15
+	}
+	if c.Collector.SourceExplorePercent > 100 {
+		c.Collector.SourceExplorePercent = 100
+	}
 	// 0 = the default, not "report immediately": a source needs a few cycles
 	// before zero yield means anything.
 	if c.Collector.SiteZeroYieldCycles <= 0 {
@@ -377,6 +401,9 @@ func (c *Config) fillStorageDefaults() {
 	}
 	if c.Storage.RevalidateFreshServers.Duration <= 0 {
 		c.Storage.RevalidateFreshServers = Duration{time.Minute * 10}
+	}
+	if c.Storage.RevalidateColdPerPass <= 0 {
+		c.Storage.RevalidateColdPerPass = 256
 	}
 	if c.Storage.CandidatesFile == "" {
 		c.Storage.CandidatesFile = "data/candidates.lst"

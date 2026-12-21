@@ -41,7 +41,7 @@ func RevalidateLoop(ctx context.Context, cfg *Config, checker *Checker, bucket *
 				}
 			}
 			start := time.Now()
-			checked := RevalidateMany(ctx, checker, bucket, bucket.Snapshot(), cfg.Storage.RevalidateWorkers, cfg.Storage.RevalidateFreshServers.Duration, budget, debug)
+			checked := RevalidateMany(ctx, checker, bucket, revalidationSnapshot(cfg, bucket), cfg.Storage.RevalidateWorkers, cfg.Storage.RevalidateFreshServers.Duration, budget, debug)
 			elapsed := time.Since(start)
 			if checked > 0 && elapsed > 0 {
 				rate = float64(checked) / elapsed.Seconds()
@@ -62,6 +62,36 @@ func RevalidateLoop(ctx context.Context, cfg *Config, checker *Checker, bucket *
 // room for the checker to serve fresh candidates and the pool re-probe, which
 // share the same workers.
 const revalidateIntervalShare = 0.8
+
+// revalidationSnapshot builds the periodic pass input: the whole curated hot
+// tail (the serving tier) plus the oldest-checked cold entries up to
+// storage.revalidate_cold_per_pass. Revalidating every live seeded queue entry
+// each interval burned ~40% of the checker budget on proxies the picker
+// rarely reaches; the cold slice still rotates oldest-first so dead seeds
+// drain slowly.
+func revalidationSnapshot(cfg *Config, bucket *Bucket) []*Proxy {
+	hot := bucket.HotSnapshot()
+	hotSet := make(map[*Proxy]struct{}, len(hot))
+	for _, p := range hot {
+		hotSet[p] = struct{}{}
+	}
+	cold := make([]*Proxy, 0, len(hot))
+	for _, p := range bucket.Snapshot() {
+		if _, ok := hotSet[p]; !ok {
+			cold = append(cold, p)
+		}
+	}
+	sort.Slice(cold, func(i, j int) bool {
+		return cold[i].LastCheck().Before(cold[j].LastCheck())
+	})
+	if n := cfg.Storage.RevalidateColdPerPass; n > 0 && len(cold) > n {
+		cold = cold[:n]
+	}
+	snap := make([]*Proxy, 0, len(hot)+len(cold))
+	snap = append(snap, hot...)
+	snap = append(snap, cold...)
+	return snap
+}
 
 // RevalidateNow forces an immediate re-check of exactly these proxies, off the
 // periodic schedule. It is the backing for the admin "revalidate" action, which

@@ -341,10 +341,199 @@ func TestSiteRegistryCooldownExpires(t *testing.T) {
 	if !s.CoolUntil.IsZero() {
 		t.Errorf("an expired cooldown must be cleared, got %v", s.CoolUntil)
 	}
-	// The streak decays with the cooldown: otherwise Fails stays at/over the
-	// limit forever and the very next failure re-arms a full cooldown.
-	if s.Fails != 0 {
-		t.Errorf("Fails = %d after the cooldown lapsed, want 0", s.Fails)
+	// The streak survives the cooldown: it is the evidence the exclusion policy
+	// counts and exponential backoff sizes from. Only a success clears it.
+	if s.Fails != 1 {
+		t.Errorf("Fails = %d after the cooldown lapsed, want 1", s.Fails)
+	}
+}
+
+func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	newReg := func() *SiteRegistry {
+		r := NewSiteRegistry(3, 30*time.Minute)
+		r.clock = func() time.Time { return now }
+		r.SetBaseInterval(25 * time.Minute)
+		r.SetFailurePolicy(24*time.Hour, 7*24*time.Hour, 5)
+		return r
+	}
+	advance := func(d time.Duration) { now = now.Add(d) }
+
+	// 404 parks immediately for 24h; the streak persists and excludes on the
+	// configured consecutive threshold.
+	notFound := "http://404.example/"
+	r := newReg()
+	if armed := r.recordFetchKind(notFound, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0); !armed {
+		t.Fatal("404 must arm the park immediately")
+	}
+	s := r.Site(notFound)
+	if !s.CoolUntil.Equal(now.Add(24*time.Hour)) || s.FailKind != "not_found" || s.Fails != 1 || r.Excluded(notFound) {
+		t.Fatalf("404 stat = %+v", s)
+	}
+	advance(24*time.Hour + time.Second)
+	if r.Failed(notFound) {
+		t.Fatal("park must lapse after 24h")
+	}
+	for i := 2; i <= 5; i++ {
+		r.recordFetchKind(notFound, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+		if i < 5 {
+			if r.Excluded(notFound) {
+				t.Fatalf("404 excluded too early at streak %d", i)
+			}
+			advance(24*time.Hour + time.Second)
+			r.Failed(notFound)
+		}
+	}
+	if !r.Excluded(notFound) {
+		t.Fatalf("404 must be excluded after 5 consecutive failures")
+	}
+	if s = r.Site(notFound); !s.ExcludedUntil.Equal(now.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("ExcludedUntil = %v, want +7d", s.ExcludedUntil)
+	}
+	if got := r.FilterExcluded([]string{notFound, "http://other.example/"}); len(got) != 1 || got[0] != "http://other.example/" {
+		t.Fatalf("FilterExcluded = %v, want the excluded source dropped", got)
+	}
+	// Manual reset revives the source for a full attempt.
+	if !r.ResetCooldown(notFound) {
+		t.Error("ResetCooldown must report the source was parked")
+	}
+	if r.Excluded(notFound) || r.Failed(notFound) {
+		t.Error("ResetCooldown must clear exclusion and cooldown")
+	}
+	if s = r.Site(notFound); s.Fails != 0 || s.FailKind != "" {
+		t.Errorf("ResetCooldown left streak/kind: %+v", s)
+	}
+
+	// Captcha: first two failures are ordinary backoff; the third parks 24h.
+	captcha := "http://captcha.example/"
+	r = newReg()
+	for i := 1; i <= 2; i++ {
+		r.recordFetchKind(captcha, false, 0, 0, true, "", 0, 0, "captcha", failKindCaptcha, 0)
+	}
+	if s = r.Site(captcha); r.Failed(captcha) || !s.NextDue.Equal(now.Add(25*time.Minute)) {
+		t.Fatalf("captcha must cool normally before site_max_fails: %+v", s)
+	}
+	r.recordFetchKind(captcha, false, 0, 0, true, "", 0, 0, "captcha", failKindCaptcha, 0)
+	if s = r.Site(captcha); !s.Cooling(now) || !s.CoolUntil.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("third captcha must park 24h: %+v", s)
+	}
+
+	// Network: exponential backoff from site_cooldown after site_max_fails.
+	net := "http://net.example/"
+	r = newReg()
+	r.SetFailurePolicy(24*time.Hour, 7*24*time.Hour, 10)
+	for i := 1; i <= 2; i++ {
+		if armed := r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0); armed {
+			t.Fatalf("network fail %d below fail limit must not cool", i)
+		}
+	}
+	if armed := r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0); !armed {
+		t.Fatal("third network failure must arm backoff")
+	}
+	if s = r.Site(net); !s.CoolUntil.Equal(now.Add(30 * time.Minute)) {
+		t.Fatalf("first backoff = %v, want 30m", s.CoolUntil.Sub(now))
+	}
+	for _, want := range []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour} {
+		now = s.CoolUntil.Add(time.Second)
+		r.Failed(net)
+		r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0)
+		s = r.Site(net)
+		if got := s.CoolUntil.Sub(now); got != want {
+			t.Fatalf("backoff = %v, want %v", got, want)
+		}
+	}
+
+	// Rate limit honors Retry-After and does not wait for site_max_fails.
+	rl := "http://429.example/"
+	r = newReg()
+	if armed := r.recordFetchKind(rl, false, 0, 0, true, "", 0, 0, "status 429", failKindRateLimited, 2*time.Minute); !armed {
+		t.Fatal("429 with Retry-After must arm a cooldown")
+	}
+	if s = r.Site(rl); !s.CoolUntil.Equal(now.Add(2 * time.Minute)) {
+		t.Fatalf("429 cooldown = %v, want 2m (Retry-After)", s.CoolUntil.Sub(now))
+	}
+
+	// A success clears the whole failure state.
+	r.recordFetchKind(net, true, 1, 1, true, "h", 1, 1, "200", "", 0)
+	if s = r.Site(net); s.Fails != 0 || s.FailKind != "" || !s.CoolUntil.IsZero() || !s.ExcludedUntil.IsZero() {
+		t.Fatalf("success did not clear failure state: %+v", s)
+	}
+}
+
+func TestSiteRegistrySelectDueExplorationQuota(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	r := NewSiteRegistry(3, time.Minute)
+	r.clock = func() time.Time { return now }
+	r.SetBaseInterval(10 * time.Minute)
+
+	productive := make([]string, 20)
+	alive := make(map[string]int, len(productive))
+	for i := range productive {
+		productive[i] = "http://prod" + itoa(i) + ".example/"
+		r.RecordFetch(productive[i], true, 5, 5, true, "h", uint64(i+1), 5, "200")
+		alive[productive[i]] = 2
+	}
+	r.SetAlive(alive)
+	explore := make([]string, 20)
+	for i := range explore {
+		explore[i] = "http://new" + itoa(i) + ".example/"
+	}
+	all := append(append([]string{}, productive...), explore...)
+	r.Track(all)
+	now = now.Add(11 * time.Minute) // all fetched sources are due again
+
+	ordered := r.Order(all)
+	picked := r.SelectDue(ordered, now, 10, 20)
+	if len(picked) != 10 {
+		t.Fatalf("SelectDue returned %d, want 10", len(picked))
+	}
+	exploreSet := make(map[string]bool, len(explore))
+	for _, u := range explore {
+		exploreSet[u] = true
+	}
+	var gotExplore, gotRanked int
+	seen := make(map[string]bool, len(picked))
+	for _, u := range picked {
+		if seen[u] {
+			t.Fatalf("duplicate source %s in %v", u, picked)
+		}
+		seen[u] = true
+		if exploreSet[u] {
+			gotExplore++
+		} else {
+			gotRanked++
+		}
+	}
+	if gotExplore != 2 || gotRanked != 8 {
+		t.Fatalf("quota split = %d explore / %d ranked, want 2/8", gotExplore, gotRanked)
+	}
+
+	// Backfill: when ranked sources cannot fill the cycle, exploration takes
+	// the leftover slots.
+	r2 := NewSiteRegistry(3, time.Minute)
+	r2.clock = func() time.Time { return now }
+	r2.SetBaseInterval(10 * time.Minute)
+	prod := "http://onlyprod.example/"
+	r2.RecordFetch(prod, true, 5, 5, true, "h", 1, 5, "200")
+	r2.SetAlive(map[string]int{prod: 1})
+	more := []string{prod}
+	for i := 0; i < 10; i++ {
+		more = append(more, "http://fresh"+itoa(i)+".example/")
+	}
+	r2.Track(more)
+	now2 := now.Add(11 * time.Minute)
+	picked = r2.SelectDue(r2.Order(more), now2, 5, 20)
+	if len(picked) != 5 {
+		t.Fatalf("backfill returned %d, want 5", len(picked))
+	}
+	hasProd := false
+	for _, u := range picked {
+		if u == prod {
+			hasProd = true
+		}
+	}
+	if !hasProd {
+		t.Errorf("ranked productive source missing from backfilled selection: %v", picked)
 	}
 }
 

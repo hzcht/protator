@@ -40,6 +40,80 @@ type fetchResult struct {
 	bodyHash  string
 	candHash  uint64
 	candCount int
+	// kind classifies a failed attempt (see failKind); retryAfter is the
+	// server's Retry-After hint for rate-limited answers.
+	kind       failKind
+	retryAfter time.Duration
+}
+
+// statusFailKind maps an unhealthy HTTP status to its scheduling class.
+func statusFailKind(code int) failKind {
+	switch code {
+	case http.StatusNotFound, http.StatusGone:
+		return failKindNotFound
+	case http.StatusTooManyRequests:
+		return failKindRateLimited
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return failKindBlocked
+	default:
+		if code >= 500 {
+			return failKindNetwork
+		}
+		return failKindOther
+	}
+}
+
+// aggregateFailKind combines the direct attempt's failure class with the
+// via-proxy attempts' classes so the source policy reflects what the target
+// actually did. A captcha anywhere means anti-bot; direct 404 is authoritative
+// for a dead URL; transient network errors otherwise.
+func aggregateFailKind(direct failKind, via []failKind) failKind {
+	if direct == failKindNotFound {
+		return failKindNotFound
+	}
+	has := func(k failKind) bool {
+		for _, v := range via {
+			if v == k {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case direct == failKindCaptcha || has(failKindCaptcha):
+		return failKindCaptcha
+	case has(failKindNotFound):
+		return failKindNotFound
+	case direct == failKindRateLimited || has(failKindRateLimited):
+		return failKindRateLimited
+	case direct == failKindBlocked || has(failKindBlocked):
+		return failKindBlocked
+	case direct == failKindNetwork || has(failKindNetwork):
+		return failKindNetwork
+	default:
+		return failKindOther
+	}
+}
+
+// encryptedCandidateSchema reports whether a candidate is an encrypted tunnel
+// protocol (the ones the stable export/gate consumes). These keep flowing to
+// the checker even when the SLO intake controller has paused plain intake.
+func encryptedCandidateSchema(schema string) bool {
+	switch schema {
+	case "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
+		return true
+	}
+	return false
+}
+
+// retryAfterHint parses Retry-After for scheduling a source, capped by the
+// configured park duration so a broken/hostile header cannot freeze it.
+func (c *Collector) retryAfterHint(h string) time.Duration {
+	limit := c.cfg.Collector.SiteParkDuration.Duration
+	if limit <= 0 {
+		limit = 24 * time.Hour
+	}
+	return retryAfterSecs(h, limit)
 }
 
 // collectViaAttemptTimeout caps a single via-proxy fetch. Dead/blackholed
@@ -147,7 +221,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 
 	req, err := http.NewRequestWithContext(ctx, "GET", site, nil)
 	if err != nil {
-		return fetchResult{note: "bad url: " + err.Error()}
+		return fetchResult{note: "bad url: " + err.Error(), kind: failKindOther}
 	}
 	setBrowserHeaders(req)
 	// Conditional GET headers
@@ -160,7 +234,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fetchResult{note: "get: " + shortErr(err)}
+		return fetchResult{note: "get: " + shortErr(err), kind: failKindNetwork}
 	}
 	// 304 Not Modified: healthy source, no new content.
 	if resp.StatusCode == http.StatusNotModified {
@@ -169,7 +243,9 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	}
 	// One immediate retry on rate-limit/challenge with server-guided wait.
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		code := resp.StatusCode
 		wait := retryAfterSecs(resp.Header.Get("Retry-After"), 30*time.Second)
+		hint := c.retryAfterHint(resp.Header.Get("Retry-After"))
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		_ = resp.Body.Close()
 		if wait > 0 {
@@ -179,34 +255,38 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return fetchResult{note: "rate-limited, shutdown"}
+				return fetchResult{note: "rate-limited, shutdown", kind: failKindRateLimited, retryAfter: hint}
 			case <-timer.C:
 			}
 			if resp2, err2 := c.client.Do(req); err2 == nil {
 				resp = resp2
 			} else {
-				return fetchResult{note: fmt.Sprintf("status %d, retry: %s", resp.StatusCode, shortErr(err2))}
+				return fetchResult{note: fmt.Sprintf("status %d, retry: %s", code, shortErr(err2)), kind: failKindNetwork}
 			}
 		} else {
-			return fetchResult{note: fmt.Sprintf("status %d (rate-limited)", resp.StatusCode)}
+			return fetchResult{note: fmt.Sprintf("status %d (rate-limited)", code), kind: statusFailKind(code), retryAfter: hint}
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if !isHealthyResponse(resp) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fetchResult{note: fmt.Sprintf("status %d", resp.StatusCode)}
+		return fetchResult{
+			note:       fmt.Sprintf("status %d", resp.StatusCode),
+			kind:       statusFailKind(resp.StatusCode),
+			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
+		}
 	}
 	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fetchResult{note: "content-type " + ct}
+		return fetchResult{note: "content-type " + ct, kind: failKindOther}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return fetchResult{note: "read: " + shortErr(err)}
+		return fetchResult{note: "read: " + shortErr(err), kind: failKindNetwork}
 	}
 	lower := lowerBody(body)
 	if isCaptchaLower(lower) {
-		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body))}
+		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body)), kind: failKindCaptcha}
 	}
 
 	// Update cached validators on successful fetch (200)
@@ -271,11 +351,11 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	// collector silently evicted healthy non-http proxies on every
 	// via-proxy attempt.
 	if !viaProxyUsable(p) {
-		return fetchResult{note: "via-proxy unsupported for schema " + p.Schema}
+		return fetchResult{note: "via-proxy unsupported for schema " + p.Schema, kind: failKindOther}
 	}
 	proxyURL, err := url.Parse(p.URL())
 	if err != nil {
-		return fetchResult{note: "bad proxy url", proxyFault: true}
+		return fetchResult{note: "bad proxy url", proxyFault: true, kind: failKindOther}
 	}
 	to := c.cfg.Collector.HTTPTimeout.Duration
 	if to > collectViaAttemptTimeout {
@@ -302,7 +382,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 
 	req, err := http.NewRequestWithContext(ctx, "GET", site, nil)
 	if err != nil {
-		return fetchResult{note: "bad url", proxyFault: true}
+		return fetchResult{note: "bad url", proxyFault: true, kind: failKindOther}
 	}
 	setBrowserHeaders(req)
 	// Conditional GET headers
@@ -315,7 +395,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fetchResult{note: "via " + p.Addr() + ": " + shortErr(err), proxyFault: true}
+		return fetchResult{note: "via " + p.Addr() + ": " + shortErr(err), proxyFault: true, kind: failKindNetwork}
 	}
 	// 304 Not Modified: healthy source, no new content.
 	if resp.StatusCode == http.StatusNotModified {
@@ -329,18 +409,23 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 		// forwarding proxy (mirrors the serving-path device-junk detector).
 		fault := resp.StatusCode == 400 || resp.StatusCode == 405 ||
 			resp.StatusCode == 501 || resp.StatusCode == 505
-		return fetchResult{note: fmt.Sprintf("via %s: status %d", p.Addr(), resp.StatusCode), proxyFault: fault}
+		return fetchResult{
+			note:       fmt.Sprintf("via %s: status %d", p.Addr(), resp.StatusCode),
+			proxyFault: fault,
+			kind:       statusFailKind(resp.StatusCode),
+			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
+		}
 	}
 	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fetchResult{note: "content-type " + ct}
+		return fetchResult{note: "content-type " + ct, kind: failKindOther}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return fetchResult{note: "read: " + shortErr(err), proxyFault: true}
+		return fetchResult{note: "read: " + shortErr(err), proxyFault: true, kind: failKindNetwork}
 	}
 	if isCaptchaLower(lowerBody(body)) {
-		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr())}
+		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr()), kind: failKindCaptcha}
 	}
 
 	// Update cached validators on successful fetch (200)

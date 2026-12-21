@@ -271,6 +271,25 @@ type CollectorConfig struct {
 	// after this many consecutive failures.
 	SiteCooldown Duration `toml:"site_cooldown"`
 	SiteMaxFails int      `toml:"site_max_fails"`
+	// Failure-kind policy: hard failures (404/410, captcha/blocked after
+	// SiteMaxFails) park for SiteParkDuration; network/rate-limit failures use
+	// exponential backoff capped at SiteParkDuration. A source that keeps
+	// failing SiteExcludeAfter consecutive fetches is excluded from scheduling
+	// for SiteExcludeDuration; it is never removed from sites.txt.
+	SiteParkDuration    Duration `toml:"site_park_duration"`
+	SiteExcludeAfter    int      `toml:"site_exclude_after"`
+	SiteExcludeDuration Duration `toml:"site_exclude_duration"`
+	// SLO intake controller: proven/hot count decides how much fresh intake is
+	// admitted. At/above ProvenHighWater bulk plain candidates are archived
+	// instead of sent to the checker (encrypted candidates continue for the
+	// stable slice); intake resumes at/below ProvenLowWater. Zero values use
+	// the built-in defaults (150/350).
+	ProvenLowWater  int `toml:"proven_low_water"`
+	ProvenHighWater int `toml:"proven_high_water"`
+	// SourceExplorePercent reserves this share of the per-cycle source slots
+	// for exploration sources (never fetched or still unproven), so ranked
+	// productive sources cannot starve discovery of new lists.
+	SourceExplorePercent int `toml:"source_explore_percent"`
 	// SiteZeroYieldCycles is how many fetches a source must have attempted
 	// before the stats loop reports it when it has never emitted a single
 	// candidate (Total == 0) and is not in cooldown. Visibility only: scoring
@@ -336,6 +355,11 @@ type StorageConfig struct {
 	// freshness rotation always making progress instead of chasing a tail
 	// that grows faster than it shrinks.
 	RevalidateMaxPerPass int `toml:"revalidate_max_per_pass"`
+	// Cap on non-hot (cold queue) proxies re-checked per periodic pass. The
+	// hot tail (entries with recent proof of life) is refreshed first; the cold
+	// slice rotates oldest-check-first so dead seeds drain slowly instead of
+	// consuming the whole validation budget every interval. 0 = default 256.
+	RevalidateColdPerPass int `toml:"revalidate_cold_per_pass"`
 	// Rate limit for feeding the seeded queue back into the validation
 	// pipeline at startup (seeds per second, 0 = 200). Without it a 65k seed
 	// dump floods the candidate channel and starves the collector's fresh

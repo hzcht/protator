@@ -8,9 +8,15 @@ import (
 
 // PoolReprobeLoop re-checks a batch of previously failed candidates; one that
 // finally validates is moved into the bucket and dropped from re-probing.
-// The batch size is adaptive: it aims to use ~70% of the checker's throughput
-// capacity per interval, leaving headroom for the collector's fresh candidates.
-func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, candidates chan<- Candidate) {
+//
+// Re-probing is the lowest-priority consumer of the checker: it runs only
+// inside the SLO band (proven between low and high water) and only while the
+// candidate channel is mostly empty (the top 75% is reserved for fresh
+// candidates). The old adaptive batch aimed at 70% of checker throughput; the
+// measured cold-pool pass rate is ~0.36% against several percent for fresh
+// checks, so the loop now takes ~10% and throttles further under channel
+// pressure.
+func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, bucket *Bucket, candidates chan<- Candidate) {
 	t := time.NewTicker(cfg.Collector.PoolRetryInterval.Duration)
 	defer t.Stop()
 
@@ -24,8 +30,7 @@ func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, cand
 	estThroughput := 10.0 // fallback for the first tick
 
 	intervalSec := cfg.Collector.PoolRetryInterval.Seconds()
-	// Target: use 70% of checker capacity for re-probe, rest for collector
-	targetFraction := 0.7
+	const targetFraction = 0.10
 
 	for {
 		select {
@@ -46,13 +51,20 @@ func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, cand
 				estThroughput = 1
 			}
 
-			// The checker is the bottleneck (a full check costs ~12 requests
-			// through the proxy), so the re-probe must never fill the channel:
-			// a full channel blocks the collector's fresh candidates, which
-			// are the whole point of the system. Send only what fits right now.
+			if !reprobeAllowed(cfg, bucket) {
+				continue
+			}
+
+			// Keep three quarters of the channel for fresh candidates. The
+			// room check is only a snapshot; emitPoolBatch stays non-blocking.
 			room := cap(candidates) - len(candidates)
+			if cap(candidates) > 0 {
+				if avail := cap(candidates)/4 - len(candidates); avail < room {
+					room = avail
+				}
+			}
 			if room <= 0 {
-				log.Printf("pool: skipped, candidate channel full (%d/%d) — fresh candidates keep priority",
+				log.Printf("pool: skipped, candidate channel busy (%d/%d) - fresh candidates keep priority",
 					len(candidates), cap(candidates))
 				continue
 			}
@@ -88,6 +100,23 @@ func PoolReprobeLoop(ctx context.Context, cfg *Config, pool *CandidatePool, cand
 				emitted, pool.Len(), targetBatch, estThroughput)
 		}
 	}
+}
+
+// reprobeAllowed gates cold-pool re-probing on the SLO band. Outside the
+// low/high-water band the fresh-intake controller owns the checker budget:
+// above high water the proven tier is already full (retrying 0.36%-yield cold
+// IPs is waste), below low water fresh candidates need every slot.
+func reprobeAllowed(cfg *Config, bucket *Bucket) bool {
+	if bucket == nil || cfg.Collector.ProvenHighWater <= 0 {
+		return true
+	}
+	high := cfg.Collector.ProvenHighWater
+	low := cfg.Collector.ProvenLowWater
+	if low <= 0 || low >= high {
+		low = high / 2
+	}
+	proven := bucket.ProvenCount()
+	return proven >= low && proven < high
 }
 
 // emitPoolBatch moves re-probed candidates into the validation pipeline

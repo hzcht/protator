@@ -149,7 +149,13 @@ check_budget = "90s"
 state_file = "data/sites.idx"
 cycle_sleep = "25m"
 max_sites_per_cycle = 60
+source_explore_percent = 15
 max_candidates_per_site = 1000
+site_park_duration = "24h"
+site_exclude_after = 5
+site_exclude_duration = "168h"
+proven_low_water = 150
+proven_high_water = 350
 static_links_file = ""
 ```
 
@@ -227,9 +233,9 @@ The client sends nothing; bucket changes are coalesced to at most one `delta` pe
 | Symptom | Likely cause | Action |
 |---|---|---|
 | Checker CPU saturated | too many self-IP URLs / high timeouts | 2-3 `self_ip_urls`, tune `total_timeout`/`check_budget` |
-| Pool fills, channel full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m) |
-| Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60` |
-| Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); keep `revalidate_fresh_servers=15m` |
+| Pool fills, channel full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m); re-probe is gated to the SLO band and the channel's bottom quarter |
+| Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60`; tune `proven_low_water`/`proven_high_water` and `source_explore_percent` |
+| Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); hot entries refresh every pass, cold rotation is `revalidate_cold_per_pass` (256); keep `revalidate_fresh_servers=15m` |
 | Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m` |
 | `reval_doubt_total` rises, drops flat | flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
 | `probe_outages_total` rises | checks run, nothing passes for 15 min | The probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |

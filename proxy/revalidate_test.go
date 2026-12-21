@@ -296,3 +296,58 @@ func TestDemoteAfter(t *testing.T) {
 		})
 	}
 }
+
+// The periodic revalidation snapshot is hot-focused: every hot entry is
+// included, then only storage.revalidate_cold_per_pass cold entries, oldest
+// checked first. Revalidating the whole cold queue every interval wasted the
+// checker budget on entries the picker rarely reaches.
+func TestRevalidationSnapshotHotFirstAndColdBudget(t *testing.T) {
+	now := time.Now()
+	mk := func(host string, port int, stamp time.Time) *Proxy {
+		p := &Proxy{Schema: "http", Host: host, Port: port, meta: &ProxyMeta{}}
+		p.keyCache = p.URL()
+		if !stamp.IsZero() {
+			p.RestoreProof(stamp.UnixNano(), stamp.UnixNano(), 0)
+		}
+		return p
+	}
+	b := NewBucket(1000)
+	hot := make([]*Proxy, 0, 3)
+	for i := 0; i < 3; i++ {
+		p := mk("192.0.2.1", 20001+i, time.Time{})
+		p.MarkAlive(time.Millisecond)
+		if !b.Add(p) {
+			t.Fatalf("failed to add hot proxy %d", i)
+		}
+		hot = append(hot, p)
+	}
+	cold := make([]*Proxy, 0, 4)
+	for i, age := range []time.Duration{4 * time.Hour, 3 * time.Hour, 2 * time.Hour, time.Hour} {
+		p := mk("192.0.2.2", 21001+i, now.Add(-age))
+		if !b.Add(p) {
+			t.Fatalf("failed to add cold proxy %d", i)
+		}
+		cold = append(cold, p)
+	}
+	cfg := &Config{}
+	cfg.Storage.RevalidateColdPerPass = 2
+	snap := revalidationSnapshot(cfg, b)
+	if len(snap) != len(hot)+2 {
+		t.Fatalf("snapshot = %d proxies, want %d hot + 2 cold", len(snap), len(hot))
+	}
+	in := make(map[*Proxy]bool, len(snap))
+	for _, p := range snap {
+		in[p] = true
+	}
+	for _, p := range hot {
+		if !in[p] {
+			t.Error("snapshot dropped a hot proxy")
+		}
+	}
+	if !in[cold[0]] || !in[cold[1]] {
+		t.Error("snapshot must include the two oldest cold proxies")
+	}
+	if in[cold[2]] || in[cold[3]] {
+		t.Error("snapshot exceeded the cold budget")
+	}
+}

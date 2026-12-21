@@ -330,7 +330,8 @@ function renderSources(sources) {
   for (const s of sources) {
     let state, cls;
     if (s.unproven) { state = 'not fetched yet'; cls = 'muted'; }
-    else if (s.cooling) { state = 'cooling until ' + (s.cool_until || '').slice(11, 19); cls = 'bad'; }
+    else if (s.excluded) { state = 'excluded until ' + (s.excluded_until || '').slice(0, 10); cls = 'bad'; }
+    else if (s.cooling) { state = 'cooling until ' + (s.cool_until || '').slice(11, 19) + (s.fail_kind ? ' (' + s.fail_kind + ')' : ''); cls = 'bad'; }
     else if (s.ok) { state = 'ok'; cls = 'ok'; }
     else { state = 'failing'; cls = 'warn'; }
     const retry = el('button', 'retry now', '');

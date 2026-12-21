@@ -26,7 +26,7 @@ func startBackgroundLoops(ctx context.Context, cfg *proxy.Config, bucket *proxy.
 	// deferred saves) — same contract as every other spawned goroutine.
 	go func() {
 		defer proxy.RecoverPanic("pool reprobe loop")
-		proxy.PoolReprobeLoop(ctx, cfg, pool, candidates)
+		proxy.PoolReprobeLoop(ctx, cfg, pool, bucket, candidates)
 	}()
 	go func() {
 		defer proxy.RecoverPanic("revalidate loop")

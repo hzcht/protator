@@ -27,9 +27,15 @@ type Collector struct {
 	jar     http.CookieJar
 	browser *browserPool
 	bucket  *Bucket
+	pool    *CandidatePool
 	stats   *SiteRegistry
-	seen    map[string]time.Time
-	seenMu  sync.Mutex
+	// SLO intake controller state. intakeSaturated latches at ProvenHighWater
+	// and clears at ProvenLowWater so intake cannot flap around a single
+	// threshold.
+	intakeMu        sync.Mutex
+	intakeSaturated bool
+	seen            map[string]time.Time
+	seenMu          sync.Mutex
 	// seenSwept is when the last expiry sweep of seen ran, so the sweep is
 	// amortized over time instead of running on every candidate once the map
 	// is over its cap (see seenRecently).
@@ -83,6 +89,7 @@ func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 		},
 	}
 	c.stats.SetBaseInterval(cfg.Collector.CycleSleep.Duration)
+	c.stats.SetFailurePolicy(cfg.Collector.SiteParkDuration.Duration, cfg.Collector.SiteExcludeDuration.Duration, cfg.Collector.SiteExcludeAfter)
 	c.stats.SetExtractorFingerprint(ext.fingerprint())
 	if jar, err := cookiejar.New(nil); err == nil {
 		c.jar = jar
@@ -96,6 +103,11 @@ func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 
 // Stats exposes the per-source telemetry registry (admin page / diagnostics).
 func (c *Collector) Stats() *SiteRegistry { return c.stats }
+
+// SetPool wires the persisted candidate pool so the SLO intake controller can
+// archive plain candidates when the proven tier is full instead of discarding
+// the discovered IPs. Tests may leave it nil.
+func (c *Collector) SetPool(pool *CandidatePool) { c.pool = pool }
 
 // aliveBySource returns the bucket's per-source live counts, tolerating a nil
 // bucket (tests build a collector without one to exercise fetching only).
@@ -134,19 +146,29 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 				c.stats.Prune(sites)
 				c.stats.SetAlive(c.aliveBySource())
 				ordered := c.stats.Order(sites)
+				now := time.Now()
+				forced := force
 				due := ordered
-				if !force {
-					due = c.stats.Due(ordered, time.Now())
+				if forced {
+					due = c.stats.FilterExcluded(ordered)
+				} else {
+					due = c.stats.Due(ordered, now)
 					if skipped := len(ordered) - len(due); skipped > 0 {
 						Stats.CollectorSitesSkippedNotDue.Add(int64(skipped))
 					}
 				}
 				force = false
 				if n := c.cfg.Collector.MaxSitesPerCycle; n > 0 && len(due) > n {
-					// The cycle's own rotateWindow is a no-op for a list that
-					// already fits; capping here lets the due scheduler pick
-					// the most urgent sources instead of a blind offset.
-					due = due[:n]
+					if forced {
+						// A forced wake bypasses the schedule but still uses
+						// the priority-ordered head.
+						due = due[:n]
+					} else {
+						// Yield-ranked selection with an exploration reserve:
+						// productive sources keep their share while untried /
+						// unproven ones cannot be starved out.
+						due = c.stats.SelectDue(ordered, now, n, c.cfg.Collector.SourceExplorePercent)
+					}
 				}
 				if len(due) == 0 {
 					// Still a completed loop iteration: keeps the collector
@@ -303,6 +325,11 @@ sitesLoop:
 // live proxies on failure, and finally fall back to the browser.
 // Returns the number of candidates emitted, or -1 when all attempts failed.
 func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate) int {
+	// Quarantined sources (site_exclude_after consecutive failures) are skipped
+	// even on a forced wake; "retry now" in the admin clears the state early.
+	if c.stats.Excluded(site) {
+		return 0
+	}
 	// A source still in failure cooldown gets a cheap direct attempt only (no
 	// proxy retries, no browser). Due skips cooling sources until CoolUntil
 	// expires, so in normal operation this branch is reached only on a forced
@@ -345,6 +372,10 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 		return 0
 	}
 	directNote := r.note
+	directKind := r.kind
+	directRetry := r.retryAfter
+	var viaKinds []failKind
+	var viaRetry time.Duration
 
 	// Retry through random live proxies from the queue. Each attempt feeds
 	// back into the proxy's health: collection is real traffic and must help
@@ -395,6 +426,10 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 				// proxy itself is healthy, leave its counters alone.
 			}
 			viaNotes = append(viaNotes, r.note)
+			viaKinds = append(viaKinds, r.kind)
+			if r.retryAfter > viaRetry {
+				viaRetry = r.retryAfter
+			}
 		}
 		if skipped > 0 {
 			viaNotes = append(viaNotes, fmt.Sprintf("skipped %d unusable-schema picks", skipped))
@@ -443,7 +478,14 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 			log.Printf("collector: browser %s: %v", site, err)
 		}
 	}
-	c.recordFetch(site, false, 0, 0, fetchResult{note: directNote})
+	if directRetry > viaRetry {
+		viaRetry = directRetry
+	}
+	c.recordFetch(site, false, 0, 0, fetchResult{
+		note:       directNote,
+		kind:       aggregateFailKind(directKind, viaKinds),
+		retryAfter: viaRetry,
+	})
 	log.Printf("collector: %s -> 0 candidates (all attempts failed)", site)
 	return -1
 }
@@ -484,10 +526,15 @@ func (c *Collector) recordUnchanged(site string, r fetchResult) {
 // transition into failure cooldown.
 func (c *Collector) recordFetch(site string, ok bool, found, emitted int, r fetchResult) {
 	changed := ok && !r.unchanged && !r.notModified
-	if c.stats.RecordFetch(site, ok, found, emitted, changed, r.bodyHash, r.candHash, r.candCount, r.note) {
+	if c.stats.recordFetchKind(site, ok, found, emitted, changed, r.bodyHash, r.candHash, r.candCount, r.note, r.kind, r.retryAfter) {
 		if s := c.stats.Site(site); s != nil {
-			log.Printf("collector: %s cooling down until %s after %d failures",
-				site, s.CoolUntil.Format(time.RFC3339), s.Fails)
+			if !s.ExcludedUntil.IsZero() && s.ExcludedUntil.Equal(s.CoolUntil) {
+				log.Printf("collector: %s excluded until %s after %d failures (%s)",
+					site, s.ExcludedUntil.Format(time.RFC3339), s.Fails, s.FailKind)
+			} else {
+				log.Printf("collector: %s cooling down until %s after %d failures (%s)",
+					site, s.CoolUntil.Format(time.RFC3339), s.Fails, s.FailKind)
+			}
 		}
 	}
 }
@@ -526,6 +573,33 @@ func (c *Collector) viaProxyPool(limit int) []*Proxy {
 	return out
 }
 
+// intakeIsSaturated reports whether the SLO intake controller is in its
+// saturated state: at ProvenHighWater it latches on, at ProvenLowWater it
+// latches off. While saturated, emit archives plain candidates instead of
+// spending checker budget on them; encrypted protocols pass through because
+// they feed the stable slice and the home gate.
+func (c *Collector) intakeIsSaturated() bool {
+	high := c.cfg.Collector.ProvenHighWater
+	if c.bucket == nil || high <= 0 {
+		return false
+	}
+	low := c.cfg.Collector.ProvenLowWater
+	if low <= 0 || low >= high {
+		low = high / 2
+	}
+	proven := c.bucket.ProvenCount()
+	c.intakeMu.Lock()
+	defer c.intakeMu.Unlock()
+	if !c.intakeSaturated && proven >= high {
+		c.intakeSaturated = true
+		log.Printf("collector: proven=%d >= high water %d: pausing plain intake (encrypted candidates continue)", proven, high)
+	} else if c.intakeSaturated && proven <= low {
+		c.intakeSaturated = false
+		log.Printf("collector: proven=%d <= low water %d: resuming plain intake", proven, low)
+	}
+	return c.intakeSaturated
+}
+
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
 	if n := c.cfg.Collector.MaxCandidatesPerSite; n > 0 && len(cands) > n {
 		// Uniform stride instead of a plain head-slice: huge generated lists
@@ -545,6 +619,7 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 	// hint the probe order so the common case checks one protocol instead of
 	// four. The hint is advisory only — Check falls back to the rest.
 	prefer := schemaFromURL(site)
+	paused := c.intakeIsSaturated()
 	emitted := 0
 	for i := range cands {
 		cands[i].Source = site
@@ -552,6 +627,15 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 			cands[i].Prefer = prefer
 		}
 		if c.seenRecently(cands[i]) {
+			continue
+		}
+		if paused && !encryptedCandidateSchema(cands[i].Schema) {
+			// Keep the IP in the persisted archive instead of discarding it;
+			// mark it seen so the same cycle does not archive duplicates.
+			if c.pool != nil && c.pool.Add(cands[i]) {
+				Stats.CollectorIntakeDeferred.Add(1)
+			}
+			c.markSeen(cands[i])
 			continue
 		}
 		// Blocking send: dropping candidates here directly hurts list

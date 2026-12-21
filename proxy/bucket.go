@@ -694,6 +694,17 @@ func (b *Bucket) Snapshot() []*Proxy {
 	return out
 }
 
+// HotSnapshot returns a defensive copy of the curated hot tail. Periodic
+// revalidation refreshes these entries first; the cold queue is only a small
+// rotation budget on top.
+func (b *Bucket) HotSnapshot() []*Proxy {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]*Proxy, len(b.hot))
+	copy(out, b.hot)
+	return out
+}
+
 // Liveness scopes for LiveList.
 // poke wakes up goroutines waiting in Random (buffer 1 -> no multi-wake storms).
 func (b *Bucket) poke() {

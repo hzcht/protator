@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -253,5 +254,180 @@ func TestCollectorRunSurvivesPanickingCycle(t *testing.T) {
 
 	if n := Stats.RecoverPanics.Load() - before; n < 2 {
 		t.Fatalf("RecoverPanics delta = %d, want >= 2: the first panicking cycle must not kill the loop", n)
+	}
+}
+
+// provenTestBucket builds n proxies with fresh validation proof and returns
+// the bucket plus the proxies so tests can evict/remove them.
+func provenTestBucket(t *testing.T, n int) (*Bucket, []*Proxy) {
+	t.Helper()
+	b := NewBucket(1000)
+	ps := make([]*Proxy, 0, n)
+	for i := 0; i < n; i++ {
+		p := &Proxy{Schema: "http", Host: "192.0.2.9", Port: 31000 + i, meta: &ProxyMeta{}}
+		p.keyCache = p.URL()
+		p.MarkAlive(time.Millisecond)
+		if !b.Add(p) {
+			t.Fatalf("failed to add proven proxy %d", i)
+		}
+		ps = append(ps, p)
+	}
+	if got := b.ProvenCount(); got != n {
+		t.Fatalf("ProvenCount = %d, want %d", got, n)
+	}
+	return b, ps
+}
+
+// At/above proven_high_water the SLO intake controller archives plain
+// candidates to the persisted pool (the IP is kept, not discarded) and stops
+// spending checker budget on them; encrypted candidates keep flowing for the
+// stable slice. Dropping below proven_low_water resumes plain intake.
+func TestEmitSLOGateArchivesPlainAndKeepsEncrypted(t *testing.T) {
+	b, proved := provenTestBucket(t, 2)
+	cp := newTestPool(t)
+	cfg := &Config{}
+	cfg.Collector.ProvenLowWater = 1
+	cfg.Collector.ProvenHighWater = 2
+	c := &Collector{cfg: cfg, bucket: b, pool: cp, seen: make(map[string]time.Time)}
+
+	before := Stats.CollectorIntakeDeferred.Load()
+	out := make(chan Candidate, 4)
+	cands := []Candidate{
+		{Host: "192.0.2.50", Port: 8080, Schema: "http"},
+		{Host: "192.0.2.51", Port: 8443, Schema: "vless"},
+	}
+	if n := c.emit(context.Background(), "http://site.example/", cands, out); n != 1 {
+		t.Fatalf("emit = %d, want 1 (only encrypted)", n)
+	}
+	if len(out) != 1 {
+		t.Fatalf("channel got %d candidates, want 1", len(out))
+	}
+	if got := (<-out).Schema; got != "vless" {
+		t.Fatalf("emitted schema = %q, want vless", got)
+	}
+	if cp.Len() != 1 {
+		t.Fatalf("pool Len = %d, want 1 archived plain candidate", cp.Len())
+	}
+	if delta := Stats.CollectorIntakeDeferred.Load() - before; delta != 1 {
+		t.Fatalf("collector_intake_deferred delta = %d, want 1", delta)
+	}
+	if !c.intakeSaturated {
+		t.Fatal("intake must be latched saturated at high water")
+	}
+	// Hysteresis: dropping to low water clears the latch.
+	if !b.Remove(proved[0]) {
+		t.Fatal("failed to remove proven proxy")
+	}
+	if got := b.ProvenCount(); got != 1 {
+		t.Fatalf("ProvenCount after remove = %d, want 1", got)
+	}
+	if c.intakeIsSaturated() {
+		t.Fatal("saturated must clear at/below low water")
+	}
+	// With the latch cleared, a plain candidate flows to the checker again.
+	out2 := make(chan Candidate, 4)
+	if n := c.emit(context.Background(), "http://site.example/", []Candidate{{Host: "192.0.2.52", Port: 8080, Schema: "http"}}, out2); n != 1 {
+		t.Fatalf("resumed emit = %d, want 1", n)
+	}
+}
+
+// Below low water (or with no bucket in tests) plain intake is open from the
+// first call: the controller only latches at high water.
+func TestEmitIntakeOpenBelowLowWater(t *testing.T) {
+	b, _ := provenTestBucket(t, 1)
+	cfg := &Config{}
+	cfg.Collector.ProvenLowWater = 1
+	cfg.Collector.ProvenHighWater = 2
+	c := &Collector{cfg: cfg, bucket: b, seen: make(map[string]time.Time)}
+	out := make(chan Candidate, 2)
+	if n := c.emit(context.Background(), "http://site.example/", []Candidate{{Host: "192.0.2.53", Port: 8080, Schema: "http"}}, out); n != 1 {
+		t.Fatalf("emit below low water = %d, want 1", n)
+	}
+	if c.intakeSaturated {
+		t.Fatal("intake must stay open below high water")
+	}
+}
+
+// An excluded source is skipped before any HTTP request, even on a forced
+// wake; only the admin reset or the exclusion window expiring revives it.
+func TestFetchSkipsExcludedSource(t *testing.T) {
+	r := NewSiteRegistry(3, time.Minute)
+	r.SetFailurePolicy(time.Hour, time.Hour, 1)
+	const site = "http://dead.example/"
+	r.recordFetchKind(site, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+	if !r.Excluded(site) {
+		t.Fatal("test setup: source must be excluded")
+	}
+	c := &Collector{cfg: &Config{}, stats: r, seen: make(map[string]time.Time)}
+	if n := c.fetch(context.Background(), site, make(chan Candidate, 1)); n != 0 {
+		t.Fatalf("excluded fetch returned %d, want 0", n)
+	}
+}
+
+// extractHTTP classifies failures for the source policy: 404 is not_found,
+// an anti-bot page is captcha, and Retry-After is parsed with the park cap.
+func TestExtractHTTPClassifiesFailures(t *testing.T) {
+	cfg := &Config{}
+	cfg.Collector.SiteParkDuration = Duration{time.Hour}
+	c := &Collector{cfg: cfg, stats: NewSiteRegistry(3, time.Minute), client: &http.Client{Timeout: 5 * time.Second}}
+
+	notFound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer notFound.Close()
+	if r := c.extractHTTP(context.Background(), notFound.URL); r.kind != failKindNotFound {
+		t.Fatalf("404 kind = %q, want %q", r.kind, failKindNotFound)
+	}
+
+	captcha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(strings.Repeat("x", 600) + " please solve the captcha"))
+	}))
+	defer captcha.Close()
+	if r := c.extractHTTP(context.Background(), captcha.URL); r.kind != failKindCaptcha {
+		t.Fatalf("captcha kind = %q, want %q", r.kind, failKindCaptcha)
+	}
+
+	if got := c.retryAfterHint("120"); got != 2*time.Minute {
+		t.Fatalf("retryAfterHint(120) = %v, want 2m", got)
+	}
+	if got := c.retryAfterHint("999999"); got != time.Hour {
+		t.Fatalf("retryAfterHint cap = %v, want park duration 1h", got)
+	}
+}
+
+func TestAggregateFailKind(t *testing.T) {
+	cases := []struct {
+		name   string
+		direct failKind
+		via    []failKind
+		want   failKind
+	}{
+		{"direct 404 wins", failKindNotFound, []failKind{failKindNetwork}, failKindNotFound},
+		{"captcha via proxy", failKindNetwork, []failKind{failKindCaptcha}, failKindCaptcha},
+		{"all network", failKindNetwork, []failKind{failKindNetwork}, failKindNetwork},
+		{"via 404", failKindOther, []failKind{failKindNotFound}, failKindNotFound},
+		{"rate limit", failKindRateLimited, []failKind{failKindNetwork}, failKindRateLimited},
+		{"blocked", failKindBlocked, nil, failKindBlocked},
+		{"other", failKindOther, nil, failKindOther},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := aggregateFailKind(tc.direct, tc.via); got != tc.want {
+				t.Fatalf("aggregateFailKind(%q, %v) = %q, want %q", tc.direct, tc.via, got, tc.want)
+			}
+		})
+	}
+	if got := statusFailKind(http.StatusNotFound); got != failKindNotFound {
+		t.Errorf("404 kind = %q", got)
+	}
+	if got := statusFailKind(http.StatusTooManyRequests); got != failKindRateLimited {
+		t.Errorf("429 kind = %q", got)
+	}
+	if got := statusFailKind(http.StatusForbidden); got != failKindBlocked {
+		t.Errorf("403 kind = %q", got)
+	}
+	if got := statusFailKind(http.StatusBadGateway); got != failKindNetwork {
+		t.Errorf("502 kind = %q", got)
 	}
 }
