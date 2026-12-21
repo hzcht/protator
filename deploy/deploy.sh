@@ -68,7 +68,7 @@ if command -v systemctl >/dev/null 2>&1 &&
     for _ in $(seq 1 15); do
       if curl -fsS --max-time 2 "$READY_URL" >/dev/null 2>&1; then
         echo "deploy: ready ($READY_URL)"
-        exit 0
+        break
       fi
       sleep 1
     done
@@ -77,4 +77,15 @@ if command -v systemctl >/dev/null 2>&1 &&
   fi
 else
   echo "deploy: $UNIT.service is not enabled; binary installed, nothing restarted"
+fi
+
+# Fast gate-sync after restart: give the isolated home gate the fresh stable
+# slice immediately instead of waiting up to 2 minutes for the
+# protator-gate-sync timer. Non-fatal: the timer retries on its own schedule.
+if command -v protator-gate-sync >/dev/null 2>&1; then
+  if protator-gate-sync; then
+    echo "deploy: gate-sync done"
+  else
+    echo "deploy: gate-sync failed (non-fatal, timer retries)" >&2
+  fi
 fi
