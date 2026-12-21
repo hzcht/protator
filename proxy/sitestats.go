@@ -553,6 +553,9 @@ func (r *SiteRegistry) Due(urls []string, now time.Time) []string {
 		if s.Cooling(now) {
 			continue
 		}
+		if !s.ExcludedUntil.IsZero() && now.Before(s.ExcludedUntil) {
+			continue
+		}
 		if !s.NextDue.IsZero() && now.Before(s.NextDue) {
 			continue
 		}
@@ -576,13 +579,12 @@ func (r *SiteRegistry) Due(urls []string, now time.Time) []string {
 
 // SelectDue picks up to limit sources from the due list. It reserves
 // explorePercent of the slots for exploration (never-fetched or still in the
-// unproven band), then fills the rest in registry priority order (productive
-// sources first, low-yield and failing last); leftover slots are backfilled
-// from the remaining due sources so a cycle never idles while work exists.
-// ordered must be the result of Order (priority order); due urgency still
-// decides among equal-priority ranked sources and among exploration sources.
-func (r *SiteRegistry) SelectDue(ordered []string, now time.Time, limit, explorePercent int) []string {
-	due := r.Due(ordered, now)
+// unproven band), then fills the rest from the remaining due sources in the
+// order Due produced (most overdue first, registry priority breaking ties);
+// leftover slots are backfilled from the remaining exploration sources so a
+// cycle never idles while work exists. due must be the result of Due(ordered,
+// now) — passing Order() directly would ignore the schedule.
+func (r *SiteRegistry) SelectDue(due []string, limit, explorePercent int) []string {
 	if limit <= 0 || len(due) <= limit {
 		return due
 	}
@@ -602,34 +604,26 @@ func (r *SiteRegistry) SelectDue(ordered []string, now time.Time, limit, explore
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rank := make(map[string]int, len(ordered))
-	for i, u := range ordered {
-		rank[u] = i
-	}
 	explore := make([]string, 0, len(due))
 	ranked := make([]string, 0, len(due))
 	for _, u := range due {
 		s := r.stats[u]
-		if s == nil || s.Cycles == 0 || r.scoreBandLocked(s, now) == bandUnproven {
+		if s == nil || s.Cycles == 0 || r.scoreBandLocked(s, r.now()) == bandUnproven {
 			explore = append(explore, u)
 			continue
 		}
 		ranked = append(ranked, u)
 	}
-	// Priority order from Order, preserving due urgency within a rank.
-	sort.SliceStable(ranked, func(i, j int) bool {
-		return rank[ranked[i]] < rank[ranked[j]]
-	})
 
 	out := make([]string, 0, limit)
-	// Exploration gets its reserved share first.
+	// Exploration gets its reserved share first (due order preserved).
 	takeExplore := quota
 	if takeExplore > len(explore) {
 		takeExplore = len(explore)
 	}
 	out = append(out, explore[:takeExplore]...)
 	explore = explore[takeExplore:]
-	// Ranked sources fill the remaining capacity in priority order.
+	// Ranked sources fill the remaining capacity in due order.
 	for _, u := range ranked {
 		if len(out) >= limit {
 			break
@@ -691,7 +685,7 @@ func (r *SiteRegistry) Save(path string) error {
 		}
 	}
 	return writeFileAtomicTo(path, tmpPatternSiteStats, func(w io.Writer) error {
-		return json.NewEncoder(w).Encode(siteStatsFile{Version: 2, Extractor: fp, Sites: out})
+		return json.NewEncoder(w).Encode(siteStatsFile{Version: 3, Extractor: fp, Sites: out})
 	})
 }
 
@@ -722,6 +716,13 @@ func (r *SiteRegistry) Load(path string) error {
 		}
 		if _, exists := r.stats[s.URL]; exists {
 			continue
+		}
+		if f.Version < 3 && s.FailKind == "" && s.Fails > 0 {
+			// Version 2 counted failures under the old decay-on-cooldown
+			// semantics and had no failure class. Carrying that streak into
+			// the park/exclude thresholds would quarantine healthy sources
+			// early; keep the schedule timestamps, drop the old counter.
+			s.Fails = 0
 		}
 		if len(r.stats) >= maxTrackedSites {
 			break

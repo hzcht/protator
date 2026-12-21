@@ -331,7 +331,7 @@ func TestRevalidationSnapshotHotFirstAndColdBudget(t *testing.T) {
 	}
 	cfg := &Config{}
 	cfg.Storage.RevalidateColdPerPass = 2
-	snap := revalidationSnapshot(cfg, b)
+	snap := revalidationSnapshot(cfg, b, 0)
 	if len(snap) != len(hot)+2 {
 		t.Fatalf("snapshot = %d proxies, want %d hot + 2 cold", len(snap), len(hot))
 	}
@@ -350,4 +350,33 @@ func TestRevalidationSnapshotHotFirstAndColdBudget(t *testing.T) {
 	if in[cold[2]] || in[cold[3]] {
 		t.Error("snapshot exceeded the cold budget")
 	}
+
+	// A tight pass budget is spent on the hot tail first; cold entries only
+	// take what is left, and hot entries beyond the budget still win over
+	// older cold ones.
+	tight := revalidationSnapshot(cfg, b, len(hot)+1)
+	if len(tight) != len(hot)+1 {
+		t.Fatalf("tight snapshot = %d proxies, want %d hot + 1 cold", len(tight), len(hot))
+	}
+	if !containsProxy(tight, hot[0]) || !containsProxy(tight, cold[0]) || containsProxy(tight, cold[1]) {
+		t.Fatal("tight snapshot must keep every hot proxy and only the oldest cold one")
+	}
+	onlyHot := revalidationSnapshot(cfg, b, 2)
+	if len(onlyHot) != 2 {
+		t.Fatalf("budget=2 snapshot = %d proxies, want 2 hot", len(onlyHot))
+	}
+	for _, p := range onlyHot {
+		if !containsProxy(hot, p) {
+			t.Fatal("budget=2 snapshot included a cold proxy ahead of hot")
+		}
+	}
+}
+
+func containsProxy(list []*Proxy, want *Proxy) bool {
+	for _, p := range list {
+		if p == want {
+			return true
+		}
+	}
+	return false
 }

@@ -24,15 +24,34 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   exclude a source for `site_exclude_duration` (168h, auto-revived, never
   removed from `sites.txt`). `SiteStat` persists `fail_kind` and
   `excluded_until`; `/api/sources` exposes both.
-- **Yield-ranked source selection.** `collector.source_explore_percent` (15)
-  reserves cycle slots for exploration (never-fetched/unproven) sources and
-  fills the rest in yield priority order with backfill.
+- **Exploration-quota source selection.** `collector.source_explore_percent`
+  (15) reserves cycle slots for exploration (never-fetched/unproven) sources
+  and fills the rest in due-urgency order (priority breaks ties) with backfill.
 - **Low-priority re-probing.** `PoolReprobeLoop` runs only between the proven
   low/high-water marks and while the candidate channel is below a quarter of
   its capacity, taking ~10% of measured check throughput.
 - **Hot-focused revalidation.** Periodic revalidation refreshes the whole hot
   tail plus the oldest `storage.revalidate_cold_per_pass` (256) cold entries
   instead of the entire live queue.
+
+### Fixed
+
+- **Bounded plain intake on resume.** `Collector.emit` re-checks the SLO latch
+  while emitting a source's list and archives plain candidates to the pool
+  once the checker channel holds 1/8 of its capacity, instead of blocking a
+  full cycle behind a full channel.
+- **Revalidation protects the serving tier.** The pass budget goes to the hot
+  tail before the cold rotation, and a successful serving dial inside
+  `pick_fresh_window` counts as proof of life, so recently-served proxies no
+  longer age out between checks.
+- **Source policy input fixes.** Proxy-fault attempts no longer charge their
+  status kind or `Retry-After` to the target source; 503 counts as
+  rate-limited and a retried 304 as not-modified; due selection keeps urgency
+  order so ranked sources do not starve; excluded sources are not counted as
+  successful fetches.
+- **Legacy source state migration.** `sites.idx` version 2 rows with a failure
+  streak and no failure kind load with the streak reset, keeping cooldown and
+  next-due timestamps.
 
 ## [0.2.0-rc.1] - 2026-12-20
 

@@ -165,7 +165,7 @@ static_links_file = ""
 |---|---|---|
 | Run from `main/` | `config/`/`data/` resolve to the wrong place | Run from repo root; `warnNestedLayout` warns |
 | Add a mutex to `Proxy` | Serving-path contention | Keep health fields atomic |
-| Make collector `emit` non-blocking | Dropped candidates under load | Keep blocking; channel buffer is backpressure |
+| Make collector `emit` drop candidates | Lost finds under load | Plain candidates archive to the pool once the channel holds 1/8 of capacity; encrypted sends stay blocking |
 | `pick_fresh_window` shorter than `revalidate_interval` | Picker falls back to unproven queue | Keep fresh window longer; `fillDefaults` warns |
 | Bypass `noiseWriter` for a listener | TLS/dial noise floods logs | Pass the shared `logNoise` logger |
 | Move pool compaction under `mu` | Checker stalls during fsync | `compactAsync`: snapshot, write without lock, flush delta |
@@ -234,9 +234,9 @@ The client sends nothing; bucket changes are coalesced to at most one `delta` pe
 |---|---|---|
 | Checker CPU saturated | too many self-IP URLs / high timeouts | 2-3 `self_ip_urls`, tune `total_timeout`/`check_budget` |
 | Pool fills, channel full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m); re-probe is gated to the SLO band and the channel's bottom quarter |
-| Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60`; tune `proven_low_water`/`proven_high_water` and `source_explore_percent` |
-| Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); hot entries refresh every pass, cold rotation is `revalidate_cold_per_pass` (256); keep `revalidate_fresh_servers=15m` |
-| Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m` |
+| Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60`; tune `proven_low_water`/`proven_high_water` and `source_explore_percent`; plain emit archives above 1/8 of channel capacity |
+| Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); hot entries take the budget before cold rotation (`revalidate_cold_per_pass` 256); keep `revalidate_fresh_servers=15m` |
+| Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m`; recent serving success also counts inside the fresh window |
 | `reval_doubt_total` rises, drops flat | flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
 | `probe_outages_total` rises | checks run, nothing passes for 15 min | The probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |
 | `cert_alerts_total` rises or `/health` says `certificate.expired` | TLS pair entered the 30-day window or expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `-check` fails an expired configured pair |

@@ -331,6 +331,54 @@ func TestEmitSLOGateArchivesPlainAndKeepsEncrypted(t *testing.T) {
 	}
 }
 
+// With plain intake open, a resumed cycle must not dump its whole list into
+// the checker channel: once the channel holds its plain share of the
+// capacity, the rest is archived to the persisted pool instead of blocking.
+func TestEmitPlainBacklogArchivesInsteadOfBlocking(t *testing.T) {
+	b, _ := provenTestBucket(t, 1)
+	cp := newTestPool(t)
+	cfg := &Config{}
+	cfg.Collector.ProvenLowWater = 5
+	cfg.Collector.ProvenHighWater = 10
+	c := &Collector{cfg: cfg, bucket: b, pool: cp, seen: make(map[string]time.Time)}
+
+	out := make(chan Candidate, 64) // plain backlog limit = 64/8 = 8
+	cands := make([]Candidate, 20)
+	for i := range cands {
+		cands[i] = Candidate{Host: "192.0.2.60", Port: 9000 + i, Schema: "http"}
+	}
+	before := Stats.CollectorIntakeDeferred.Load()
+	if n := c.emit(context.Background(), "http://fast.test/", cands, out); n != 8 {
+		t.Fatalf("emit = %d, want 8 (channel plain backlog limit)", n)
+	}
+	if len(out) != 8 {
+		t.Fatalf("channel got %d candidates, want 8", len(out))
+	}
+	if cp.Len() != 12 {
+		t.Fatalf("pool Len = %d, want 12 archived plain candidates", cp.Len())
+	}
+	if delta := Stats.CollectorIntakeDeferred.Load() - before; delta != 12 {
+		t.Fatalf("collector_intake_deferred delta = %d, want 12", delta)
+	}
+}
+
+// via-proxy attempts that failed on the proxy itself must not charge their
+// status class or Retry-After to the target source; target-side answers still
+// feed the aggregate classification.
+func TestNoteViaFailureIgnoresProxyFault(t *testing.T) {
+	var kinds []failKind
+	var retry time.Duration
+	noteViaFailure(fetchResult{proxyFault: true, kind: failKindBlocked, retryAfter: time.Hour}, &kinds, &retry)
+	if len(kinds) != 0 || retry != 0 {
+		t.Fatalf("proxy fault polluted source classification: kinds=%v retry=%v", kinds, retry)
+	}
+	noteViaFailure(fetchResult{kind: failKindCaptcha}, &kinds, &retry)
+	noteViaFailure(fetchResult{kind: failKindRateLimited, retryAfter: 2 * time.Minute}, &kinds, &retry)
+	if len(kinds) != 2 || kinds[0] != failKindCaptcha || kinds[1] != failKindRateLimited || retry != 2*time.Minute {
+		t.Fatalf("target-side answers not aggregated: kinds=%v retry=%v", kinds, retry)
+	}
+}
+
 // Below low water (or with no bucket in tests) plain intake is open from the
 // first call: the controller only latches at high water.
 func TestEmitIntakeOpenBelowLowWater(t *testing.T) {
@@ -423,6 +471,9 @@ func TestAggregateFailKind(t *testing.T) {
 	}
 	if got := statusFailKind(http.StatusTooManyRequests); got != failKindRateLimited {
 		t.Errorf("429 kind = %q", got)
+	}
+	if got := statusFailKind(http.StatusServiceUnavailable); got != failKindRateLimited {
+		t.Errorf("503 kind = %q, want rate_limited (Retry-After aware)", got)
 	}
 	if got := statusFailKind(http.StatusForbidden); got != failKindBlocked {
 		t.Errorf("403 kind = %q", got)

@@ -164,10 +164,11 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 						// the priority-ordered head.
 						due = due[:n]
 					} else {
-						// Yield-ranked selection with an exploration reserve:
-						// productive sources keep their share while untried /
-						// unproven ones cannot be starved out.
-						due = c.stats.SelectDue(ordered, now, n, c.cfg.Collector.SourceExplorePercent)
+						// Urgency-ordered selection with an exploration
+						// reserve: untried/unproven sources keep a quota while
+						// the rest follows the due order (overdue first,
+						// priority breaks ties), so no due source starves.
+						due = c.stats.SelectDue(due, n, c.cfg.Collector.SourceExplorePercent)
 					}
 				}
 				if len(due) == 0 {
@@ -303,6 +304,12 @@ sitesLoop:
 			// recovery): this is the collector's progress heartbeat, and a
 			// panicking fetch is progress — the site's turn ended.
 			defer Stats.CollectorSiteDones.Add(1)
+			// A source quarantined between schedule selection and its turn
+			// (admin reset/other worker) is skipped without being reported as
+			// ok or failed: its fetch never ran.
+			if c.stats.Excluded(url) {
+				return
+			}
 			if n := c.fetch(ctx, url, out); n >= 0 {
 				atomic.AddInt64(&okSites, 1)
 				atomic.AddInt64(&totalCands, int64(n))
@@ -426,10 +433,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 				// proxy itself is healthy, leave its counters alone.
 			}
 			viaNotes = append(viaNotes, r.note)
-			viaKinds = append(viaKinds, r.kind)
-			if r.retryAfter > viaRetry {
-				viaRetry = r.retryAfter
-			}
+			noteViaFailure(r, &viaKinds, &viaRetry)
 		}
 		if skipped > 0 {
 			viaNotes = append(viaNotes, fmt.Sprintf("skipped %d unusable-schema picks", skipped))
@@ -620,6 +624,18 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 	// four. The hint is advisory only — Check falls back to the rest.
 	prefer := schemaFromURL(site)
 	paused := c.intakeIsSaturated()
+	// Plain candidates stop blocking once the shared channel holds more than
+	// its plain share (1/8 of the capacity): at checker speed a 10k backlog is
+	// half an hour of stale SLO decisions, and a cycle that resumes at low
+	// water used to dump its whole candidate list into it while workers waited
+	// on the channel. Archived candidates keep the same durable pool lifecycle.
+	plainBacklog := 0
+	if cap(out) > 0 {
+		plainBacklog = cap(out) / 8
+		if plainBacklog < 1 {
+			plainBacklog = 1
+		}
+	}
 	emitted := 0
 	for i := range cands {
 		cands[i].Source = site
@@ -629,14 +645,31 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 		if c.seenRecently(cands[i]) {
 			continue
 		}
-		if paused && !encryptedCandidateSchema(cands[i].Schema) {
-			// Keep the IP in the persisted archive instead of discarding it;
-			// mark it seen so the same cycle does not archive duplicates.
-			if c.pool != nil && c.pool.Add(cands[i]) {
-				Stats.CollectorIntakeDeferred.Add(1)
+		if !encryptedCandidateSchema(cands[i].Schema) {
+			// Re-check the SLO latch periodically inside one site's list: a
+			// resumed cycle can cross the high-water mark while other sites
+			// are still emitting, and a worker that latched open at the start
+			// must not keep admitting plain candidates past it.
+			if i%plainRecheckBatch == 0 {
+				paused = c.intakeIsSaturated()
 			}
-			c.markSeen(cands[i])
-			continue
+			if paused {
+				// Keep the IP in the persisted archive instead of discarding
+				// it; mark it seen so the same cycle does not archive
+				// duplicates.
+				if c.pool != nil && c.pool.Add(cands[i]) {
+					Stats.CollectorIntakeDeferred.Add(1)
+				}
+				c.markSeen(cands[i])
+				continue
+			}
+			if c.pool != nil && cap(out) > 0 && len(out) >= plainBacklog {
+				if c.pool.Add(cands[i]) {
+					Stats.CollectorIntakeDeferred.Add(1)
+				}
+				c.markSeen(cands[i])
+				continue
+			}
 		}
 		// Blocking send: dropping candidates here directly hurts list
 		// completeness under load. The wait is measured: a persistently full
@@ -679,6 +712,11 @@ const (
 	// Sub-millisecond waits are scheduling noise; a real backpressure event
 	// is the checker draining the channel slower than the collector fills it.
 	emitBlockedMin = 1 * time.Millisecond
+
+	// plainRecheckBatch is how often emit re-samples the SLO latch inside one
+	// site's candidate list. One ProvenCount scan per batch is cheap and the
+	// batch is small next to max_candidates_per_site.
+	plainRecheckBatch = 32
 )
 
 // seenRecently skips candidates already pushed inside seenWindow.

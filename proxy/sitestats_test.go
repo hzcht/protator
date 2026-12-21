@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -483,7 +485,7 @@ func TestSiteRegistrySelectDueExplorationQuota(t *testing.T) {
 	now = now.Add(11 * time.Minute) // all fetched sources are due again
 
 	ordered := r.Order(all)
-	picked := r.SelectDue(ordered, now, 10, 20)
+	picked := r.SelectDue(r.Due(ordered, now), 10, 20)
 	if len(picked) != 10 {
 		t.Fatalf("SelectDue returned %d, want 10", len(picked))
 	}
@@ -522,7 +524,7 @@ func TestSiteRegistrySelectDueExplorationQuota(t *testing.T) {
 	}
 	r2.Track(more)
 	now2 := now.Add(11 * time.Minute)
-	picked = r2.SelectDue(r2.Order(more), now2, 5, 20)
+	picked = r2.SelectDue(r2.Due(r2.Order(more), now2), 5, 20)
 	if len(picked) != 5 {
 		t.Fatalf("backfill returned %d, want 5", len(picked))
 	}
@@ -534,6 +536,78 @@ func TestSiteRegistrySelectDueExplorationQuota(t *testing.T) {
 	}
 	if !hasProd {
 		t.Errorf("ranked productive source missing from backfilled selection: %v", picked)
+	}
+}
+
+// A cycle cap must spend slots on the most overdue due sources, not pin the
+// same high-priority head forever: ranked sources keep Due's urgency order.
+func TestSiteRegistrySelectDueUrgencyNoStarvation(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	r := NewSiteRegistry(3, time.Minute)
+	r.clock = func() time.Time { return now }
+	r.SetBaseInterval(10 * time.Minute)
+
+	head := "http://head.example/"
+	tail := "http://tail.example/"
+	r.Track([]string{head, tail})
+	r.RecordFetch(head, true, 5, 5, true, "h", 1, 5, "200")
+	r.RecordFetch(tail, true, 5, 5, true, "h", 2, 5, "200")
+	r.SetAlive(map[string]int{head: 5, tail: 5})
+	// Tail is overdue by an hour; head became due a minute ago.
+	headStat := r.statLocked(head)
+	tailStat := r.statLocked(tail)
+	headDue := now.Add(-time.Minute)
+	tailDue := now.Add(-time.Hour)
+	headStat.NextDue = headDue
+	tailStat.NextDue = tailDue
+	ordered := r.Order([]string{head, tail})
+	due := r.Due(ordered, now)
+	if len(due) != 2 || due[0] != tail {
+		t.Fatalf("Due order = %v, want the overdue tail first", due)
+	}
+	picked := r.SelectDue(due, 1, 0)
+	if len(picked) != 1 || picked[0] != tail {
+		t.Fatalf("SelectDue picked %v, want the overdue tail (no head starvation)", picked)
+	}
+}
+
+// Version 2 state predates failure kinds and counted failures under the old
+// decaying semantics; Load must clear those legacy streaks so they do not
+// trigger the new park/exclude thresholds early, while keeping the schedule.
+func TestSiteRegistryLoadResetsLegacyFails(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	legacy := siteStatsFile{
+		Version: 2,
+		Sites: []SiteStat{{
+			URL:       "http://legacy.example/",
+			Fails:     4,
+			FailKind:  "",
+			CoolUntil: now.Add(30 * time.Minute),
+			NextDue:   now.Add(30 * time.Minute),
+			Cycles:    12,
+		}},
+	}
+	path := filepath.Join(t.TempDir(), "sites.idx")
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatalf("marshal legacy state: %v", err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write legacy state: %v", err)
+	}
+	r := NewSiteRegistry(3, time.Minute)
+	if err := r.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	s := r.Site("http://legacy.example/")
+	if s == nil {
+		t.Fatal("Load lost the source")
+	}
+	if s.Fails != 0 {
+		t.Fatalf("legacy Fails = %d, want 0 after migration", s.Fails)
+	}
+	if s.Cycles != 12 || !s.CoolUntil.Equal(now.Add(30*time.Minute)) || !s.NextDue.Equal(now.Add(30*time.Minute)) {
+		t.Fatalf("migration changed schedule/history: %+v", s)
 	}
 }
 

@@ -224,6 +224,14 @@ func TestPickerRanksProofStrength(t *testing.T) {
 	if r := b.freshnessRank(now, quiet); r != freshStale {
 		t.Errorf("unproven proxy rank = %d, want freshStale(%d)", r, freshStale)
 	}
+	// Real traffic inside the fresh window remains proof of life after the
+	// short green window: revalidation skips recently-served entries.
+	if r := b.freshnessRank(now+int64(5*time.Minute), green); r != freshWarm {
+		t.Errorf("served proxy rank after green window = %d, want freshWarm", r)
+	}
+	if r := b.freshnessRank(now+int64(30*time.Minute), green); r != freshStale {
+		t.Errorf("served proxy rank after fresh window = %d, want freshStale", r)
+	}
 	pool := b.freshPool(time.Now())
 	if len(pool) != 2 {
 		t.Fatalf("freshPool = %d entries, want 2 (green + warm)", len(pool))

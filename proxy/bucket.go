@@ -705,6 +705,20 @@ func (b *Bucket) HotSnapshot() []*Proxy {
 	return out
 }
 
+// SnapshotWithHot returns defensive copies of the whole queue and the curated
+// hot tail taken under one read lock, so a caller that splits hot from cold
+// sees a membership snapshot consistent with both views (a second lock would
+// let a removal or promotion slip in between).
+func (b *Bucket) SnapshotWithHot() (all, hot []*Proxy) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	all = make([]*Proxy, len(b.proxies))
+	copy(all, b.proxies)
+	hot = make([]*Proxy, len(b.hot))
+	copy(hot, b.hot)
+	return all, hot
+}
+
 // Liveness scopes for LiveList.
 // poke wakes up goroutines waiting in Random (buffer 1 -> no multi-wake storms).
 func (b *Bucket) poke() {

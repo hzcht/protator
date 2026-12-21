@@ -33,7 +33,7 @@ flowchart TB
     SITES <-->|edit| ADMIN
 ```
 
-The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, recent-quality window, content fingerprints, failure kind/streak, park/exclusion state, next-due schedule and the extractor fingerprint (all persisted atomically to `data/sites.idx`). `Run` selects due sources through `SelectDue`: an exploration quota (`source_explore_percent`) is reserved for never-fetched/unproven sources and the rest are filled in yield priority order, capped at `max_sites_per_cycle`; a forced wake bypasses the schedule and takes the priority-ordered head. A body whose SHA-256 matches the stored fingerprint short-circuits before extraction.
+The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, recent-quality window, content fingerprints, failure kind/streak, park/exclusion state, next-due schedule and the extractor fingerprint (all persisted atomically to `data/sites.idx`). `Run` selects due sources through `SelectDue`: an exploration quota (`source_explore_percent`) is reserved for never-fetched/unproven sources and the rest keep the due urgency order (most overdue first, registry priority breaking ties), capped at `max_sites_per_cycle`; a forced wake bypasses the schedule and takes the priority-ordered head. A body whose SHA-256 matches the stored fingerprint short-circuits before extraction.
 
 ## 2. Serving path
 
@@ -71,7 +71,7 @@ flowchart TB
 `PickHealthy` samples by proof strength:
 
 1. `hot` — curated tail: recently served or freshly validated, bounded by `hotMax`.
-2. Proven pool (`freshPool`) — entries with proof of life newer than `pick_fresh_window`; rebuilt at most every 2 s.
+2. Proven pool (`freshPool`) — entries with proof of life newer than `pick_fresh_window` (a fresh validation or a successful serving dial inside the window); rebuilt at most every 2 s.
 3. Whole queue — fallback when the preferred tiers have nothing usable.
 
 Within a tier: proof freshness, consecutive failures, latency EMA, in-flight load. Latency 0 (never measured) loses to any measured entry. `pick_fresh_window` must exceed `storage.revalidate_interval`; `fillDefaults` warns otherwise.
@@ -193,12 +193,12 @@ flowchart TB
 - A successful revalidation of an existing resident folds the new proof onto it (`okTotal`, latency, slow-check/TLS-honesty evidence) instead of only refreshing `lastCheck`.
 - Proxies leave through failed revalidation (after `demote_after_fails` consecutive failures), serving failure streak (`serve_max_fails`) or capacity eviction (`max_proxies`).
 - Failed candidates go to `candidates.lst` with source attribution; `PoolReprobeLoop` re-emits up to `pool_retry_batch` every `pool_retry_interval` with non-blocking backpressure. Re-probing is the lowest-priority consumer: it runs only while proven is between `proven_low_water` and `proven_high_water`, only below a quarter of `channel_size` (the top 75% is reserved for fresh candidates), and takes ~10% of measured check throughput.
-- SLO intake controller: `Collector.emit` checks `Bucket.ProvenCount()` with hysteresis (`proven_low_water`/`proven_high_water`). At/above high water plain candidates are archived to the candidate pool instead of being sent to the checker (`collector_intake_deferred_total`); encrypted candidates (`vless`, `trojan`, `ss`, `hy2`, `tuic`) keep flowing for the stable export/gate. Intake resumes at/below low water.
+- SLO intake controller: `Collector.emit` checks `Bucket.ProvenCount()` with hysteresis (`proven_low_water`/`proven_high_water`), re-checking the latch while a site's candidate list is emitted. At/above high water plain candidates are archived to the candidate pool instead of being sent to the checker (`collector_intake_deferred_total`); encrypted candidates (`vless`, `trojan`, `ss`, `hy2`, `tuic`) keep flowing for the stable export/gate. Plain candidates are also archived once the shared checker channel holds 1/8 of `channel_size`, so a resumed cycle never blocks on a full channel. Intake resumes at/below low water.
 - `good_proxies.last` rotates atomically to its newest half at `storage.good_file_max_lines`; the startup seed reads only the newest `revalidate_seed_max` lines.
 - Failure kinds drive scheduling: 404/410 parks the source for `site_park_duration` immediately; captcha/blocked answers park for the same duration after `site_max_fails` consecutive failures; network errors back off exponentially from `site_cooldown` capped at `site_park_duration`; 429 honors `Retry-After`. The failure streak survives cooldown expiry and resets only on a successful fetch. At `site_exclude_after` consecutive failures the source is excluded for `site_exclude_duration` (skipped even on a forced wake, auto-revived on expiry, never removed from `sites.txt`; admin retry-now clears it). A cooling source on a forced wake still makes one cheap direct attempt, and 304/unchanged counts as healthy.
 - Changed sources poll at `cycle_sleep`; unchanged ones back off 2x/4x/8x capped at 6h; low-yield proven sources poll 4x rarer. A source with fresh candidates stays in the exploration band while a 2h trial runs (a zero-live burst of 200 candidates after 30m ends it early); a live pass recovers it immediately.
 - While the checker reports `probe_outage`, quality demotion is frozen; on recovery the outage span is added back to trial/live/window timestamps.
-- `data/sites.idx` holds validators, fingerprints, stats, `NextDue` and the extractor fingerprint (algorithm version + ordered `regexp.txt` lines), saved atomically each cycle via `writeFileAtomicTo` (`tmpPatternSiteStats`). On load, a missing or different extractor fingerprint clears ETag/Last-Modified and body/candidate fingerprints, resets the unchanged streak and makes sources due now while keeping quality/lifetime telemetry, forcing one full re-fetch and re-extract.
+- `data/sites.idx` holds validators, fingerprints, stats, `NextDue` and the extractor fingerprint (algorithm version + ordered `regexp.txt` lines), saved atomically each cycle via `writeFileAtomicTo` (`tmpPatternSiteStats`). On load, a missing or different extractor fingerprint clears ETag/Last-Modified and body/candidate fingerprints, resets the unchanged streak and makes sources due now while keeping quality/lifetime telemetry, forcing one full re-fetch and re-extract. Version-2 state files migrate on load: a legacy failure streak with no failure kind is reset (the old counter decayed on cooldown expiry and predates the park/exclude policy) while cooldown and next-due timestamps stay.
 - Sources that fetch but emit nothing are reported by the stats loop after `collector.site_zero_yield_cycles` fetches (`collector_zero_yield_sources`).
 
 ## 6. Admin surface
@@ -235,7 +235,7 @@ Scopes: `hot` = what the picker samples, `served` = carried real traffic in the 
 | `saveLoop` | `internal/app/loops.go` | `storage.save_interval` (1m) | Atomic `proxy.lst` + `proven.idx` rewrite while dirty |
 | `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates (checks, passes, fresh vs re-probe); watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops, probe outage (15 min of checks with no pass; also freezes source-quality demotion via `SiteRegistry.SetProbeOutage`), certificate expiry (warning at 30 days / critical at expiry, one alert per level) |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Non-blocking re-probe of up to `pool_retry_batch` pool candidates, only inside the SLO band and the channel's bottom quarter |
-| `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Hot-focused pass: every hot entry plus the oldest `revalidate_cold_per_pass` cold entries, capped by `revalidate_max_per_pass`; skips recently served |
+| `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Hot-focused pass: pass budget goes to every hot entry first, then the oldest `revalidate_cold_per_pass` cold entries up to `revalidate_max_per_pass`; skips recently served |
 | stats recorder | `internal/app/adminapi.go` | 1m | 1440-sample history ring for graphs and WS state |
 | beat tracker | `internal/app/beats.go` | 5s | Records last progress timestamp per subsystem |
 | WS notifier | `internal/app/adminws.go` | 1s tick | Coalesced deltas, skipped without clients |
@@ -322,7 +322,7 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `serve_max_fails` | 3 | Consecutive failures before eviction |
 | `pick_probes` | 8 | Rejection-sampling probes per pick |
 | `pick_serve_window` | 90s | Serving proof window |
-| `pick_fresh_window` | 20m | Validation proof window (must exceed revalidate interval) |
+| `pick_fresh_window` | 20m | Proof window for a fresh validation or successful serving dial (must exceed revalidate interval) |
 | `serve_total_timeout` | 25s | Per-request budget |
 | `serve_connect_probe` | 3s | CONNECT first-byte deadline |
 | `serve_response_probe` | 3s | Plain HTTP first-byte deadline |

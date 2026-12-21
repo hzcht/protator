@@ -82,7 +82,8 @@ pick_probes = 8
 # picker chooses an upstream. The picker aims at proven entries, so these two
 # windows decide what the pool can actually serve.
 #   pick_serve_window  - it carried real client traffic within this window
-#   pick_fresh_window  - it passed a full validation within this window
+#   pick_fresh_window  - it passed a full validation or served successfully
+#                        within this window
 # pick_fresh_window MUST outlast storage.revalidate_interval (15m below).
 # Between two revalidation passes the freshly-validated set is all the picker
 # has to aim at; with a shorter window it empties out and every client request
@@ -299,8 +300,11 @@ site_exclude_duration = "168h"
 # SLO intake controller: at/above proven_high_water fresh plain candidates are
 # archived to the candidate pool instead of being sent to the checker
 # (encrypted candidates keep flowing for the stable export/gate); intake
-# resumes at/below proven_low_water. This keeps checking spend tied to the
-# serving tier instead of collecting for its own sake.
+# resumes at/below proven_low_water. The latch is re-checked while a site's
+# candidate list is emitted, and plain candidates are also archived once the
+# shared checker channel holds 1/8 of channel_size, so a resumed cycle never
+# blocks on a full channel or floods the checker. This keeps checking spend
+# tied to the serving tier instead of collecting for its own sake.
 proven_low_water = 150
 proven_high_water = 350
 # A source fetched at least this many times that has emitted zero candidates
@@ -351,9 +355,9 @@ max_candidates_per_site = 1000
 # Cap how many sites are fetched per cycle (0 = all of sites.txt). Sources are
 # scheduled per source: base interval cycle_sleep, unchanged backoff up to 6h,
 # low-yield/dead sources 4x rarer; failure kinds park/exclude as above. Selection
-# keeps the due urgency order but reserves source_explore_percent of the slots
-# for exploration (never-fetched / still unproven) and fills the rest in yield
-# priority order (productive first), backfilling when few ranked sources are
+# keeps the due urgency order (most overdue first, registry priority breaking
+# ties) but reserves source_explore_percent of the slots for exploration
+# (never-fetched / still unproven), backfilling when few ranked sources are
 # due. Forced wakes (admin Collect now / empty-queue watchdog) bypass the
 # schedule and fetch the priority-ordered head.
 #

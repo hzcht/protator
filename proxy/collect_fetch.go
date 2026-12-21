@@ -51,7 +51,7 @@ func statusFailKind(code int) failKind {
 	switch code {
 	case http.StatusNotFound, http.StatusGone:
 		return failKindNotFound
-	case http.StatusTooManyRequests:
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		return failKindRateLimited
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return failKindBlocked
@@ -60,6 +60,22 @@ func statusFailKind(code int) failKind {
 			return failKindNetwork
 		}
 		return failKindOther
+	}
+}
+
+// noteViaFailure folds one via-proxy attempt into the source-level failure
+// classification. A proxy fault is evidence about the proxy (already charged
+// through MarkServeFail), not about the target source: its kind and
+// Retry-After must not park or block a healthy source.
+func noteViaFailure(r fetchResult, kinds *[]failKind, retry *time.Duration) {
+	if r.proxyFault {
+		return
+	}
+	if r.kind != "" {
+		*kinds = append(*kinds, r.kind)
+	}
+	if r.retryAfter > *retry {
+		*retry = r.retryAfter
 	}
 }
 
@@ -266,6 +282,11 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 		} else {
 			return fetchResult{note: fmt.Sprintf("status %d (rate-limited)", code), kind: statusFailKind(code), retryAfter: hint}
 		}
+	}
+	// The retried response can also be 304 Not Modified.
+	if resp.StatusCode == http.StatusNotModified {
+		_ = resp.Body.Close()
+		return fetchResult{note: "304 not modified", notModified: true}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if !isHealthyResponse(resp) {

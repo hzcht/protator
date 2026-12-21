@@ -41,7 +41,7 @@ func RevalidateLoop(ctx context.Context, cfg *Config, checker *Checker, bucket *
 				}
 			}
 			start := time.Now()
-			checked := RevalidateMany(ctx, checker, bucket, revalidationSnapshot(cfg, bucket), cfg.Storage.RevalidateWorkers, cfg.Storage.RevalidateFreshServers.Duration, budget, debug)
+			checked := RevalidateMany(ctx, checker, bucket, revalidationSnapshot(cfg, bucket, budget), cfg.Storage.RevalidateWorkers, cfg.Storage.RevalidateFreshServers.Duration, budget, debug)
 			elapsed := time.Since(start)
 			if checked > 0 && elapsed > 0 {
 				rate = float64(checked) / elapsed.Seconds()
@@ -69,14 +69,22 @@ const revalidateIntervalShare = 0.8
 // each interval burned ~40% of the checker budget on proxies the picker
 // rarely reaches; the cold slice still rotates oldest-first so dead seeds
 // drain slowly.
-func revalidationSnapshot(cfg *Config, bucket *Bucket) []*Proxy {
-	hot := bucket.HotSnapshot()
+//
+// budget is the pass cap (<=0 means unbounded): hot gets it first and cold
+// only takes what is left. RevalidateMany sorts the snapshot by LastCheck, so
+// without this split a tight budget would spend the pass on old cold entries
+// and leave the serving tier stale.
+func revalidationSnapshot(cfg *Config, bucket *Bucket, budget int) []*Proxy {
+	all, hot := bucket.SnapshotWithHot()
+	if budget > 0 && len(hot) > budget {
+		hot = hot[:budget]
+	}
 	hotSet := make(map[*Proxy]struct{}, len(hot))
 	for _, p := range hot {
 		hotSet[p] = struct{}{}
 	}
-	cold := make([]*Proxy, 0, len(hot))
-	for _, p := range bucket.Snapshot() {
+	cold := make([]*Proxy, 0, len(all))
+	for _, p := range all {
 		if _, ok := hotSet[p]; !ok {
 			cold = append(cold, p)
 		}
@@ -84,8 +92,20 @@ func revalidationSnapshot(cfg *Config, bucket *Bucket) []*Proxy {
 	sort.Slice(cold, func(i, j int) bool {
 		return cold[i].LastCheck().Before(cold[j].LastCheck())
 	})
-	if n := cfg.Storage.RevalidateColdPerPass; n > 0 && len(cold) > n {
-		cold = cold[:n]
+	limit := cfg.Storage.RevalidateColdPerPass
+	if budget > 0 {
+		remain := budget - len(hot)
+		if remain < 0 {
+			remain = 0
+		}
+		if limit <= 0 || remain < limit {
+			limit = remain
+		}
+	}
+	if limit > 0 && len(cold) > limit {
+		cold = cold[:limit]
+	} else if budget > 0 && limit == 0 {
+		cold = nil
 	}
 	snap := make([]*Proxy, 0, len(hot)+len(cold))
 	snap = append(snap, hot...)

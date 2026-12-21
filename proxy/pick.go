@@ -88,6 +88,13 @@ func (b *Bucket) freshnessRank(now int64, p *Proxy) int64 {
 	if lc := p.lastCheckNanos(); lc != 0 && now-lc <= int64(fresh) {
 		return freshWarm
 	}
+	// Recent real traffic is equally valid proof of life, even after the
+	// short green window: revalidation deliberately skips recently-served
+	// proxies (revalidate_fresh_servers), and without this a busy box would
+	// let them age out of the proven tier between checks.
+	if lo := p.lastOKNanos(); lo != 0 && now-lo <= int64(fresh) {
+		return freshWarm
+	}
 	return freshStale
 }
 
