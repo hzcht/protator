@@ -7,6 +7,8 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Added
 
 - **SLO intake controller.** `collector.proven_low_water` (150) and
