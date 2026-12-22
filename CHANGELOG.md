@@ -16,6 +16,11 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **JSON log format.** `logging.format` ("text" default, "json") emits one
   JSON object per line with ts, level, component, msg fields to the per-category
   files and stderr, for shipping to Loki/ELK/Datadog. Text format is unchanged.
+- **Hot-reload config.** `POST /api/config/reload` re-reads the config file and
+  applies hot-reloadable fields (SLO water marks, exploration quota,
+  failure-kind park/exclude, check budget, alert webhook, export refresh)
+  without restarting listeners. Listener/TLS/ACME/auth/admin/logging changes
+  are reported as skipped and require a restart.
 
 ## [0.2.0] - 2026-12-21
 

@@ -140,6 +140,7 @@ func (a *admin) routes() http.Handler {
 	mux.HandleFunc("/api/metrics", a.requireAdminToken(a.handleMetrics))
 	mux.HandleFunc("/api/logs", a.requireAdminToken(a.handleLogs))
 	mux.HandleFunc("/api/config", a.requireAdminToken(a.handleConfig))
+	mux.HandleFunc("/api/config/reload", a.requireAdminToken(a.limitMutating(a.handleConfigReload)))
 	mux.HandleFunc("/api/sources", a.requireAdminToken(a.handleSources))
 	mux.HandleFunc("/api/sources/cooldown", a.requireAdminToken(a.limitMutating(a.handleSourceResetCooldown)))
 	mux.HandleFunc("/api/collector/wake", a.requireAdminToken(a.limitMutating(a.handleCollectorWake)))

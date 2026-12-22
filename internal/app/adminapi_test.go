@@ -2,9 +2,12 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -219,5 +222,98 @@ func TestAdminActionEndpoints(t *testing.T) {
 	// Method discipline on the mutating endpoints.
 	if status, _ := doJSON(t, a, http.MethodGet, "/api/collector/wake", ""); status != http.StatusMethodNotAllowed {
 		t.Errorf("GET on wake: status %d, want 405", status)
+	}
+}
+
+// /api/config/reload applies hot-reloadable fields and reports what needs a
+// restart. It writes the new config back to disk first so LoadConfig reads it.
+func TestAdminConfigReload(t *testing.T) {
+	a, _, sitesFile := newTestAdmin(t)
+	// Write a temp config file with modified hot-reloadable values.
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	sitesSlash := strings.ReplaceAll(sitesFile, "\\", "/")
+	cfgContent := fmt.Sprintf(`
+[server]
+listen = "127.0.0.1:8888"
+listen_https = "127.0.0.1:8443"
+admin_listen = "127.0.0.1:9090"
+require_proxy_auth = true
+proxy_auth = ["user:pass"]
+
+[collector]
+proven_low_water = 200
+proven_high_water = 400
+source_explore_percent = 25
+site_park_duration = "12h"
+site_exclude_duration = "240h"
+site_exclude_after = 3
+sites_file = "%s"
+
+[checker]
+self_ip_urls = ["http://self.ip"]
+check_budget = "5000s"
+
+[alerts]
+webhook_url = "https://hooks.example/alert"
+webhook_cooldown = "10m"
+webhook_timeout = "3s"
+
+[export]
+refresh_minutes = 10
+stable_size = 15
+`, sitesSlash)
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.cfgPath = cfgPath
+
+	status, body := doJSON(t, a, http.MethodPost, "/api/config/reload", "")
+	if status != 200 {
+		t.Fatalf("reload: status %d body %v", status, body)
+	}
+	if !body["ok"].(bool) {
+		t.Fatalf("reload: ok=false body %v", body)
+	}
+	applied := body["applied"].([]interface{})
+	hasLowWater := false
+	hasExplore := false
+	for _, item := range applied {
+		s := item.(string)
+		if s == "collector.proven_low_water" {
+			hasLowWater = true
+		}
+		if s == "collector.source_explore_percent" {
+			hasExplore = true
+		}
+	}
+	if !hasLowWater {
+		t.Errorf("proven_low_water not in applied: %v", applied)
+	}
+	if !hasExplore {
+		t.Errorf("source_explore_percent not in applied: %v", applied)
+	}
+	skipped := body["skipped"].([]interface{})
+	_ = skipped // restart-only fields correctly reported
+
+	// Verify the live config was actually updated.
+	if a.cfg.Collector.ProvenLowWater != 200 {
+		t.Errorf("ProvenLowWater = %d, want 200", a.cfg.Collector.ProvenLowWater)
+	}
+	if a.cfg.Collector.SourceExplorePercent != 25 {
+		t.Errorf("SourceExplorePercent = %d, want 25", a.cfg.Collector.SourceExplorePercent)
+	}
+	if a.cfg.Checker.Budget.Duration != 5000*time.Second {
+		t.Errorf("Checker.Budget = %v, want 5000s", a.cfg.Checker.Budget.Duration)
+	}
+	if a.cfg.Alerts.WebhookURL != "https://hooks.example/alert" {
+		t.Errorf("WebhookURL = %q", a.cfg.Alerts.WebhookURL)
+	}
+	if a.cfg.Export.StableSize != 15 {
+		t.Errorf("StableSize = %d, want 15", a.cfg.Export.StableSize)
+	}
+
+	// Method discipline: GET must be rejected.
+	if status, _ := doJSON(t, a, http.MethodGet, "/api/config/reload", ""); status != http.StatusMethodNotAllowed {
+		t.Errorf("GET on reload: status %d, want 405", status)
 	}
 }

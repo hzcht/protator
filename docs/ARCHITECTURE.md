@@ -340,6 +340,7 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `admin_listen` | `127.0.0.1:9090` | Admin listener (empty disables) |
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
+| `POST /api/config/reload` | — | Hot-reload: applies SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh without restart. Listener/TLS/ACME/auth/admin/logging changes require restart. |
 
 ### `[socks5]`
 

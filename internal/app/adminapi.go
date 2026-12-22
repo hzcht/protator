@@ -239,6 +239,147 @@ func (a *admin) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// handleConfigReload re-reads the config file and applies the values that can
+// be changed without restarting listeners: SLO water marks, exploration quota,
+// failure-kind park/exclude durations, check budget, alert webhook, export
+// refresh. Listener addresses, TLS/ACME settings, require_proxy_auth and
+// similar require a restart and are reported as skipped.
+func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "use POST")
+		return
+	}
+	if a.cfgPath == "" {
+		writeError(w, http.StatusServiceUnavailable, "config path unknown")
+		return
+	}
+	newCfg, err := proxy.LoadConfig(a.cfgPath)
+	if err != nil {
+		log.Printf("admin: config reload failed: %v", err)
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// LoadConfig already applies fillDefaults; no need to call it again.
+	// Report changes before mutating: compare old vs new on hot-reloadable fields.
+	applied := hotReloadDiff(a.cfg, newCfg)
+	// Apply hot-reloadable fields into the live config (same pointer, new values).
+	a.cfg.Collector.ProvenLowWater = newCfg.Collector.ProvenLowWater
+	a.cfg.Collector.ProvenHighWater = newCfg.Collector.ProvenHighWater
+	a.cfg.Collector.SourceExplorePercent = newCfg.Collector.SourceExplorePercent
+	a.cfg.Collector.SiteParkDuration = newCfg.Collector.SiteParkDuration
+	a.cfg.Collector.SiteExcludeDuration = newCfg.Collector.SiteExcludeDuration
+	a.cfg.Collector.SiteExcludeAfter = newCfg.Collector.SiteExcludeAfter
+	a.cfg.Checker.Budget = newCfg.Checker.Budget
+	a.cfg.Alerts.WebhookURL = newCfg.Alerts.WebhookURL
+	a.cfg.Alerts.WebhookCooldown = newCfg.Alerts.WebhookCooldown
+	a.cfg.Alerts.WebhookTimeout = newCfg.Alerts.WebhookTimeout
+	a.cfg.Export.RefreshMinutes = newCfg.Export.RefreshMinutes
+	a.cfg.Export.StableSize = newCfg.Export.StableSize
+	// Skipped: listener/TLS/ACME/auth/admin/logging require restart.
+	skipped := restartRequiredDiff(a.cfg, newCfg)
+	writeJSON(w, map[string]interface{}{
+		"ok":      true,
+		"applied": applied,
+		"skipped": skipped,
+		"note":    "listener/TLS/ACME/auth/admin/logging changes require restart",
+	})
+}
+
+// hotReloadDiff reports which hot-reloadable fields differ between old and new.
+func hotReloadDiff(old, new *proxy.Config) []string {
+	var out []string
+	if old.Collector.ProvenLowWater != new.Collector.ProvenLowWater {
+		out = append(out, "collector.proven_low_water")
+	}
+	if old.Collector.ProvenHighWater != new.Collector.ProvenHighWater {
+		out = append(out, "collector.proven_high_water")
+	}
+	if old.Collector.SourceExplorePercent != new.Collector.SourceExplorePercent {
+		out = append(out, "collector.source_explore_percent")
+	}
+	if old.Collector.SiteParkDuration != new.Collector.SiteParkDuration {
+		out = append(out, "collector.site_park_duration")
+	}
+	if old.Collector.SiteExcludeDuration != new.Collector.SiteExcludeDuration {
+		out = append(out, "collector.site_exclude_duration")
+	}
+	if old.Collector.SiteExcludeAfter != new.Collector.SiteExcludeAfter {
+		out = append(out, "collector.site_exclude_after")
+	}
+	if old.Checker.Budget != new.Checker.Budget {
+		out = append(out, "checker.check_budget")
+	}
+	if old.Alerts.WebhookURL != new.Alerts.WebhookURL {
+		out = append(out, "alerts.webhook_url")
+	}
+	if old.Alerts.WebhookCooldown != new.Alerts.WebhookCooldown {
+		out = append(out, "alerts.webhook_cooldown")
+	}
+	if old.Alerts.WebhookTimeout != new.Alerts.WebhookTimeout {
+		out = append(out, "alerts.webhook_timeout")
+	}
+	if old.Export.RefreshMinutes != new.Export.RefreshMinutes {
+		out = append(out, "export.refresh_minutes")
+	}
+	if old.Export.StableSize != new.Export.StableSize {
+		out = append(out, "export.stable_size")
+	}
+	return out
+}
+
+// restartRequiredDiff reports which fields differ but require a restart.
+func restartRequiredDiff(old, new *proxy.Config) []string {
+	var out []string
+	if old.Server.Listen != new.Server.Listen {
+		out = append(out, "server.listen")
+	}
+	if old.Server.ListenHTTPS != new.Server.ListenHTTPS {
+		out = append(out, "server.listen_https")
+	}
+	if old.Server.TLSCertFile != new.Server.TLSCertFile {
+		out = append(out, "server.tls_cert_file")
+	}
+	if old.Server.TLSKeyFile != new.Server.TLSKeyFile {
+		out = append(out, "server.tls_key_file")
+	}
+	if old.Server.ACMEEnabled != new.Server.ACMEEnabled {
+		out = append(out, "server.acme_enabled")
+	}
+	if old.Server.ACMEEmail != new.Server.ACMEEmail {
+		out = append(out, "server.acme_email")
+	}
+	if old.Server.RequireProxyAuth != new.Server.RequireProxyAuth {
+		out = append(out, "server.require_proxy_auth")
+	}
+	if !StringsEqual(old.Server.ProxyAuth, new.Server.ProxyAuth) {
+		out = append(out, "server.proxy_auth")
+	}
+	if old.Server.AdminListen != new.Server.AdminListen {
+		out = append(out, "server.admin_listen")
+	}
+	if old.Logging.Dir != new.Logging.Dir {
+		out = append(out, "logging.dir")
+	}
+	if old.Logging.Format != new.Logging.Format {
+		out = append(out, "logging.format")
+	}
+	return out
+}
+
+// StringsEqual compares two string slices for equality (order-sensitive).
+func StringsEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *admin) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
