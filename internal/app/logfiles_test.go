@@ -1,9 +1,12 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"protator/proxy"
 )
@@ -161,5 +164,115 @@ func TestHasPrefix(t *testing.T) {
 		if got := hasPrefix(c.line, c.prefix); got != c.want {
 			t.Errorf("hasPrefix(%q, %q) = %v, want %v", c.line, c.prefix, got, c.want)
 		}
+	}
+}
+
+// jsonLogLine must emit a single JSON object with ts, level, component, msg.
+func TestJSONLogLine(t *testing.T) {
+	ts, _ := time.Parse("2006/01/02 15:04:05", "2026/12/22 13:05:56")
+	out, err := jsonLogLine("collector", "cycle done (5 sites: 3 ok)", ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(out, &entry); err != nil {
+		t.Fatalf("not valid JSON: %s: %v", out, err)
+	}
+	if entry["ts"] != "2026-12-22T13:05:56Z" {
+		t.Errorf("ts = %v, want 2026-12-22T13:05:56Z", entry["ts"])
+	}
+	if entry["level"] != "info" {
+		t.Errorf("level = %v, want info", entry["level"])
+	}
+	if entry["component"] != "collector" {
+		t.Errorf("component = %v, want collector", entry["component"])
+	}
+	if entry["msg"] != "cycle done (5 sites: 3 ok)" {
+		t.Errorf("msg = %v, want the plain message", entry["msg"])
+	}
+	// No extra fields: JSON logging must stay compact.
+	if len(entry) != 4 {
+		t.Errorf("got %d fields, want exactly 4 (ts, level, component, msg)", len(entry))
+	}
+}
+
+// A line without a parseable timestamp (e.g. from a test that bypasses
+// stdlib flags) falls back to the current time.
+func TestJSONLogLineFallsBackToNow(t *testing.T) {
+	out, err := jsonLogLine("system", "no timestamp here", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(out) {
+		t.Fatalf("not valid JSON: %s", out)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(out, &entry); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := time.Parse(time.RFC3339, entry["ts"].(string))
+	if err != nil {
+		t.Fatalf("ts %q not RFC3339: %v", entry["ts"], err)
+	}
+	if ts.IsZero() {
+		t.Error("ts must not be zero when input time was zero")
+	}
+	// It must be within a minute of now (clock resolution can make the
+	// exact window flaky, so we check a generous bound).
+	if now := time.Now(); now.Sub(ts) > time.Minute || ts.Sub(now) > time.Minute {
+		t.Errorf("ts %v is not within a minute of now %v", ts, now)
+	}
+}
+
+// With logging.format=json the sink writes JSON objects to both the file and
+// stderr, while category routing still works by prefix.
+func TestFileLogSinkJSONFormat(t *testing.T) {
+	dir := t.TempDir()
+	sink := newFileLogSink(proxy.LoggingConfig{Dir: dir, MaxBytes: 1 << 20, Keep: 2, Format: "json"})
+	defer func() { _ = sink.Close() }()
+
+	lines := []string{
+		"2026/09/26 00:11:50 collector: http://site.example -> 10 candidates\n",
+		"2026/09/26 00:11:51 checker: added http://1.2.3.4:80 queue=100\n",
+		"2026/09/26 00:11:52 serve: CONNECT host:443 via socks5://x dial failed: boom\n",
+		"2026/09/26 00:11:53 queue: live proxies = 100 (hot 5)\n",
+	}
+	for _, l := range lines {
+		if _, err := sink.Write([]byte(l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Each line in collector.log must be valid JSON with the right fields.
+	b, err := os.ReadFile(filepath.Join(dir, "collector.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("collector.log line not JSON: %q: %v", line, err)
+		}
+		if entry["component"] != "collector" {
+			t.Errorf("component = %v, want collector", entry["component"])
+		}
+		if entry["level"] != "info" {
+			t.Errorf("level = %v, want info", entry["level"])
+		}
+		if !strings.HasPrefix(entry["msg"].(string), "http://site.example") {
+			t.Errorf("msg = %v, want the message without timestamp/component prefix", entry["msg"])
+		}
+	}
+
+	// TLS handshake noise is still dropped in JSON mode.
+	if _, err := sink.Write([]byte("2026/10/01 13:29:25 http: TLS handshake error from 127.0.0.1:63025: EOF\n")); err != nil {
+		t.Fatal(err)
+	}
+	b, err = os.ReadFile(filepath.Join(dir, "system.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "TLS handshake") {
+		t.Fatalf("handshake noise reached system.log in JSON mode:\n%s", b)
 	}
 }

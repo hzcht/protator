@@ -428,6 +428,7 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `dir` | `data/logs` | Per-category logs (`collector`/`checker`/`serve`/`system`) |
 | `max_bytes` | 33,554,432 | Rotation threshold per file |
 | `keep` | 5 | Rotated generations kept |
+| `format` | `"text"` | Line format: `"text"` (stdlog-compatible) or `"json"` (one JSON object per line with ts, level, component, msg) |
 
 ### `[alerts]`
 

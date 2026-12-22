@@ -441,6 +441,11 @@ dir = "data/logs"
 max_bytes = 33554432
 # Keep this many rotated generations per category (.log.1 newest, .log.K oldest).
 keep = 5
+# Line format: "text" (default, stdlog-compatible lines like
+#   2006/01/02 15:04:05 collector: cycle done ...) or "json" (one JSON object
+#   per line with ts, level, component, msg fields). JSON is easier to ship to
+#   Loki/ELK/Datadog; text is easier to read on a console.
+format = "text"
 
 [export]
 # The list distribution service: a plain HTTP listener that hands out live

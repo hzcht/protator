@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -109,7 +110,8 @@ func knownLogCategory(category string) bool {
 // line per call; we classify by the leading "cat: " prefix (after the
 // timestamp when flags are set), route to the matching file and mirror to
 // stderr. The default logger uses LstdFlags so lines look like
-// "2026/09/26 00:11:50 collector: ...".
+// "2026/09/26 00:11:50 collector: ...". With logging.format=json each line is
+// emitted as a JSON object: {"ts","level","component","msg"}.
 func (s *fileLogSink) Write(p []byte) (int, error) {
 	line := string(p)
 	// stdlib TLS-handshake noise is dropped here as well as in noiseWriter:
@@ -122,6 +124,16 @@ func (s *fileLogSink) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	cat := "system"
+	msg := line
+	// Parse the leading stdlib timestamp "2006/01/02 15:04:05" before any
+	// stripping, so JSON output carries the original event time.
+	ts := time.Now()
+	if len(line) >= 19 {
+		if t, err := time.Parse("2006/01/02 15:04:05", line[:19]); err == nil {
+			ts = t
+			msg = strings.TrimLeft(line[19:], " ")
+		}
+	}
 	switch {
 	case hasPrefix(line, "collector:"):
 		cat = "collector"
@@ -130,24 +142,59 @@ func (s *fileLogSink) Write(p []byte) (int, error) {
 	case hasPrefix(line, "serve:"):
 		cat = "serve"
 	}
+	// Strip the "component: " prefix from the message body.
+	if i := strings.Index(msg, ": "); i >= 0 {
+		msg = msg[i+2:]
+	}
 
 	s.recordTail(cat, line)
 
-	// The category file is the durable copy; stderr is only a console mirror
-	// (often a redirect to instance_err.log). Write the file first: a broken
-	// stderr pipe or a full disk behind it must not cost the rotated file its
-	// line. The mirror is best effort and its error is not returned: no log
-	// caller can act on it, and the sink's own contract is "the line reached
-	// the file (or the mirror)".
 	var werr error
 	if f := s.file(cat); f != nil {
-		if _, err := f.Write(p); err != nil {
+		var out []byte
+		var err error
+		if s.cfg.Format == "json" {
+			out, err = jsonLogLine(cat, msg, ts)
+		} else {
+			out = p
+		}
+		if err != nil {
+			proxy.Stats.LogWriteFailures.Add(1)
+			out = p
+		}
+		if _, err := f.Write(out); err != nil {
 			proxy.Stats.LogWriteFailures.Add(1)
 			werr = err
 		}
 	}
-	_, _ = os.Stderr.Write(p)
+	if s.cfg.Format == "json" {
+		out, err := jsonLogLine(cat, msg, ts)
+		if err != nil {
+			out = p
+		}
+		_, _ = os.Stderr.Write(out)
+	} else {
+		_, _ = os.Stderr.Write(p)
+	}
 	return len(p), werr
+}
+
+// jsonLogLine renders one log entry as a JSON object with ts, level,
+// component and msg fields. Level is always "info" because the stdlib log
+// package has no severity concept — callers that need structured levels
+// should use a dedicated logger.
+func jsonLogLine(component, msg string, ts time.Time) ([]byte, error) {
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	msg = strings.TrimRight(msg, "\r\n")
+	entry := map[string]any{
+		"ts":        ts.UTC().Format(time.RFC3339),
+		"level":     "info",
+		"component": component,
+		"msg":       msg,
+	}
+	return json.Marshal(entry)
 }
 
 // recordTail appends one line to the category's in-memory ring. The ring is

@@ -402,6 +402,11 @@ type LoggingConfig struct {
 	// (.1 oldest... keep it simple: .1 is the most recent rotated one).
 	MaxBytes int64 `toml:"max_bytes"`
 	Keep     int   `toml:"keep"`
+	// Format selects the line format: "text" (default, stdlog-compatible
+	// lines like "2006/01/02 15:04:05 collector: ...") or "json" (one JSON
+	// object per line with ts, level, component, msg fields). JSON is easier
+	// to ship to Loki/ELK/Datadog; text is easier to read on a console.
+	Format string `toml:"format"`
 }
 
 // AlertsConfig configures optional external notification of the watchdog

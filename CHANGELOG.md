@@ -7,6 +7,12 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **JSON log format.** `logging.format` ("text" default, "json") emits one
+  JSON object per line with ts, level, component, msg fields to the per-category
+  files and stderr, for shipping to Loki/ELK/Datadog. Text format is unchanged.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

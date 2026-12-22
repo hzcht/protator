@@ -430,4 +430,10 @@ func (c *Config) fillLoggingDefaults() {
 	} else if c.Logging.Keep > 100 {
 		c.Logging.Keep = 100
 	}
+	switch c.Logging.Format {
+	case "", "text", "json":
+	default:
+		c.Logging.Format = "text"
+		log.Printf("config: logging.format %q is not text or json; using text", c.Logging.Format)
+	}
 }
