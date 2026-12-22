@@ -51,6 +51,22 @@ func TestAdminMetricsCountersAndRates(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "requests_total 150") {
 		t.Fatalf("text format: status %d body %q", rec.Code, rec.Body.String())
 	}
+
+	// Prometheus format: labeled families + histograms + live gauges.
+	rec = a.call(http.MethodGet, "/api/metrics?format=prometheus", "").do(t)
+	if rec.Code != 200 {
+		t.Fatalf("prometheus format: status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`protator_client_requests_total{front="http"} 150`,
+		`# TYPE protator_serve_dial_seconds histogram`,
+		`# TYPE protator_queue_proven gauge`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prometheus format missing %q", want)
+		}
+	}
 }
 
 // --- logs ----------------------------------------------------------------

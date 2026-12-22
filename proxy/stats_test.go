@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +137,38 @@ func TestRegistrySignalSnapshot(t *testing.T) {
 		if got[k] != 0 {
 			t.Errorf("%s = %d after Reset, want 0", k, got[k])
 		}
+	}
+}
+
+func TestPrometheusTextLabelsAndHistograms(t *testing.T) {
+	var r Registry
+	r.Reset()
+	r.HTTPRequests.Add(5)
+	r.ConnectRequests.Add(3)
+	r.SOCKS5Sessions.Add(2)
+	r.CheckFailPredial.Add(4)
+	r.DialTimeout.Add(7)
+	r.ServeDial.Observe(50 * time.Millisecond)
+	r.ServeDial.Observe(2 * time.Second)
+
+	out := r.PrometheusText()
+	for _, want := range []string{
+		`protator_client_requests_total{front="http"} 5`,
+		`protator_client_requests_total{front="https"} 3`,
+		`protator_client_requests_total{front="socks5"} 2`,
+		`protator_check_failures_total{stage="predial"} 4`,
+		`protator_dial_failures_by_class_total{class="timeout"} 7`,
+		`# TYPE protator_serve_dial_seconds histogram`,
+		`protator_serve_dial_seconds_bucket{le="0.1"} 1`,
+		`protator_serve_dial_seconds_bucket{le="3"} 2`,
+		`protator_serve_dial_seconds_count 2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("PrometheusText missing %q\noutput:\n%s", want, out)
+		}
+	}
+	// Label escaping: quotes and backslashes must be escaped.
+	if got := prometheusEscape(`a"b\c` + "\n"); got != `a\"b\\c\n` {
+		t.Errorf("prometheusEscape = %q", got)
 	}
 }

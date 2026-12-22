@@ -21,6 +21,18 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   failure-kind park/exclude, check budget, alert webhook, export refresh)
   without restarting listeners. Listener/TLS/ACME/auth/admin/logging changes
   are reported as skipped and require a restart.
+- **Prometheus metrics with labels.** `GET /api/metrics?format=prometheus`
+  emits labeled families (`protator_client_requests_total{front=...}`,
+  `protator_check_failures_total{stage=...}`,
+  `protator_dial_failures_by_class_total{class=...}`), serving-latency
+  histograms (`protator_serve_dial_seconds`, `protator_serve_ttfb_seconds`),
+  and `protator_*` gauges alongside the flat counters.
+- **CLI actions.** `protator -status`, `-sources`, `-reload` act on a running
+  instance via its admin API (config resolves `admin_listen` and
+  `admin_token`; `-admin-url`/`-token` override).
+- **Richer 24h history.** The stats ring now also records `queue_proven`,
+  `served_ok_per_min` and `reval_dropped_per_min`, plotted on the admin
+  dashboard chart.
 
 ## [0.2.0] - 2026-12-21
 

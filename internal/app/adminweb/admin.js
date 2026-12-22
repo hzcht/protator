@@ -358,6 +358,7 @@ function renderSources(sources) {
 const series = [
   { key: 'queue_live', label: 'queue live', color: '#4c8dff' },
   { key: 'queue_hot', label: 'queue hot', color: '#35c98b' },
+  { key: 'queue_proven', label: 'queue proven', color: '#2fa3c9' },
   { key: 'pool_candidates', label: 'pool candidates', color: '#e2b23c' },
 ];
 
@@ -368,6 +369,8 @@ const series = [
 const rateSeries = [
   { key: 'requests_per_min', label: 'req/min', color: '#b48cff' },
   { key: 'dial_fail_per_min', label: 'dialfail/min', color: '#e2603f' },
+  { key: 'served_ok_per_min', label: 'served_ok/min', color: '#7ad67a' },
+  { key: 'reval_dropped_per_min', label: 'reval drop/min', color: '#d9a441' },
 ];
 
 async function loadGraph() {

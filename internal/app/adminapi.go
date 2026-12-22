@@ -102,13 +102,16 @@ type statsSample struct {
 	Time           time.Time `json:"time"`
 	QueueLive      int       `json:"queue_live"`
 	QueueHot       int       `json:"queue_hot"`
+	QueueProven    int       `json:"queue_proven"`
 	PoolCandidates int       `json:"pool_candidates"`
 	// Serving and validation rates in the minute that produced the sample:
 	// the queue lengths say how big the pool is, these say whether it is
 	// getting better or worse.
-	RequestsPerMin float64 `json:"requests_per_min"`
-	ChecksPerMin   float64 `json:"checks_per_min"`
-	DialFailPerMin float64 `json:"dial_fail_per_min"`
+	RequestsPerMin     float64 `json:"requests_per_min"`
+	ChecksPerMin       float64 `json:"checks_per_min"`
+	DialFailPerMin     float64 `json:"dial_fail_per_min"`
+	ServedOKPerMin     float64 `json:"served_ok_per_min"`
+	RevalDroppedPerMin float64 `json:"reval_dropped_per_min"`
 }
 
 // recordStatsSample adds a sample to the 24h ring buffer (1440 minutes max).
@@ -117,23 +120,28 @@ func (a *admin) recordStatsSample() {
 	defer a.statsMu.Unlock()
 	now := time.Now()
 	c := proxy.Stats.Snapshot()
-	rpm, cpm, dpm := 0.0, 0.0, 0.0
+	rpm, cpm, dpm, spm, rdm := 0.0, 0.0, 0.0, 0.0, 0.0
 	if a.histPrev != nil && !a.histPrevAt.IsZero() {
 		if mins := now.Sub(a.histPrevAt).Minutes(); mins > 0 {
 			rpm = deltaPerMin(c["requests_total"], a.histPrev["requests_total"], mins)
 			cpm = deltaPerMin(c["checks_total"], a.histPrev["checks_total"], mins)
 			dpm = deltaPerMin(c["dial_failures_total"], a.histPrev["dial_failures_total"], mins)
+			spm = deltaPerMin(c["served_ok_total"], a.histPrev["served_ok_total"], mins)
+			rdm = deltaPerMin(c["reval_dropped_total"], a.histPrev["reval_dropped_total"], mins)
 		}
 	}
 	a.histPrev, a.histPrevAt = c, now
 	a.statsHist = append(a.statsHist, statsSample{
-		Time:           now,
-		QueueLive:      a.bucket.Len(),
-		QueueHot:       a.bucket.HotLen(),
-		PoolCandidates: a.pool.Len(),
-		RequestsPerMin: rpm,
-		ChecksPerMin:   cpm,
-		DialFailPerMin: dpm,
+		Time:               now,
+		QueueLive:          a.bucket.Len(),
+		QueueHot:           a.bucket.HotLen(),
+		QueueProven:        a.bucket.ProvenCount(),
+		PoolCandidates:     a.pool.Len(),
+		RequestsPerMin:     rpm,
+		ChecksPerMin:       cpm,
+		DialFailPerMin:     dpm,
+		ServedOKPerMin:     spm,
+		RevalDroppedPerMin: rdm,
 	})
 	if len(a.statsHist) > 1440 {
 		// Keep only the last 24h (1440 minutes).

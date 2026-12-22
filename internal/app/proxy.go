@@ -54,6 +54,9 @@ type runOptions struct {
 	checkOnly   bool
 	showVersion bool
 	debug       bool
+	action      cliAction
+	adminURL    string
+	token       string
 }
 
 // parseRunOptions parses the command line into runOptions. It uses a private
@@ -66,8 +69,25 @@ func parseRunOptions(args []string) runOptions {
 	checkOnly := fs.Bool("check", false, "validate config and required files, then exit")
 	showVersion := fs.Bool("version", false, "print the build version and exit")
 	debugLog := fs.Bool("debug", false, "verbose per-site/per-candidate/per-dial logging")
+	status := fs.Bool("status", false, "print running instance health (admin API) and exit")
+	sources := fs.Bool("sources", false, "list sources from the running instance and exit")
+	reload := fs.Bool("reload", false, "hot-reload the running instance config and exit")
+	adminURL := fs.String("admin-url", "", "admin base URL for CLI actions (default from admin_listen)")
+	token := fs.String("token", "", "admin token for CLI actions (default from server.admin_token)")
 	_ = fs.Parse(args)
-	return runOptions{config: *cfgPath, checkOnly: *checkOnly, showVersion: *showVersion, debug: *debugLog}
+	action := cliNone
+	switch {
+	case *status:
+		action = cliStatus
+	case *sources:
+		action = cliSources
+	case *reload:
+		action = cliReload
+	}
+	return runOptions{
+		config: *cfgPath, checkOnly: *checkOnly, showVersion: *showVersion, debug: *debugLog,
+		action: action, adminURL: *adminURL, token: *token,
+	}
 }
 
 func Run() {
@@ -90,6 +110,9 @@ func Run() {
 		}
 		log.Println("config OK")
 		return
+	}
+	if opts.action != cliNone {
+		os.Exit(runCLI(opts.action, cfg, opts.adminURL, opts.token))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

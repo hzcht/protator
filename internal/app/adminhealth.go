@@ -143,6 +143,21 @@ func (a *admin) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeMetricsText(w, counters, rates, gauges)
 		return
 	}
+	if r.URL.Query().Get("format") == "prometheus" {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = w.Write([]byte(proxy.Stats.PrometheusText()))
+		// Append gauges as a labeled-less gauge family so scrapes see the live
+		// queue/pool state alongside the counters.
+		gkeys := make([]string, 0, len(gauges))
+		for k := range gauges {
+			gkeys = append(gkeys, k)
+		}
+		sort.Strings(gkeys)
+		for _, k := range gkeys {
+			_, _ = fmt.Fprintf(w, "# TYPE protator_%s gauge\nprotator_%s %d\n", k, k, gauges[k])
+		}
+		return
+	}
 	writeJSON(w, map[string]interface{}{
 		"counters":       counters,
 		"rates_per_sec":  rates,

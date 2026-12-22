@@ -219,14 +219,24 @@ flowchart TB
 | `POST /api/sources/cooldown` | Clear a source's cooldown |
 | `POST /api/collector/wake` | Force a collector cycle |
 | `POST /api/shutdown` | Graceful stop (drain, save, flush) |
-| `GET /api/metrics` | Counters, rates, gauges; `?format=text` Prometheus |
+| `GET /api/metrics` | Counters, rates, gauges; `?format=text` flat Prometheus lines; `?format=prometheus` labeled families (per-front requests, check failure stages, dial failure classes) + histograms (`serve_dial_seconds`, `serve_ttfb_seconds`) + `protator_*` gauges |
 | `GET /api/logs?category=...` | In-memory log tail (`collector`/`checker`/`serve`/`system`) |
 | `GET /api/config` | Effective config with secrets redacted |
-| `GET /api/stats/history` | 24h ring (1440 samples) |
+| `GET /api/stats/history` | 24h ring (1440 samples): queue live/hot/proven, pool candidates, rates (requests, checks, dial failures, served_ok, reval dropped) |
 | `GET /ws` | WebSocket state/delta messages (`state` on connect, `delta` on changes), coalesced ≤1/s with 60 s heals |
 | `/debug/pprof/...` | Profiles (token-gated) |
 
 Scopes: `hot` = what the picker samples, `served` = carried real traffic in the window, `checked` = validated in the window, `all` = entire queue including unproven.
+
+### CLI actions
+
+The binary doubles as a small admin client for a running instance. It reads the config to resolve `admin_listen` and `server.admin_token` (overridable with `-admin-url` / `-token`):
+
+```bash
+protator -config config/config.toml -status    # /health + /ready summary
+protator -config config/config.toml -sources   # per-source telemetry table
+protator -config config/config.toml -reload    # POST /api/config/reload
+```
 
 ## 7. Background loops
 
