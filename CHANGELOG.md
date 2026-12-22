@@ -33,6 +33,17 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Richer 24h history.** The stats ring now also records `queue_proven`,
   `served_ok_per_min` and `reval_dropped_per_min`, plotted on the admin
   dashboard chart.
+- **Per-client-IP serving limit.** `server.client_rate_limit_per_min`
+  (0 = off) caps requests/sessions per client IP on the HTTP, HTTPS and SOCKS5
+  fronts in a fixed one-minute window; rejections return 429 and count in
+  `front_rate_limited_total`.
+- **SOCKS5 UDP ASSOCIATE.** The SOCKS5 front now answers UDP ASSOCIATE
+  (RFC 1928), relaying datagrams through a live SOCKS5 upstream and applying
+  `server.deny_destinations` per datagram; without a SOCKS5 upstream the
+  association is refused with `0x07`.
+- **Source quality history.** `SiteStat.History` keeps an hourly ring of live
+  yield samples (up to 48 hours) persisted in `sites.idx` and exposed as
+  `history` in `/api/sources`.
 
 ## [0.2.0] - 2026-12-21
 

@@ -33,7 +33,7 @@ flowchart TB
     SITES <-->|edit| ADMIN
 ```
 
-The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, recent-quality window, content fingerprints, failure kind/streak, park/exclusion state, next-due schedule and the extractor fingerprint (all persisted atomically to `data/sites.idx`). `Run` selects due sources through `SelectDue`: an exploration quota (`source_explore_percent`) is reserved for never-fetched/unproven sources and the rest keep the due urgency order (most overdue first, registry priority breaking ties), capped at `max_sites_per_cycle`; a forced wake bypasses the schedule and takes the priority-ordered head. A body whose SHA-256 matches the stored fingerprint short-circuits before extraction.
+The collector tags candidates with their source URL; `SiteRegistry` (`proxy/sitestats.go`) tracks per-source yield, recent-quality window, an hourly quality-history ring (up to 48 samples, exposed as `history` in `/api/sources`), content fingerprints, failure kind/streak, park/exclusion state, next-due schedule and the extractor fingerprint (all persisted atomically to `data/sites.idx`). `Run` selects due sources through `SelectDue`: an exploration quota (`source_explore_percent`) is reserved for never-fetched/unproven sources and the rest keep the due urgency order (most overdue first, registry priority breaking ties), capped at `max_sites_per_cycle`; a forced wake bypasses the schedule and takes the priority-ordered head. A body whose SHA-256 matches the stored fingerprint short-circuits before extraction.
 
 ## 2. Serving path
 
@@ -173,7 +173,7 @@ flowchart TB
 | Storage | `proxy/store.go`, `store_write.go`, `provenidx.go` | Reads (`LoadSites`, `ReadQueue`, `LoadRegexLines`, tail reader), writes (`SaveSiteList`, `SaveBucketAtomic`, `AppendGood`, debug proxies), single atomic writer `writeFileAtomicTo`; warm-tier sidecar. |
 | Candidate pool | `proxy/pool.go` | Failed candidates with `\t<source>` attribution; rotates at cap; `Batch`/`Good`; async compaction. |
 | Site telemetry | `proxy/sitestats.go` | Per-source yield/fails/cooldown, recent-quality window and bands (productive > exploration > low-yield > failing > cooling), fingerprints, extractor fingerprint and next-due schedule, atomic `data/sites.idx` load/save, bounded tracked URLs. |
-| SOCKS5 front | `proxy/socks5_server.go` | RFC 1928 CONNECT server, optional RFC 1929 auth, per-session pin, volume-aware health verdict. |
+| SOCKS5 front | `proxy/socks5_server.go` | RFC 1928 CONNECT + UDP ASSOCIATE server (UDP relayed through a live SOCKS5 upstream, `proxy/socks5_udp.go`), optional RFC 1929 auth, per-session pin, volume-aware health verdict. |
 | Front auth/ACL | `proxy/frontauth.go` | `proxy_auth` parsing/constant-time compare, Basic header parser, `deny_destinations` parser/matcher, loopback check. |
 | TLS | `proxy/tlsutil.go` | Load cert/key or generate ephemeral self-signed; certificate expiry accessor. |
 | Admin | `internal/app/admin*.go`, `adminweb/` | Mixed HTTP/HTTPS listener, routes, UI, JSON API, WebSocket, rate limiting, body cap, pprof. |
@@ -211,7 +211,7 @@ flowchart TB
 | `GET /static/admin.css`, `/static/admin.js` | Embedded assets (no live data) |
 | `GET /health` | Build identity (`version`, `commit`, `build_date`, `dirty`), counters, loop heartbeats, gauges, admin TLS certificate state |
 | `GET /ready` | 200 while proven proxies exist (`Bucket.ProvenCount`), else 503 |
-| `GET /api/sources` | Per-source telemetry |
+| `GET /api/sources` | Per-source telemetry, including hourly quality `history` |
 | `GET /api/proxies?scope=hot\|served\|checked\|all` | Rows; `format=text\|csv\|jsonl`, `country`, `asn` filters |
 | `GET/POST/DELETE /api/sites` | Read/edit `sites.txt` (atomic write, `.bak`, empty list refused) |
 | `POST /api/proxies/revalidate` | Force revalidation: `{"urls":[...],"keys":[...]}` |
@@ -350,6 +350,7 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `admin_listen` | `127.0.0.1:9090` | Admin listener (empty disables) |
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
+| `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions across HTTP/HTTPS/SOCKS5 fronts (1-minute window); rejections counted in `front_rate_limited_total` |
 | `POST /api/config/reload` | — | Hot-reload: applies SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh without restart. Listener/TLS/ACME/auth/admin/logging changes require restart. |
 
 ### `[socks5]`
@@ -360,6 +361,8 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `listen` | `127.0.0.1:1080` | SOCKS5 listener |
 | `dial_timeout` | 120s | Tunnel dial budget |
 | `idle_timeout` | 5m | Idle relay deadline |
+
+The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams are relayed through a randomly chosen live SOCKS5 upstream from the queue (other schemas cannot relay UDP); when no SOCKS5 upstream is available the association is refused with `0x07`. Per-datagram destinations are checked against `server.deny_destinations`.
 
 ### `[checker]`
 

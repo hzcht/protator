@@ -32,6 +32,16 @@ const (
 	failKindRateLimited failKind = "rate_limited"
 )
 
+// SourceQualitySample is one hourly snapshot of a source's live yield. The
+// ring in SiteStat.History lets an operator see "this source stopped producing"
+// over time instead of only in the current snapshot.
+type SourceQualitySample struct {
+	Time  time.Time `json:"t"`
+	Yield float64   `json:"y"` // alive/total * 100
+	Alive int       `json:"a"`
+	Total int64     `json:"n"`
+}
+
 // SiteStat is per-source collection telemetry for one sites.txt entry: what the
 // last fetch produced, how it has been behaving, and how much of what it
 // produced is still alive in the live queue.
@@ -90,6 +100,11 @@ type SiteStat struct {
 	WinLive    int       `json:"win_live,omitempty"`
 	EmitSince  time.Time `json:"emit_since,omitempty"`
 	LastLive   time.Time `json:"last_live,omitempty"`
+
+	// History is a bounded hourly ring of live-yield samples (newest last);
+	// LastQuality gates appends to one per hour.
+	History     []SourceQualitySample `json:"history,omitempty"`
+	LastQuality time.Time             `json:"last_quality,omitempty"`
 
 	// untracked marks a stat synthesized for one Order call because the
 	// registry is at its cap. Its Priority is already final and it must not be
@@ -150,6 +165,8 @@ const (
 	sourceDeadGrace    = 30 * time.Minute // minimum wait before a dead burst demotes
 	sourceDeadBurst    = 200              // zero-live emissions that count as dead evidence
 	lowYieldPollFactor = 4                // low-yield sources are fetched this much rarer
+	// sourceHistoryMax bounds the hourly quality ring: 48 hours of samples.
+	sourceHistoryMax = 48
 )
 
 // NewSiteRegistry returns an empty registry using the given cooldown policy.
@@ -674,6 +691,7 @@ func (r *SiteRegistry) Save(path string) error {
 		cp := *s
 		cp.untracked = false
 		cp.Alive = r.alive[s.URL]
+		cp.History = cloneHistory(s.History)
 		out = append(out, cp)
 	}
 	fp := r.extractorFingerprint
@@ -778,7 +796,19 @@ func (r *SiteRegistry) Site(url string) *SiteStat {
 	}
 	cp := *s
 	cp.Alive = r.alive[url]
+	cp.History = cloneHistory(s.History)
 	return &cp
+}
+
+// cloneHistory copies the hourly quality ring so callers can read a snapshot
+// without racing SetAlive's append.
+func cloneHistory(h []SourceQualitySample) []SourceQualitySample {
+	if len(h) == 0 {
+		return nil
+	}
+	cp := make([]SourceQualitySample, len(h))
+	copy(cp, h)
+	return cp
 }
 
 // Snapshot returns a copy of every tracked site, ordered by priority.
@@ -789,6 +819,7 @@ func (r *SiteRegistry) Snapshot() []SiteStat {
 	for _, s := range r.stats {
 		cp := *s
 		cp.Alive = r.alive[s.URL]
+		cp.History = cloneHistory(s.History)
 		out = append(out, cp)
 	}
 	r.sortLocked(out)
@@ -850,6 +881,26 @@ func (r *SiteRegistry) SetAlive(counts map[string]int) {
 		}
 	}
 	r.alive = counts
+	// Hourly quality history: sample the current yield for every tracked
+	// source at most once per hour (bounded ring).
+	for url, s := range r.stats {
+		if s.untracked {
+			continue
+		}
+		if !s.LastQuality.IsZero() && now.Sub(s.LastQuality) < time.Hour {
+			continue
+		}
+		s.LastQuality = now
+		alive := counts[url]
+		yield := 0.0
+		if s.Total > 0 {
+			yield = float64(alive) * 100 / float64(s.Total)
+		}
+		s.History = append(s.History, SourceQualitySample{Time: now, Yield: yield, Alive: alive, Total: s.Total})
+		if len(s.History) > sourceHistoryMax {
+			s.History = s.History[len(s.History)-sourceHistoryMax:]
+		}
+	}
 }
 
 // sortLocked orders sites best-first. Known-good, high-yield sources lead; sites

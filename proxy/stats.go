@@ -183,6 +183,9 @@ type Registry struct {
 	// failure) and tunnel targets refused by server.deny_destinations.
 	FrontAuthFailures atomic.Int64
 	DestinationDenied atomic.Int64
+	// FrontRateLimited counts serving requests/sessions rejected by the
+	// per-client-IP limiter (server.client_rate_limit_per_min).
+	FrontRateLimited atomic.Int64
 
 	// Checker pipeline.
 	Checks       atomic.Int64 // candidate validations started
@@ -399,6 +402,7 @@ func (r *Registry) Reset() {
 	r.ProtocolClientInvalidations.Store(0)
 	r.FrontAuthFailures.Store(0)
 	r.DestinationDenied.Store(0)
+	r.FrontRateLimited.Store(0)
 	r.Checks.Store(0)
 	r.ChecksPassed.Store(0)
 	r.ChecksFailed.Store(0)
@@ -517,6 +521,7 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"protocol_client_invalidations_total":   r.ProtocolClientInvalidations.Load(),
 		"front_auth_failures_total":             r.FrontAuthFailures.Load(),
 		"destination_denied_total":              r.DestinationDenied.Load(),
+		"front_rate_limited_total":              r.FrontRateLimited.Load(),
 		"checks_total":                          r.Checks.Load(),
 		"checks_passed_total":                   r.ChecksPassed.Load(),
 		"checks_failed_total":                   r.ChecksFailed.Load(),

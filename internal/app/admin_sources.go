@@ -42,6 +42,8 @@ type sourceRow struct {
 	// Unproven marks sources the collector has never fetched yet, so the UI can
 	// show them apart from the ones that already have a verdict.
 	Unproven bool `json:"unproven"`
+	// History is the hourly live-yield ring (newest last, up to 48 samples).
+	History []proxy.SourceQualitySample `json:"history,omitempty"`
 }
 
 func (a *admin) sources() []sourceRow {
@@ -78,6 +80,7 @@ func (a *admin) sources() []sourceRow {
 			LastFetch:     s.LastFetch,
 			LastNote:      s.LastNote,
 			Unproven:      s.Cycles == 0,
+			History:       s.History,
 		}
 		if s.Total > 0 {
 			row.Yield = float64(alive) * 100 / float64(s.Total)

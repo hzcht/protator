@@ -196,6 +196,9 @@ func (c *Config) fillServerDefaults() error {
 	if c.Server.ACMEEnabled && c.Server.ACMECAServer == "" {
 		c.Server.ACMECAServer = "https://acme-v02.api.letsencrypt.org/directory"
 	}
+	if c.Server.ClientRateLimitPerMin < 0 {
+		c.Server.ClientRateLimitPerMin = 0
+	}
 	return nil
 }
 

@@ -28,6 +28,9 @@ type Socks5Server struct {
 	// authBroken fails closed on an unparseable proxy_auth list.
 	authUsers  map[string]string
 	authBroken bool
+	// rateLimiter is the optional per-client-IP serving limiter (nil when
+	// server.client_rate_limit_per_min is 0).
+	rateLimiter *RateLimiter
 
 	mu sync.Mutex
 	ln net.Listener
@@ -44,10 +47,11 @@ func NewSocks5Server(cfg *Config, dialer *ForwardDialer) *Socks5Server {
 		// The HTTP front bounds a whole request by serve_total_timeout; the
 		// SOCKS5 handshake has no equivalent, so one slow upstream per retry
 		// could hold a client for dial_timeout × serve_retries with no cap.
-		totalTO:    cfg.Server.ServeTotalTimeout.Duration,
-		pinBy:      cfg.Server,
-		authUsers:  users,
-		authBroken: err != nil,
+		totalTO:     cfg.Server.ServeTotalTimeout.Duration,
+		pinBy:       cfg.Server,
+		authUsers:   users,
+		authBroken:  err != nil,
+		rateLimiter: NewRateLimiter(cfg.Server.ClientRateLimitPerMin),
 	}
 }
 
@@ -127,6 +131,10 @@ func (s *Socks5Server) handle(conn net.Conn) {
 		Stats.FrontAuthFailures.Add(1)
 		return
 	}
+	if s.rateLimiter != nil && !s.rateLimiter.Allow(clientHost(conn.RemoteAddr().String())) {
+		Stats.FrontRateLimited.Add(1)
+		return
+	}
 	if err := conn.SetDeadline(time.Now().Add(s.dialTO)); err != nil {
 		return
 	}
@@ -169,7 +177,18 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	if req[0] != 5 {
 		return
 	}
-	if req[1] != 1 { // only CONNECT
+	if req[1] == 0x03 { // UDP ASSOCIATE
+		target, err := readTargetAllowZero(conn, req[3])
+		if err != nil {
+			s.reply(conn, 0x08)
+			return
+		}
+		Stats.SOCKS5Sessions.Add(1)
+		_ = conn.SetDeadline(time.Time{})
+		s.handleUDPAssociate(conn, target)
+		return
+	}
+	if req[1] != 1 { // only CONNECT and UDP ASSOCIATE
 		s.reply(conn, 0x07) // command not supported
 		return
 	}

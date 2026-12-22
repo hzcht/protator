@@ -880,3 +880,64 @@ func TestSiteRegistryZeroYield(t *testing.T) {
 		t.Fatalf("capped sample: count=%d sample=%v, want count 2 and one URL", n, sample)
 	}
 }
+
+// SetAlive records at most one hourly quality sample per source and keeps the
+// ring bounded; snapshots must not alias the live ring across later appends.
+func TestSiteRegistryQualityHistoryHourly(t *testing.T) {
+	r := NewSiteRegistry(3, time.Minute)
+	now := time.Unix(1_700_000_000, 0)
+	r.clock = func() time.Time { return now }
+	const url = "http://h.example/list"
+	r.Track([]string{url})
+	r.Record(url, true, 10, 10, "ok") // Total = 10
+
+	r.SetAlive(map[string]int{url: 4})
+	s := r.Site(url)
+	if len(s.History) != 1 {
+		t.Fatalf("History = %d samples, want 1", len(s.History))
+	}
+	if s.History[0].Alive != 4 || s.History[0].Total != 10 || s.History[0].Yield != 40 {
+		t.Fatalf("first sample = %+v, want alive=4 total=10 yield=40", s.History[0])
+	}
+
+	// Same hour: no new sample.
+	now = now.Add(30 * time.Minute)
+	r.SetAlive(map[string]int{url: 5})
+	if got := len(r.Site(url).History); got != 1 {
+		t.Fatalf("History within the hour = %d, want 1", got)
+	}
+
+	// Next hour: a new sample.
+	now = now.Add(31 * time.Minute)
+	r.SetAlive(map[string]int{url: 5})
+	s = r.Site(url)
+	if len(s.History) != 2 || s.History[1].Alive != 5 || s.History[1].Yield != 50 {
+		t.Fatalf("second sample wrong: %+v", s.History)
+	}
+
+	// Snapshot must deep-copy the ring: appending live must not mutate it.
+	snap := r.Snapshot()
+	var snapHist []SourceQualitySample
+	for _, st := range snap {
+		if st.URL == url {
+			snapHist = st.History
+		}
+	}
+	if len(snapHist) != 2 {
+		t.Fatalf("snapshot history = %d, want 2", len(snapHist))
+	}
+	now = now.Add(time.Hour)
+	r.SetAlive(map[string]int{url: 6})
+	if snapHist[1].Alive != 5 {
+		t.Fatalf("snapshot history mutated by later SetAlive: %+v", snapHist[1])
+	}
+
+	// Ring cap after many hours.
+	for i := 0; i < sourceHistoryMax+5; i++ {
+		now = now.Add(time.Hour)
+		r.SetAlive(map[string]int{url: 6})
+	}
+	if got := len(r.Site(url).History); got != sourceHistoryMax {
+		t.Fatalf("History len = %d, want capped at %d", got, sourceHistoryMax)
+	}
+}

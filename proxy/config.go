@@ -169,6 +169,11 @@ type ServerConfig struct {
 	// guard against a runaway operator script or a brute-force kill switch,
 	// not an authentication substitute; the token, when set, is checked first.
 	AdminRatePerMinute int `toml:"admin_rate_per_minute"`
+	// ClientRateLimitPerMin caps serving requests/sessions per client IP on
+	// all forward fronts (HTTP, HTTPS, SOCKS5). 0 disables the limiter, which
+	// is the default: one client exhausting the pool is a real risk, but so is
+	// throttling a legitimate burst.
+	ClientRateLimitPerMin int `toml:"client_rate_limit_per_min"`
 }
 
 // Socks5Config controls the local SOCKS5 forward proxy.

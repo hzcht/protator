@@ -181,6 +181,9 @@ admin_listen = "127.0.0.1:9090"
 # capped per client IP per minute. The token check runs first, so an
 # unauthenticated caller cannot spend somebody else's budget.
 admin_rate_per_minute = 60
+# Per-client-IP limit on serving requests/sessions across the HTTP, HTTPS and
+# SOCKS5 fronts (fixed 1-minute window). 0 disables the limiter.
+client_rate_limit_per_min = 0
 
 [socks5]
 # Local SOCKS5 front-end; tunnels to a random live proxy.

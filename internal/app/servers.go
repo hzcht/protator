@@ -74,6 +74,8 @@ func newForwardProxyServer(cfg *proxy.Config, fwd *proxy.ForwardDialer, logNoise
 	case len(users) > 0:
 		handler = requireProxyAuth(users, handler)
 	}
+	// Per-client-IP serving limiter (opt-in via client_rate_limit_per_min).
+	handler = proxy.RateLimitHTTP(proxy.NewRateLimiter(cfg.Server.ClientRateLimitPerMin), handler)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
