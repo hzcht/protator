@@ -502,6 +502,49 @@ func TestExtractHTTPClassifiesFailures(t *testing.T) {
 	}
 }
 
+// A raw proxy/config list served as text/plain sometimes contains words like
+// "captcha" or a hostname like "hcaptcha.com". Treating that as an anti-bot
+// page parked healthy sources for 24h; captcha classification must be limited
+// to HTML responses.
+func TestCaptchaClassifierRequiresHTML(t *testing.T) {
+	htmlCases := []struct {
+		ct, body, note string
+		want           bool
+	}{
+		{"text/html; charset=utf-8", "<html>please solve the captcha</html>", "html captcha", true},
+		{"text/html", "<html><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script></html>", "html cf challenge", true},
+		{"TEXT/HTML", "<html>captcha</html>", "uppercase ct", true},
+		{"", "<!doctype html><html>captcha</html>", "empty ct html sniff", true},
+		{"application/xhtml+xml", "<html>captcha</html>", "xhtml", true},
+		{"", "captcha host:port list", "empty ct plain body", false},
+		{"text/plain; charset=utf-8", "captcha host:port list", "plain captcha", false},
+		{"text/css", "captcha", "css", false},
+		{"application/json", `{"note":"hcaptcha.com"}`, "json", false},
+	}
+	for _, tc := range htmlCases {
+		if got := isHTMLResponse(tc.ct, []byte(tc.body)); got != tc.want {
+			t.Errorf("%s: isHTMLResponse(%q, %q) = %v, want %v", tc.note, tc.ct, tc.body, got, tc.want)
+		}
+	}
+
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		body := "# gemini answers 404 to captcha-flagged ones\n" +
+			"vless://00000000-0000-0000-0000-000000000000@sni.example:443?sni=hcaptcha.com#001\n" +
+			strings.Repeat("# filler\n", 100)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer plain.Close()
+	ext, err := NewExtractor(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Collector{cfg: &Config{}, ext: ext, stats: NewSiteRegistry(3, time.Minute), client: &http.Client{Timeout: 5 * time.Second}}
+	if r := c.extractHTTP(context.Background(), plain.URL); r.kind == failKindCaptcha {
+		t.Fatalf("text/plain list with captcha/hcaptcha text classified as captcha: %+v", r)
+	}
+}
+
 func TestAggregateFailKind(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -52,6 +52,13 @@ func saveLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, beat
 					// that lies "persisted a minute ago".
 					beats.save.Store(time.Now().UnixNano())
 				}
+				continue
+			}
+			// A clean queue needs no write, but the loop is alive and the
+			// on-disk copy is already current: refresh the beat so a quiet
+			// period between cycles is not reported as a stuck saver.
+			if beats != nil {
+				beats.save.Store(time.Now().UnixNano())
 			}
 		}
 	}

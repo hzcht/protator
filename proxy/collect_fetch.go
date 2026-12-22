@@ -297,7 +297,8 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
 		}
 	}
-	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
+	ct := resp.Header.Get("Content-Type")
+	if skipContentType(ct) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return fetchResult{note: "content-type " + ct, kind: failKindOther}
 	}
@@ -306,7 +307,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 		return fetchResult{note: "read: " + shortErr(err), kind: failKindNetwork}
 	}
 	lower := lowerBody(body)
-	if isCaptchaLower(lower) {
+	if isHTMLResponse(ct, body) && isCaptchaLower(lower) {
 		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body)), kind: failKindCaptcha}
 	}
 
@@ -437,7 +438,8 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
 		}
 	}
-	if ct := resp.Header.Get("Content-Type"); skipContentType(ct) {
+	ct := resp.Header.Get("Content-Type")
+	if skipContentType(ct) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return fetchResult{note: "content-type " + ct, kind: failKindOther}
 	}
@@ -445,7 +447,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	if err != nil {
 		return fetchResult{note: "read: " + shortErr(err), proxyFault: true, kind: failKindNetwork}
 	}
-	if isCaptchaLower(lowerBody(body)) {
+	if isHTMLResponse(ct, body) && isCaptchaLower(lowerBody(body)) {
 		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr()), kind: failKindCaptcha}
 	}
 
@@ -585,4 +587,26 @@ func isCaptchaLower(lower string) bool {
 		}
 	}
 	return false
+}
+
+// isHTMLResponse reports whether the response is HTML (or, with an empty
+// Content-Type, whether the body head looks like an HTML document). Anti-bot
+// challenge/captcha pages are HTML; proxy lists, subscriptions and config
+// files (text/plain, JSON, YAML, base64) legitimately contain words such as
+// "captcha" or hostnames like "hcaptcha.com" in comments and VLESS links, and
+// matching signatures on those parked healthy sources for 24 hours.
+func isHTMLResponse(ct string, body []byte) bool {
+	lc := strings.ToLower(ct)
+	if strings.Contains(lc, "text/html") || strings.Contains(lc, "application/xhtml+xml") {
+		return true
+	}
+	if strings.TrimSpace(ct) != "" {
+		return false
+	}
+	head := body
+	if len(head) > 1024 {
+		head = head[:1024]
+	}
+	s := strings.ToLower(string(head))
+	return strings.Contains(s, "<html") || strings.Contains(s, "<!doctype html") || strings.Contains(s, "<head")
 }

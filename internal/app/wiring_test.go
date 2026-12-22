@@ -255,6 +255,42 @@ func TestSaveLoopPersistsDirtyQueue(t *testing.T) {
 	}
 }
 
+// A clean (non-dirty) queue still needs the save beat refreshed on every tick:
+// /health used to report save_stale on quiet periods between collector cycles
+// while the save loop was alive and the on-disk queue was current.
+func TestSaveLoopCleanQueueRefreshesBeat(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &proxy.Config{}
+	cfg.Storage.QueueFile = filepath.Join(dir, "queue.lst")
+	cfg.Storage.ProvenFile = filepath.Join(dir, "proven.idx")
+	cfg.Storage.SaveInterval = proxy.Duration{Duration: 10 * time.Millisecond}
+	cfg.Storage.MaxBytes = 1 << 20
+	cfg.Server.PickFreshWindow = proxy.Duration{Duration: time.Hour}
+
+	bucket := proxy.NewBucket(10) // empty and clean
+	beats := newBeats()
+	before := beats.save.Load()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		saveLoop(ctx, cfg, bucket, beats)
+	}()
+	waitUntil(t, 2*time.Second, func() bool {
+		return beats.save.Load() > before
+	}, "saveLoop to refresh the beat on a clean queue")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("saveLoop did not stop after cancel")
+	}
+	if _, err := os.Stat(cfg.Storage.QueueFile); err == nil {
+		t.Fatal("a clean queue must not be rewritten on the tick")
+	}
+}
+
 // TestExportListServerWiring covers the read-only list service startup,
 // serving, refresh loop exit and the disabled/loopback helpers.
 func TestExportListServerWiring(t *testing.T) {

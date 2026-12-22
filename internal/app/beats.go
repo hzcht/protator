@@ -100,10 +100,10 @@ type beatsView struct {
 
 // view renders the beats. Stale means older than two of the subsystem's own
 // intervals: one interval late is scheduling jitter, two is stuck. The save
-// beat only moves on a dirty save, so a quiet-but-healthy queue would show an
-// ever-growing age with no verdict without SaveStale: it uses the same rule
-// against the save interval. exportRefresh <= 0 means the list service is
-// disabled: nothing will ever move that beat, so no verdict is given.
+// beat is refreshed on every saveLoop tick (a clean queue needs no write), so
+// SaveStale only fires when a dirty save keeps failing. exportRefresh <= 0
+// means the list service is disabled: nothing will ever move that beat, so no
+// verdict is given.
 func (b *beats) view(revalidateInterval, cycleSleep, saveInterval, exportRefresh time.Duration) beatsView {
 	now := time.Now().UnixNano()
 	col := time.Duration(now - b.collector.Load())

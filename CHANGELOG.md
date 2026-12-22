@@ -56,6 +56,15 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   connection to the selected pool proxy through a fixed http/https/socks5
   upstream (`client -> protator -> chain_proxy -> pool proxy -> target`).
 
+### Fixed
+
+- **False captcha classification.** Captcha/blocked detection now runs only on
+  HTML responses, so proxy/config lists served as `text/plain` that mention
+  "captcha" or hostnames like "hcaptcha.com" are no longer parked for 24h.
+- **False `save_stale` health beat.** The save loop refreshes the save beat on
+  clean ticks too, so a quiet queue between collector cycles is no longer
+  reported as a stuck saver; a failing dirty save still turns stale.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
