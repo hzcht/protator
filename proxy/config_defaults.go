@@ -184,6 +184,18 @@ func (c *Config) fillServerDefaults() error {
 		return fmt.Errorf("tls_cert_file and tls_key_file must be set together (got cert=%q key=%q)",
 			c.Server.TLSCertFile, c.Server.TLSKeyFile)
 	}
+	if c.Server.ACMEEnabled && (c.Server.TLSCertFile != "" || c.Server.TLSKeyFile != "") {
+		return fmt.Errorf("acme_enabled conflicts with tls_cert_file/tls_key_file; use one or the other")
+	}
+	if c.Server.ACMEEnabled && c.Server.ACMEEmail == "" {
+		return fmt.Errorf("acme_enabled requires acme_email (Let's Encrypt account contact)")
+	}
+	if c.Server.ACMEEnabled && c.Server.ACMEDir == "" {
+		c.Server.ACMEDir = "data/acme"
+	}
+	if c.Server.ACMEEnabled && c.Server.ACMECAServer == "" {
+		c.Server.ACMECAServer = "https://acme-v02.api.letsencrypt.org/directory"
+	}
 	return nil
 }
 

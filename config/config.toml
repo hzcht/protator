@@ -10,6 +10,14 @@ listen = "127.0.0.1:8888"
 listen_https = "127.0.0.1:8443"
 tls_cert_file = ""
 tls_key_file = ""
+# ACME / Let's Encrypt automatic certificate management. Enabled obtains a
+# certificate via the TLS-ALPN-01 challenge (served on the HTTPS front) and
+# renews it automatically before expiry. Mutually exclusive with static
+# tls_cert_file/tls_key_file.
+acme_enabled = false
+acme_email = ""
+acme_dir = "data/acme"
+acme_ca_server = "https://acme-v02.api.letsencrypt.org/directory"
 # 0 disables a read/write/idle timeout on the client side (net/http semantics).
 read_timeout = "60s"
 write_timeout = "120s"

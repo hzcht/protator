@@ -40,10 +40,18 @@ func (d Duration) MarshalText() ([]byte, error) {
 
 // ServerConfig controls the local HTTP forward proxy.
 type ServerConfig struct {
-	Listen       string   `toml:"listen"`
-	ListenHTTPS  string   `toml:"listen_https"`
-	TLSCertFile  string   `toml:"tls_cert_file"`
-	TLSKeyFile   string   `toml:"tls_key_file"`
+	Listen      string `toml:"listen"`
+	ListenHTTPS string `toml:"listen_https"`
+	TLSCertFile string `toml:"tls_cert_file"`
+	TLSKeyFile  string `toml:"tls_key_file"`
+	// ACME (Let's Encrypt) automatic certificate management. When enabled and
+	// no tls_cert_file/tls_key_file are set, protator obtains a certificate
+	// via the TLS-ALPN-01 challenge (served on the HTTPS front) and renews it
+	// automatically before expiry. Mutually exclusive with static cert files.
+	ACMEEnabled  bool     `toml:"acme_enabled"`
+	ACMEEmail    string   `toml:"acme_email"`
+	ACMEDir      string   `toml:"acme_dir"`
+	ACMECAServer string   `toml:"acme_ca_server"`
 	ReadTimeout  Duration `toml:"read_timeout"`
 	WriteTimeout Duration `toml:"write_timeout"`
 	IdleTimeout  Duration `toml:"idle_timeout"`

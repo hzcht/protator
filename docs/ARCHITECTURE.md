@@ -304,6 +304,10 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 |---|---|---|
 | `listen` / `listen_https` | `127.0.0.1:8888` / `127.0.0.1:8443` | HTTP/HTTPS forward listeners |
 | `tls_cert_file` / `tls_key_file` | `""` / `""` | TLS front cert/key pair; must be set together, else an ephemeral self-signed cert is generated at startup |
+| `acme_enabled` | false | ACME / Let's Encrypt automatic certificate management; mutually exclusive with static cert files |
+| `acme_email` | `""` | Let's Encrypt account contact (required when acme_enabled) |
+| `acme_dir` | `data/acme` | ACME account + certificate cache directory |
+| `acme_ca_server` | `https://acme-v02.api.letsencrypt.org/directory` | ACME directory URL |
 | `read_timeout` / `write_timeout` / `idle_timeout` | `60s` / `120s` / `90s` | Client-side HTTP server timeouts (0 disables) |
 | `keep_alives` | true | HTTP keep-alives on the forward fronts |
 | `verbose` | false | goproxy verbose logging |

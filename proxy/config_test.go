@@ -96,3 +96,54 @@ func TestAlertsDefaultsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+// ACME is opt-in: disabled requires nothing; enabled requires email and is
+// mutually exclusive with static TLS cert files. Defaults fill acme_dir and
+// acme_ca_server when enabled.
+func TestACMEDefaultsAndValidation(t *testing.T) {
+	base := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+
+	// Disabled ACME needs nothing.
+	if err := base.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if base.Server.ACMEDir != "" || base.Server.ACMECAServer != "" {
+		t.Errorf("disabled ACME should not fill dir/ca: %+v", base.Server)
+	}
+
+	// Enabled without email fails.
+	c := Config{
+		Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}},
+		Server:  ServerConfig{ACMEEnabled: true},
+	}
+	err := c.fillDefaults()
+	if err == nil {
+		t.Fatal("acme_enabled without email was accepted")
+	}
+	if strings.Contains(err.Error(), "supersecret") {
+		t.Fatalf("error leaked a configured secret: %v", err)
+	}
+
+	// Enabled with email fills defaults.
+	c.Server.ACMEEmail = "ops@example.com"
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c.Server.ACMEDir != "data/acme" {
+		t.Errorf("acme_dir default = %q, want data/acme", c.Server.ACMEDir)
+	}
+	if c.Server.ACMECAServer != "https://acme-v02.api.letsencrypt.org/directory" {
+		t.Errorf("acme_ca_server default = %q, want letsencrypt", c.Server.ACMECAServer)
+	}
+
+	// ACME + static cert files conflict.
+	c.Server.TLSCertFile = "cert.pem"
+	if err := c.fillDefaults(); err == nil {
+		t.Fatal("acme_enabled + tls_cert_file was accepted")
+	}
+	c.Server.TLSCertFile = ""
+	c.Server.TLSKeyFile = "key.pem"
+	if err := c.fillDefaults(); err == nil {
+		t.Fatal("acme_enabled + tls_key_file was accepted")
+	}
+}
