@@ -40,6 +40,10 @@ type ForwardDialer struct {
 	// could not be parsed (config validation normally rejects it earlier).
 	deny       []netip.Prefix
 	denyBroken bool
+
+	// chain is the optional fixed upstream proxy (server.chain_proxy) that all
+	// serving-path connections to pool proxies tunnel through. nil = direct.
+	chain *ChainDialer
 }
 
 // networkSet tracks which host:port addresses are currently served by a proxy
@@ -134,6 +138,11 @@ func NewForwardDialer(bucket *Bucket, cfg *Config) *ForwardDialer {
 		pins:          NewPinPool(cfg.Server.ServePinTTL.Duration, cfg.Server.ServePinMax),
 		loop:          newNetworkSet(),
 	}
+	if cfg.Server.ChainProxy != "" {
+		if c, err := NewChainDialer(cfg.Server.ChainProxy); err == nil {
+			d.chain = c
+		}
+	}
 	// Subscribe rather than assign: the admin page subscribes too, and a
 	// single-slot callback field lets the later registration silently replace
 	// this one (that is exactly how the loop set and pin release stopped
@@ -178,6 +187,7 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 		var nd net.Dialer
 		return nd.DialContext(ctx, network, addr)
 	}
+	ctx = withChain(ctx, d.chain)
 	st := attemptStateFrom(ctx)
 	skip := d.triedFrom(st)
 	pinKey := pinKeyFrom(ctx)
@@ -274,7 +284,7 @@ func (d *ForwardDialer) pickProxy(ctx context.Context, skip map[string]struct{},
 				// proof that created it, and serving through it would be the
 				// unvalidated-proxy outcome the flag forbids. A stale pin is
 				// dropped so the pick below remaps to fresh proof.
-				if d.bucket.requireProven && !d.bucket.IsProven(p) {
+				if (d.bucket.requireProven && !d.bucket.IsProven(p)) || !d.bucket.CountryAllowed(p) {
 					d.pins.Del(pinKey)
 				} else {
 					return p, nil

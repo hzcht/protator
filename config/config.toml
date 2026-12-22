@@ -103,6 +103,17 @@ pick_fresh_window = "20m"
 # above, instead of serving it through an unverified entry. Off by default
 # (availability first); turn on for 502-over-"maybe".
 serve_require_proven = false
+# Geo-aware routing: serve only proxies whose GeoIP exit country is in this
+# list (ISO 3166-1 alpha-2, e.g. ["NL", "DE"]). Empty = any country; entries
+# without a GeoIP country are skipped while the list is non-empty. Needs
+# checker.geoip_db_path for country data.
+serve_countries = []
+# Proxy chaining: tunnel every serving-path connection to the chosen pool
+# proxy through this fixed upstream proxy first (client -> protator ->
+# chain_proxy -> pool proxy -> target). Supports http/https (CONNECT) and
+# socks5. Empty disables chaining. UDP upstreams (hysteria2/tuic) and socks4
+# pool proxies are not chained.
+chain_proxy = ""
 # Request-level failover: total wall-clock budget across all attempts, and the
 # interstitial/block-page detector (a 200 text/html response in English,
 # Russian or Chinese up to max bytes that matches known blocker markers counts

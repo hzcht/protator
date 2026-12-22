@@ -64,8 +64,7 @@ func dialProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 
 // connectHTTPProxy establishes a CONNECT tunnel through an http/https proxy.
 func connectHTTPProxy(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
-	d := net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	conn, err := d.DialContext(ctx, network, p.Addr())
+	conn, err := dialTCP(ctx, timeout, network, p.Addr())
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +190,24 @@ type socksDialRes struct {
 // which is how a scraped proxy that accepts TCP and ignores the greeting leaks
 // a goroutine and a socket per attempt.
 func socksDialTimeout(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
+	// Chained mode cannot use h12.io/socks (it dials on its own): reach the
+	// socks5 pool proxy through the chain and run the CONNECT handshake over
+	// that conn. socks4 has no chain support.
+	if ch := chainFrom(ctx); ch != nil {
+		if p.Schema != "socks5" {
+			return nil, errors.New("socks4 upstream is not supported with server.chain_proxy")
+		}
+		conn, err := dialTCP(ctx, timeout, "tcp", p.Addr())
+		if err != nil {
+			return nil, err
+		}
+		user, pass, hasAuth := p.authUserinfo()
+		if err := socks5ConnectHandshake(conn, timeout, user, pass, hasAuth, addr); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	}
 	dial := socks.Dial(socksProxyURL(p, timeout))
 	ch := make(chan socksDialRes, 1)
 	go func() {
@@ -270,8 +287,7 @@ func dialVLESS(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 		return nil, errors.New("VLESS Vision requires a build with -tags with_utls")
 	}
 
-	d := net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	rawConn, err := d.DialContext(ctx, network, p.Addr())
+	rawConn, err := dialTCP(ctx, timeout, network, p.Addr())
 	if err != nil {
 		return nil, err
 	}
@@ -393,8 +409,7 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 	}
 	sum := sha256.Sum224([]byte(pw))
 
-	d := net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	conn, err := d.DialContext(ctx, network, p.Addr())
+	conn, err := dialTCP(ctx, timeout, network, p.Addr())
 	if err != nil {
 		return nil, err
 	}

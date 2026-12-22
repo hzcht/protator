@@ -44,6 +44,17 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Source quality history.** `SiteStat.History` keeps an hourly ring of live
   yield samples (up to 48 hours) persisted in `sites.idx` and exposed as
   `history` in `/api/sources`.
+- **Export format converters.** `format=clash` returns a Clash/Mihomo
+  `proxies:` YAML fragment, `format=xray` returns `{"outbounds":[...]}` Xray
+  JSON (hysteria2/tuic skipped), and `format=v2rayn` returns a base64
+  subscription of share links.
+- **Geo-aware routing.** `server.serve_countries` restricts serving picks to
+  proxies whose GeoIP exit country is in the allowlist; empty disables the
+  filter, unmatched queues fail with a dedicated error, and the list is hot
+  reloadable via `/api/config/reload`.
+- **Proxy chaining.** `server.chain_proxy` tunnels every serving-path
+  connection to the selected pool proxy through a fixed http/https/socks5
+  upstream (`client -> protator -> chain_proxy -> pool proxy -> target`).
 
 ## [0.2.0] - 2026-12-21
 

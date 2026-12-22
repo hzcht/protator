@@ -214,8 +214,7 @@ func dialShadowsocks(p *Proxy, timeout time.Duration, ctx context.Context, netwo
 	if err != nil {
 		return nil, err
 	}
-	d := net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	conn, err := d.DialContext(ctx, network, p.Addr())
+	conn, err := dialTCP(ctx, timeout, network, p.Addr())
 	if err != nil {
 		return nil, err
 	}

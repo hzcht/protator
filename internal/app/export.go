@@ -182,8 +182,9 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "txt"
 	}
-	if format != "txt" && format != "json" && format != "singbox" {
-		http.Error(w, "format must be txt, json or singbox", http.StatusBadRequest)
+	if format != "txt" && format != "json" && format != "singbox" &&
+		format != "clash" && format != "xray" && format != "v2rayn" {
+		http.Error(w, "format must be txt, json, singbox, clash, xray or v2rayn", http.StatusBadRequest)
 		return
 	}
 	stable := false
@@ -251,6 +252,23 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(out)
+	case "clash":
+		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(renderClash(rows))
+	case "xray":
+		out, err := renderXray(rows)
+		if err != nil {
+			http.Error(w, "render xray: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(append(out, '\n'))
+	case "v2rayn":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(renderV2RayN(rows))
 	case "json":
 		out := make([]exportEntry, 0, len(rows)) // len 0, not nil: an empty list marshals [] not null
 		for _, p := range rows {

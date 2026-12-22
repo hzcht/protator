@@ -115,6 +115,10 @@ func (b *Bucket) SetRequireProven(on bool) {
 // of serving it through an entry nobody ever checked.
 var ErrNoProven = errors.New("no proven proxy in the queue")
 
+// ErrNoAllowedProxy is returned when server.serve_countries leaves no eligible
+// proxy in the queue (or every eligible one is in the failover skip set).
+var ErrNoAllowedProxy = errors.New("no proxy matches the configured country policy")
+
 // pickProvenLocked serves only from entries with proof of life inside the
 // windows: the fresh slice of the hot tail first, then the proven pool. It
 // never samples the unverified bulk — that is the whole point of the flag.
@@ -163,6 +167,9 @@ func (b *Bucket) IsProven(p *Proxy) bool {
 // usually exits on the first entry: index 0 is the most recently proven.
 func (b *Bucket) hotHasFreshLocked(now int64) bool {
 	for _, p := range b.hot {
+		if !b.countryAllowedLocked(p) {
+			continue
+		}
 		if b.freshnessRank(now, p) != freshStale {
 			return true
 		}
@@ -180,6 +187,9 @@ func (b *Bucket) hotHasFreshLocked(now int64) bool {
 func (b *Bucket) freshHotLocked(now int64) []*Proxy {
 	var out []*Proxy
 	for _, p := range b.hot {
+		if !b.countryAllowedLocked(p) {
+			continue
+		}
 		if b.freshnessRank(now, p) != freshStale {
 			out = append(out, p)
 		}
@@ -221,6 +231,9 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 	var bestFresh, bestHonest, bestFails, bestLat, bestLoad int64
 	for i := 0; i < probes; i++ {
 		p := pool[rand.IntN(n)] // #nosec G404 -- selection jitter, not cryptographic
+		if !b.countryAllowedLocked(p) {
+			continue
+		}
 		// Both guards are folded behind their own precondition: an empty skip
 		// map is the common case (the first pick of a request has no failover
 		// history yet), and hashing p.Key() for a lookup that cannot reject

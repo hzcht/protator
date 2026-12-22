@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -198,6 +199,27 @@ func (c *Config) fillServerDefaults() error {
 	}
 	if c.Server.ClientRateLimitPerMin < 0 {
 		c.Server.ClientRateLimitPerMin = 0
+	}
+	// Geo allowlist: normalize codes to trimmed upper-case ISO alpha-2.
+	if len(c.Server.ServeCountries) > 0 {
+		norm := make([]string, 0, len(c.Server.ServeCountries))
+		for _, code := range c.Server.ServeCountries {
+			if code = strings.ToUpper(strings.TrimSpace(code)); code != "" {
+				norm = append(norm, code)
+			}
+		}
+		c.Server.ServeCountries = norm
+	}
+	if c.Server.ChainProxy != "" {
+		p, err := ParseProxyLine(c.Server.ChainProxy)
+		if err != nil {
+			return fmt.Errorf("server.chain_proxy: %w", err)
+		}
+		switch p.Schema {
+		case "http", "https", "socks5":
+		default:
+			return fmt.Errorf("server.chain_proxy: unsupported scheme %q (want http, https or socks5)", p.Schema)
+		}
 	}
 	return nil
 }

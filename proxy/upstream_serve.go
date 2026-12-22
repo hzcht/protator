@@ -42,6 +42,7 @@ func (d *ForwardDialer) ServeConnect(ctx context.Context, client net.Conn, netwo
 		total, cancel = context.WithTimeout(ctx, d.serveTotal)
 		defer cancel()
 	}
+	total = withChain(total, d.chain)
 
 	// One counter per client CONNECT (P47). This path does not go through
 	// DialContext (it dials the target itself so it can supervise the

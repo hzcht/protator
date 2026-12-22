@@ -284,6 +284,10 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	a.cfg.Alerts.WebhookTimeout = newCfg.Alerts.WebhookTimeout
 	a.cfg.Export.RefreshMinutes = newCfg.Export.RefreshMinutes
 	a.cfg.Export.StableSize = newCfg.Export.StableSize
+	a.cfg.Server.ServeCountries = newCfg.Server.ServeCountries
+	if a.bucket != nil {
+		a.bucket.SetAllowedCountries(newCfg.Server.ServeCountries)
+	}
 	// Skipped: listener/TLS/ACME/auth/admin/logging require restart.
 	skipped := restartRequiredDiff(a.cfg, newCfg)
 	writeJSON(w, map[string]interface{}{
@@ -332,6 +336,9 @@ func hotReloadDiff(old, new *proxy.Config) []string {
 	}
 	if old.Export.StableSize != new.Export.StableSize {
 		out = append(out, "export.stable_size")
+	}
+	if !StringsEqual(old.Server.ServeCountries, new.Server.ServeCountries) {
+		out = append(out, "server.serve_countries")
 	}
 	return out
 }

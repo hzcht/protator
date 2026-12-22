@@ -344,6 +344,8 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `serve_block_max_bytes` | 16384 | Max body bytes read by the block-page sniff |
 | `serve_sniff_timeout` | 3s | Block-page body sniff budget |
 | `serve_require_proven` | false | Fail-closed serving on proven tiers |
+| `serve_countries` | `[]` | Geo-aware routing: serve only proxies whose GeoIP exit country is in this ISO alpha-2 allowlist; proxies without a country are skipped while set (`ErrNoAllowedProxy` when none match). Hot-reloadable. |
+| `chain_proxy` | `""` | Proxy chaining: tunnel serving connections to the pool proxy through this fixed http/https/socks5 proxy (`client -> protator -> chain_proxy -> pool proxy -> target`); UDP upstreams (hy2/tuic) and socks4 pool proxies are not chained |
 | `serve_pin_by` | `conn` | Stickiness key: `conn` or `client` |
 | `serve_pin_ttl` / `serve_pin_max` | `10m` / 100000 | Pin TTL and table cap |
 | `shutdown_timeout` | `10s` | Graceful-shutdown drain budget (in-flight requests and checker workers; queue saved after drain) |
@@ -351,7 +353,7 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
 | `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions across HTTP/HTTPS/SOCKS5 fronts (1-minute window); rejections counted in `front_rate_limited_total` |
-| `POST /api/config/reload` | — | Hot-reload: applies SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh without restart. Listener/TLS/ACME/auth/admin/logging changes require restart. |
+| `POST /api/config/reload` | — | Hot-reload: applies SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, serve_countries allowlist without restart. Listener/TLS/ACME/auth/admin/logging/chain changes require restart. |
 
 ### `[socks5]`
 
@@ -470,7 +472,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 
 `?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty and key.
 
-`format=txt|json` also works with `stable=1`; `format=singbox` requires `stable=1` and returns sing-box outbound objects (credentials included; keep the listener loopback-only). An empty stable slice returns `[]`.
+`format=txt|json|singbox|clash|xray|v2rayn` — `txt` (default) is one proxy URL per line, `json` is `{url,schema,host,port}` rows. `format=singbox` requires `stable=1` and returns sing-box outbound objects; `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment; `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped); `format=v2rayn` returns a base64 newline subscription of share links. All formats carry credentials — keep the listener loopback-only. An empty stable slice returns `[]`.
 
 The `deploy/gate/` consumer runs from `protator-gate-sync.timer` (30 s after boot, then every 2 min): it fetches the stable sing-box export, validates/renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, runs `sing-box check`, replaces them atomically (with `config.json.bak`), restarts `protator-gate.service` only when the rendered config changed, and rolls back on restart failure. A fetch/validation failure leaves the previous config in place.
 

@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"math/rand/v2" // package-level IntN: lock-free and safe to call while holding the read lock (a shared *rand.Rand was not)
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,6 +68,10 @@ type Bucket struct {
 	// once at startup from server.serve_require_proven (default false); read
 	// lock-free on the serving path after that, like the windows.
 	requireProven bool
+	// allowedCountries restricts serving picks to proxies whose GeoIP exit
+	// country is in the set (server.serve_countries). nil = no restriction.
+	// Guarded by mu because config hot-reload can replace it at runtime.
+	allowedCountries map[string]struct{}
 
 	// changeMu guards subs. Subscribers are a list, not a single slot: the
 	// forward dialer (loop set, pin release) and the admin page (WebSocket
@@ -668,10 +673,15 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 			best = b.rankPick(b.proxies, probes, skip, now, false)
 		}
 		if best == nil {
-			// The entire queue is already tried. Reuse an entry anyway:
-			// returning nothing fails the client's request outright, which is
-			// strictly worse than one more attempt at a known proxy.
-			best = b.proxies[rand.IntN(len(b.proxies))] // #nosec G404 -- selection jitter, not cryptographic
+			// The entire queue is already tried (or filtered out by the country
+			// policy). Reuse an allowed entry anyway: returning nothing fails
+			// the client's request outright, which is strictly worse than one
+			// more attempt at a known proxy.
+			best = b.randomAllowedLocked()
+			if best == nil {
+				b.mu.RUnlock()
+				return nil, ErrNoAllowedProxy
+			}
 		}
 		b.mu.RUnlock()
 		return best, nil
@@ -684,6 +694,73 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 // read lock.
 // rankPick, betterPick, nowNanos and the freshness policy they use live in
 // pick.go: this file ends at the queue itself.
+
+// SetAllowedCountries installs the ISO 3166-1 alpha-2 allowlist for serving
+// picks (server.serve_countries). An empty list disables the filter; while it
+// is non-empty, a proxy with no GeoIP country is not eligible.
+func (b *Bucket) SetAllowedCountries(codes []string) {
+	set := make(map[string]struct{}, len(codes))
+	for _, c := range codes {
+		if c = strings.ToUpper(strings.TrimSpace(c)); c != "" {
+			set[c] = struct{}{}
+		}
+	}
+	b.mu.Lock()
+	if len(set) == 0 {
+		b.allowedCountries = nil
+	} else {
+		b.allowedCountries = set
+	}
+	b.mu.Unlock()
+}
+
+// countryAllowedLocked reports whether p passes the country allowlist. Callers
+// hold at least the read lock.
+func (b *Bucket) countryAllowedLocked(p *Proxy) bool {
+	if len(b.allowedCountries) == 0 {
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	c := strings.ToUpper(p.GetCountry())
+	if c == "" {
+		return false
+	}
+	_, ok := b.allowedCountries[c]
+	return ok
+}
+
+// CountryAllowed is the lock-taking form used by callers outside the bucket
+// (pin validation in ForwardDialer.pickProxy).
+func (b *Bucket) CountryAllowed(p *Proxy) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.countryAllowedLocked(p)
+}
+
+// randomAllowedLocked picks a uniformly random proxy that passes the country
+// filter, or nil when none does. Callers hold at least the read lock.
+func (b *Bucket) randomAllowedLocked() *Proxy {
+	if len(b.allowedCountries) == 0 {
+		if len(b.proxies) == 0 {
+			return nil
+		}
+		return b.proxies[rand.IntN(len(b.proxies))] // #nosec G404 -- selection jitter, not cryptographic
+	}
+	var chosen *Proxy
+	seen := 0
+	for _, p := range b.proxies {
+		if !b.countryAllowedLocked(p) {
+			continue
+		}
+		seen++
+		if rand.IntN(seen) == 0 { // #nosec G404 -- selection jitter, not cryptographic
+			chosen = p
+		}
+	}
+	return chosen
+}
 
 // Snapshot returns a defensive copy of the current queue.
 func (b *Bucket) Snapshot() []*Proxy {

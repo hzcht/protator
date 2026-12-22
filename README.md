@@ -21,19 +21,21 @@ go run -tags with_utls ./main -config config/config.toml
 |---|---|---|
 | HTTP | `127.0.0.1:8888` | Plain HTTP and HTTPS via CONNECT |
 | HTTPS | `127.0.0.1:8443` | TLS front; self-signed cert generated at startup unless `tls_cert_file`/`tls_key_file` are set |
-| SOCKS5 | `127.0.0.1:1080` | RFC 1928 CONNECT; optional RFC 1929 auth |
+| SOCKS5 | `127.0.0.1:1080` | RFC 1928 CONNECT and UDP ASSOCIATE (relayed via a live SOCKS5 upstream); optional RFC 1929 auth |
 | Admin | `127.0.0.1:9090` | UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; one port for HTTP and HTTPS |
-| List service | `127.0.0.1:8899` | `[export]` read-only list endpoint: `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1` |
+| List service | `127.0.0.1:8899` | `[export]` read-only list endpoint: `GET /?count=N&format=txt\|json\|singbox\|clash\|xray\|v2rayn&schema=socks5&stable=1` |
 
 All forward fronts default to loopback, and the shipped `config/config.toml` sets `server.require_proxy_auth = true`: an unauthenticated non-loopback bind is a startup error. To serve other hosts, bind `0.0.0.0` explicitly and set `server.proxy_auth = ["user:pass"]` (HTTP Basic `Proxy-Authorization` on HTTP/HTTPS/CONNECT, RFC 1929 on SOCKS5). With `require_proxy_auth = false` and no auth, a non-loopback bind only logs a warning.
 
 `server.deny_destinations` (default private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
 
+`server.serve_countries` restricts serving picks to proxies whose GeoIP exit country is in the list (e.g. `["NL", "DE"]`); empty means any country. `server.chain_proxy` tunnels serving-path connections to the selected pool proxy through one fixed http/https/socks5 upstream first (`client -> protator -> chain_proxy -> pool proxy -> target`).
+
 For `GET /?schema=...` values use `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2` (`hysteria2` is an alias), `tuic`.
 
 `?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext/no-TLS/insecure Hysteria2/TUIC. It is ranked by successful-proof count, then latency, then freshness.
 
-`format=singbox` (requires `stable=1`) returns an array of sing-box outbound objects with stable credential-free `pt-<10 hex>` tags. The response carries credentials, so the endpoint stays loopback-only by default.
+`format=singbox` (requires `stable=1`) returns an array of sing-box outbound objects with stable credential-free `pt-<10 hex>` tags. `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment, `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped), and `format=v2rayn` returns a base64 subscription of share links. All formats carry credentials, so the endpoint stays loopback-only by default.
 
 `deploy/gate/` contains the isolated home-gate consumer for that endpoint. `protator-gate-sync.timer` runs `protator-gate-sync.py` 30 s after boot and every 2 minutes; the script polls the loopback export, writes a dedicated fail-closed sing-box config and a separate subscription file, and never modifies the main home sing-box/Xray configs or main subscription. The export snapshot rebuilds every `export.refresh_minutes` (default 5m); `protator-gate.service` restarts only when the rendered config changes, and a failed fetch, validation or restart keeps or rolls back the previous config.
 

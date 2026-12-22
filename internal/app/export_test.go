@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,7 @@ func TestExportHandler(t *testing.T) {
 		{"schema and count compose", http.MethodGet, "/?schema=http&count=1", 200, "text/plain; charset=utf-8", "http://1.1.1.1:8080\n", ""},
 		{"schema with no matches is an empty list", http.MethodGet, "/?schema=trojan&format=json", 200, "application/json", "[]\n", ""},
 		{"unknown schema is a 400", http.MethodGet, "/?schema=gopher", 400, "text/plain; charset=utf-8", "schema must be http, https, socks4, socks5, vless, trojan, ss, hy2 or tuic\n", ""},
-		{"unknown format is a 400", http.MethodGet, "/?format=xml", 400, "text/plain; charset=utf-8", "format must be txt, json or singbox\n", ""},
+		{"unknown format is a 400", http.MethodGet, "/?format=xml", 400, "text/plain; charset=utf-8", "format must be txt, json, singbox, clash, xray or v2rayn\n", ""},
 		{"singbox requires stable", http.MethodGet, "/?format=singbox", 400, "text/plain; charset=utf-8", "format=singbox requires stable=1\n", ""},
 		{"unknown stable is a 400", http.MethodGet, "/?stable=maybe", 400, "text/plain; charset=utf-8", "stable must be 0 or 1\n", ""},
 		{"unparsable count is a 400", http.MethodGet, "/?count=abc", 400, "text/plain; charset=utf-8", "count must be a positive integer\n", ""},
@@ -418,5 +419,99 @@ func TestExportStableEmpty(t *testing.T) {
 	svc.ServeHTTP(rec, req)
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
 		t.Fatalf("empty singbox = %d %q, want []", rec.Code, rec.Body.String())
+	}
+}
+
+// The Clash/Xray/V2RayN converters render the same snapshot rows in client
+// dialects; unsupported schemas for a dialect are skipped rather than guessed.
+func TestExportFormatsClashXrayV2RayN(t *testing.T) {
+	vless, err := proxy.ParseProxyLine("vless://d342d11e-d424-4583-b36e-524ab1f0afa4@10.0.0.1:443?security=reality&sni=example.com&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=12&fp=chrome&flow=xtls-rprx-vision")
+	if err != nil {
+		t.Fatalf("vless parse: %v", err)
+	}
+	trojan, err := proxy.ParseProxyLine("trojan://s3cret@10.0.0.2:443")
+	if err != nil {
+		t.Fatalf("trojan parse: %v", err)
+	}
+	ss, err := proxy.ParseProxyLine("ss://YWVzLTI1Ni1nY206cGFzcw@10.0.0.3:8388")
+	if err != nil {
+		t.Fatalf("ss parse: %v", err)
+	}
+	httpP, err := proxy.ParseProxyLine("http://user:pass@10.0.0.4:8080")
+	if err != nil {
+		t.Fatalf("http parse: %v", err)
+	}
+	socksP, err := proxy.ParseProxyLine("socks5://10.0.0.5:1080")
+	if err != nil {
+		t.Fatalf("socks5 parse: %v", err)
+	}
+	svc := &exportService{listSize: 100}
+	svc.snap.Store(&exportSnapshot{list: []*proxy.Proxy{vless, trojan, ss, httpP, socksP}, built: time.Now()})
+
+	// Clash YAML: proxies list with every supported schema.
+	req := httptest.NewRequest(http.MethodGet, "/?format=clash", nil)
+	rec := httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("clash status = %d", rec.Code)
+	}
+	clash := rec.Body.String()
+	for _, want := range []string{
+		"proxies:",
+		`type: "vless"`,
+		`type: "trojan"`,
+		`type: "ss"`,
+		`type: "http"`,
+		`type: "socks5"`,
+		`servername: "example.com"`,
+		`public-key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"`,
+		`short-id: "12"`,
+	} {
+		if !strings.Contains(clash, want) {
+			t.Errorf("clash output missing %q:\n%s", want, clash)
+		}
+	}
+
+	// Xray JSON: outbounds array; hy2/tuic absent but all our schemas present.
+	req = httptest.NewRequest(http.MethodGet, "/?format=xray", nil)
+	rec = httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("xray status = %d", rec.Code)
+	}
+	var xrayDoc struct {
+		Outbounds []map[string]any `json:"outbounds"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &xrayDoc); err != nil {
+		t.Fatalf("xray output not JSON: %v\n%s", err, rec.Body.String())
+	}
+	if len(xrayDoc.Outbounds) != 5 {
+		t.Fatalf("xray outbounds = %d, want 5", len(xrayDoc.Outbounds))
+	}
+	protos := map[string]bool{}
+	for _, ob := range xrayDoc.Outbounds {
+		protos[ob["protocol"].(string)] = true
+	}
+	for _, want := range []string{"vless", "trojan", "shadowsocks", "http", "socks"} {
+		if !protos[want] {
+			t.Errorf("xray missing protocol %q: %v", want, protos)
+		}
+	}
+
+	// V2RayN: base64 of share-link lines.
+	req = httptest.NewRequest(http.MethodGet, "/?format=v2rayn", nil)
+	rec = httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("v2rayn status = %d", rec.Code)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(rec.Body.String()))
+	if err != nil {
+		t.Fatalf("v2rayn not base64: %v", err)
+	}
+	for _, want := range []string{"vless://", "trojan://", "ss://", "http://", "socks5://"} {
+		if !strings.Contains(string(decoded), want) {
+			t.Errorf("v2rayn decoded missing %q: %s", want, decoded)
+		}
 	}
 }

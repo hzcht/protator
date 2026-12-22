@@ -147,3 +147,26 @@ func TestACMEDefaultsAndValidation(t *testing.T) {
 		t.Fatal("acme_enabled + tls_key_file was accepted")
 	}
 }
+
+// server.chain_proxy must be a parseable http/https/socks5 proxy URL; other
+// schemes or garbage fail config validation instead of silently disabling the
+// chain at runtime.
+func TestChainProxyConfigValidation(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	c.Server.ChainProxy = "socks4://1.2.3.4:1080"
+	if err := c.fillDefaults(); err == nil {
+		t.Fatal("socks4 chain_proxy was accepted")
+	}
+	c.Server.ChainProxy = "not a url %"
+	if err := c.fillDefaults(); err == nil {
+		t.Fatal("garbage chain_proxy was accepted")
+	}
+	c.Server.ChainProxy = "socks5://1.2.3.4:1080"
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("socks5 chain_proxy rejected: %v", err)
+	}
+	c.Server.ChainProxy = "http://user:pass@1.2.3.4:8080"
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("http credentialed chain_proxy rejected: %v", err)
+	}
+}

@@ -10,7 +10,7 @@ Protator собирает открытые списки прокси, прове
 | `127.0.0.1:8443` | HTTPS forward-прокси (TLS); самоподписанный сертификат создаётся при старте, если не заданы `tls_cert_file`/`tls_key_file` |
 | `127.0.0.1:1080` | SOCKS5 (CONNECT) |
 | `127.0.0.1:9090` | Админка: UI, `/health`, `/ready`, JSON API, WebSocket `/ws`; один порт отвечает и по HTTP, и по HTTPS |
-| `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json\|singbox&schema=socks5&stable=1`; `format=singbox` требует `stable=1` |
+| `127.0.0.1:8899` | Раздача списка (`[export]`): `GET /?count=N&format=txt\|json\|singbox\|clash\|xray\|v2rayn&schema=socks5&stable=1`; `format=singbox` требует `stable=1` |
 
 Forward-фронты по умолчанию слушают только loopback. В поставляемом `config/config.toml` включён `server.require_proxy_auth = true`: неаутентифицированный listener на non-loopback адресе — ошибка запуска. Чтобы отдать прокси другим хостам, явно пропишите `listen = "0.0.0.0:..."` и задайте `server.proxy_auth`. При `require_proxy_auth = false` и пустом `proxy_auth` non-loopback bind только пишет предупреждение в лог.
 
@@ -180,7 +180,7 @@ Watchdog-события из stats loop: `empty_queue`, `dial_failures`, `queue_
 
 Сортировка: число успешных проверок, затем задержка, свежесть, TLS-honesty и ключ.
 
-`format=singbox` возвращает готовые outbound-объекты sing-box с тегами `pt-<10 hex>`; ответ содержит учётные данные, поэтому слушатель экспорта должен оставаться на loopback.
+`format=singbox` возвращает готовые outbound-объекты sing-box с тегами `pt-<10 hex>`; `format=clash` — YAML-фрагмент `proxies:` для Clash/Mihomo, `format=xray` — JSON `{"outbounds":[...]}` для Xray-core (Hysteria2/TUIC пропускаются), `format=v2rayn` — base64-подписку из share-ссылок. Ответ содержит учётные данные, поэтому слушатель экспорта должен оставаться на loopback.
 
 Туннели обновляются автоматически. `protator-gate-sync.timer` запускает синхронизацию через 30 с после загрузки и затем каждые 2 минуты (`OnBootSec=30s`, `OnUnitActiveSec=2min`, `AccuracySec=15s`); она забирает свежий срез loopback-экспорта, который пересобирается каждые `export.refresh_minutes` (по умолчанию 5 минут). `deploy/deploy.sh` inoltre запускает `protator-gate-sync` сразу после перезапуска протатора (когда скрипт доступен), так что шлюз получает свежий срез не по таймеру, а сразу после готовности сервиса; синхронизация не критична — таймер повторит её по расписанию. Новый стабильный туннель появляется в шлюзе после ближайшей пересборки экспорта и тика таймера (в худшем случае примерно через 5–7 минут без быстрого запуска). Между синхронизациями `/etc/protator-gate/config.json` — последний удачный снимок; `sing-box` не обращается к экспорту на каждое соединение.
 

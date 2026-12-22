@@ -320,6 +320,8 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	// Fail-closed serving: with nothing proven, requests fail instead of going
 	// out through an unvalidated proxy. Off by default.
 	bucket.SetRequireProven(cfg.Server.ServeRequireProven)
+	// Geo allowlist for serving picks (server.serve_countries; empty = any).
+	bucket.SetAllowedCountries(cfg.Server.ServeCountries)
 	log.Printf("queue: pick windows serve=%s fresh=%s (revalidate_interval=%s)",
 		cfg.Server.PickServeWindow.Duration, cfg.Server.PickFreshWindow.Duration,
 		cfg.Storage.RevalidateInterval.Duration)

@@ -99,6 +99,16 @@ type ServerConfig struct {
 	// it through an unvalidated proxy. Off by default (availability over
 	// strictness); an operator who would rather 502 than "maybe" turns it on.
 	ServeRequireProven bool `toml:"serve_require_proven"`
+	// ServeCountries restricts serving picks to proxies whose GeoIP exit
+	// country (ISO 3166-1 alpha-2, upper-case) is in the list. Empty = any
+	// country. Proxies with no GeoIP country are skipped while the list is
+	// non-empty; the checker must have geoip_db_path set for this to match.
+	ServeCountries []string `toml:"serve_countries"`
+	// ChainProxy is an optional fixed upstream proxy URL (http/https/socks5)
+	// that every serving-path connection to the chosen pool proxy must pass
+	// through (client -> protator -> chain_proxy -> pool proxy -> target).
+	// Empty disables chaining. UDP upstreams (hysteria2/tuic) are not chained.
+	ChainProxy string `toml:"chain_proxy"`
 	// Maximum wall-clock budget for a single client request across all
 	// failover attempts (0 = unbounded, rely on parent deadlines).
 	ServeTotalTimeout Duration `toml:"serve_total_timeout"`
