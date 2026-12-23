@@ -32,6 +32,7 @@ func startBackgroundLoops(ctx context.Context, cfg *proxy.Config, bucket *proxy.
 		defer proxy.RecoverPanic("revalidate loop")
 		proxy.RevalidateLoop(ctx, cfg, checker, bucket, debug)
 	}()
+	go smokeLoop(ctx, cfg)
 }
 
 // saveLoop periodically persists the live queue.

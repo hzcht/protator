@@ -179,7 +179,7 @@ flowchart TB
 | Admin | `internal/app/admin*.go`, `adminweb/` | Mixed HTTP/HTTPS listener, routes, UI, JSON API, WebSocket, rate limiting, body cap, pprof. |
 | Export | `internal/app/export.go`, `export_stable.go` | Read-only proven-list snapshot service; curated stable slice and sing-box outbound renderer. |
 | Home gate sync | `deploy/gate/protator-gate-sync.py`, `protator-gate*.service`, `protator-gate-sync.timer` | Isolated consumer on a systemd timer (`OnBootSec=30s`, `OnUnitActiveSec=2min`): polls the stable sing-box export, validates/renders a dedicated fail-closed sing-box config (restart only on change, rollback on failed restart), regenerates a separate subscription; main sing-box/Xray/subscription untouched. |
-| Loops/alerts | `internal/app/loops.go`, `alerts.go`, `beats.go` | Save/stats loops, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage`, `cert_expiry`), webhook delivery, heartbeats, exposure warnings. |
+| Loops/alerts | `internal/app/loops.go`, `smoke.go`, `alerts.go`, `beats.go` | Save/stats loops, periodic serving self-smoke, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage`, `cert_expiry`), webhook delivery, heartbeats, exposure warnings. |
 | Logging | `internal/app/logging.go`, `logfiles.go` | Noise filter, per-category rotating file sinks, stderr mirror. |
 | Browser | `proxy/browser.go` | Lazy Playwright fallback (`use_browser`, off by default). |
 | Config | `proxy/config.go`, `config_defaults.go` | TOML structs, load/validation, per-section defaults, `LoadTests`. |
@@ -195,11 +195,11 @@ flowchart TB
 - Failed candidates go to `candidates.lst` with source attribution; `PoolReprobeLoop` re-emits up to `pool_retry_batch` every `pool_retry_interval` with non-blocking backpressure. Re-probing is the lowest-priority consumer: it runs only while proven is between `proven_low_water` and `proven_high_water`, only below a quarter of `channel_size` (the top 75% is reserved for fresh candidates), and takes ~10% of measured check throughput.
 - SLO intake controller: `Collector.emit` checks `Bucket.ProvenCount()` with hysteresis (`proven_low_water`/`proven_high_water`), re-checking the latch while a site's candidate list is emitted. At/above high water plain candidates are archived to the candidate pool instead of being sent to the checker (`collector_intake_deferred_total`); encrypted candidates (`vless`, `trojan`, `ss`, `hy2`, `tuic`) keep flowing for the stable export/gate. Plain candidates are also archived once the shared checker channel holds 1/8 of `channel_size`, so a resumed cycle never blocks on a full channel. Intake resumes at/below low water.
 - `good_proxies.last` rotates atomically to its newest half at `storage.good_file_max_lines`; the startup seed reads only the newest `revalidate_seed_max` lines.
-- Failure kinds drive scheduling: 404/410 parks the source for `site_park_duration` immediately; captcha/blocked answers park for the same duration after `site_max_fails` consecutive failures; network errors back off exponentially from `site_cooldown` capped at `site_park_duration`; 429 honors `Retry-After`. The failure streak survives cooldown expiry and resets only on a successful fetch. At `site_exclude_after` consecutive failures the source is excluded for `site_exclude_duration` (skipped even on a forced wake, auto-revived on expiry, never removed from `sites.txt`; admin retry-now clears it). A cooling source on a forced wake still makes one cheap direct attempt, and 304/unchanged counts as healthy. Captcha/blocked classification applies only to HTML responses; text/plain/JSON/YAML subscriptions that merely contain words like "captcha" are not parked.
+- Failure kinds drive scheduling: 404/410 parks the source for `site_park_duration` immediately; captcha/blocked answers park for the same duration after `site_max_fails` consecutive failures; network errors back off exponentially from `site_cooldown` capped at `site_park_duration`; 429 honors `Retry-After`. The failure streak survives cooldown expiry and resets only on a successful fetch. At `site_exclude_after` consecutive failures the source is excluded for `site_exclude_duration` (skipped even on a forced wake, auto-revived on expiry, never removed from `sites.txt`; admin retry-now clears it). A cooling source on a forced wake still makes one cheap direct attempt, and 304/unchanged counts as healthy. A dead URL (404/410) is excluded after `site_not_found_exclude_after` consecutive failures rather than waiting for the generic threshold. Captcha/blocked classification applies only to HTML responses; text/plain/JSON/YAML subscriptions that merely contain words like "captcha" are not parked.
 - Changed sources poll at `cycle_sleep`; unchanged ones back off 2x/4x/8x capped at 6h; low-yield proven sources poll 4x rarer. A source with fresh candidates stays in the exploration band while a 2h trial runs (a zero-live burst of 200 candidates after 30m ends it early); a live pass recovers it immediately.
 - While the checker reports `probe_outage`, quality demotion is frozen; on recovery the outage span is added back to trial/live/window timestamps.
 - `data/sites.idx` holds validators, fingerprints, stats, `NextDue` and the extractor fingerprint (algorithm version + ordered `regexp.txt` lines), saved atomically each cycle via `writeFileAtomicTo` (`tmpPatternSiteStats`). On load, a missing or different extractor fingerprint clears ETag/Last-Modified and body/candidate fingerprints, resets the unchanged streak and makes sources due now while keeping quality/lifetime telemetry, forcing one full re-fetch and re-extract. Version-2 state files migrate on load: a legacy failure streak with no failure kind is reset (the old counter decayed on cooldown expiry and predates the park/exclude policy) while cooldown and next-due timestamps stay.
-- Sources that fetch but emit nothing are reported by the stats loop after `collector.site_zero_yield_cycles` fetches (`collector_zero_yield_sources`).
+- Sources that fetch but emit nothing are reported by the stats loop after `collector.site_zero_yield_cycles` fetches (`collector_zero_yield_sources`) and parked for `site_park_duration` after `site_zero_yield_park_cycles` fetches; low-yield sources are additionally capped to `low_yield_candidates_per_site` candidates per cycle.
 
 ## 6. Admin surface
 
@@ -246,6 +246,7 @@ protator -config config/config.toml -reload    # POST /api/config/reload
 | `statsLoop` | `internal/app/loops.go` | 1m | Queue stats line + rates (checks, passes, fresh vs re-probe); watchdogs: empty queue (2 min → wake collector), dial-failure ratio, 25% hourly shrink, zero-yield sources, revalidation doubt with flat drops, probe outage (15 min of checks with no pass; also freezes source-quality demotion via `SiteRegistry.SetProbeOutage`), certificate expiry (warning at 30 days / critical at expiry, one alert per level) |
 | `PoolReprobeLoop` | `proxy/poolloop.go` | `collector.pool_retry_interval` (3m) | Non-blocking re-probe of up to `pool_retry_batch` pool candidates, only inside the SLO band and the channel's bottom quarter |
 | `RevalidateLoop` | `proxy/revalidate.go` | `storage.revalidate_interval` (15m) | Hot-focused pass: pass budget goes to every hot entry first, then the oldest `revalidate_cold_per_pass` cold entries up to `revalidate_max_per_pass`; skips recently served |
+| `smokeLoop` | `internal/app/smoke.go` | `server.smoke_interval` (6h) | Two real requests through each local HTTP/HTTPS/SOCKS5 front (`server.smoke_url`, `"off"` disables) to keep serving-path metrics fresh |
 | stats recorder | `internal/app/adminapi.go` | 1m | 1440-sample history ring for graphs and WS state |
 | beat tracker | `internal/app/beats.go` | 5s | Records last progress timestamp per subsystem |
 | WS notifier | `internal/app/adminws.go` | 1s tick | Coalesced deltas, skipped without clients |
@@ -353,6 +354,8 @@ Defaults below are the shipped `config/config.toml` values. Keys commented out i
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
 | `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions across HTTP/HTTPS/SOCKS5 fronts (1-minute window); rejections counted in `front_rate_limited_total` |
+| `smoke_interval` | `6h` | Periodic self-smoke through the local HTTP/HTTPS/SOCKS5 fronts (2 requests each); 0 also uses the default |
+| `smoke_url` | `http://checkip.amazonaws.com/` | Target URL for the self-smoke; `"off"` disables the loop |
 | `POST /api/config/reload` | — | Hot-reload: applies SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, serve_countries allowlist without restart. Listener/TLS/ACME/auth/admin/logging/chain changes require restart. |
 
 ### `[socks5]`
@@ -405,6 +408,9 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 | `site_max_fails` | 3 | Consecutive fetch failures before captcha/blocked answers park and network failures start exponential backoff |
 | `site_park_duration` | 24h | Park duration for 404/410 immediately and captcha/blocked after `site_max_fails`; cap for exponential backoff |
 | `site_exclude_after` | 5 | Consecutive failed fetches before the source is excluded from scheduling |
+| `site_not_found_exclude_after` | 3 | Consecutive 404/410 failures before exclusion (short-circuits the generic threshold) |
+| `site_zero_yield_park_cycles` | 6 | Fetches with zero lifetime candidates before the source is parked for `site_park_duration` |
+| `low_yield_candidates_per_site` | 100 | Per-cycle candidate cap for sources in the low-yield band instead of `max_candidates_per_site` |
 | `site_exclude_duration` | 168h | Exclusion window (auto-revived on expiry; manual retry-now clears it) |
 | `proven_low_water` | 150 | SLO intake resumes plain candidates at/below this many proven proxies |
 | `proven_high_water` | 350 | SLO intake pauses plain candidates at/above this many proven proxies (encrypted candidates continue) |
@@ -436,7 +442,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 | `revalidate_fresh_servers` | 15m | Skip recently served |
 | `revalidate_max_per_pass` | 30000 | Revalidation pass budget |
 | `revalidate_cold_per_pass` | 256 | Cap on non-hot (cold queue) entries re-checked per periodic pass; hot entries are always refreshed first |
-| `demote_after_fails` | 2 | Consecutive failed revalidations before removal |
+| `demote_after_fails` | 3 | Consecutive failed revalidations before removal |
 | `revalidate_seed_rate` | 200/s | Startup seed pacing |
 | `revalidate_seed_max` | 5000 | Startup re-check cap |
 | `max_bytes` | 268435456 | Queue file byte budget |

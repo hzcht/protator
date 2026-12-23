@@ -112,3 +112,32 @@ func TestRecordCheckDurationBuckets(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordCheckPassDurationBuckets pins the pass-only duration buckets: the
+// slow tail must show how many successful checks it produced, not just total
+// attempts.
+func TestRecordCheckPassDurationBuckets(t *testing.T) {
+	cases := []struct {
+		d time.Duration
+		n *atomic.Int64
+	}{
+		{0, &Stats.CheckPassDurLE1},
+		{time.Second, &Stats.CheckPassDurLE1},
+		{time.Second + time.Millisecond, &Stats.CheckPassDurLE5},
+		{5 * time.Second, &Stats.CheckPassDurLE5},
+		{5*time.Second + time.Millisecond, &Stats.CheckPassDurLE15},
+		{15 * time.Second, &Stats.CheckPassDurLE15},
+		{15*time.Second + time.Millisecond, &Stats.CheckPassDurLE60},
+		{60 * time.Second, &Stats.CheckPassDurLE60},
+		{60*time.Second + time.Millisecond, &Stats.CheckPassDurLE230},
+		{230 * time.Second, &Stats.CheckPassDurLE230},
+		{230*time.Second + time.Millisecond, &Stats.CheckPassDurGT230},
+	}
+	for _, c := range cases {
+		before := c.n.Load()
+		recordCheckPassDuration(c.d)
+		if got := c.n.Load() - before; got != 1 {
+			t.Fatalf("pass duration %v landed in the wrong bucket (moved %d)", c.d, got)
+		}
+	}
+}

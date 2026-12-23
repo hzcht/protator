@@ -184,6 +184,14 @@ type ServerConfig struct {
 	// is the default: one client exhausting the pool is a real risk, but so is
 	// throttling a legitimate burst.
 	ClientRateLimitPerMin int `toml:"client_rate_limit_per_min"`
+	// SmokeInterval runs a tiny periodic self-check through the local HTTP,
+	// HTTPS and SOCKS5 fronts (default 6h) so the serving path is exercised
+	// and its metrics stay fresh on quiet deployments. 0 also uses the default;
+	// disable by setting smoke_url = "off".
+	SmokeInterval Duration `toml:"smoke_interval"`
+	// SmokeURL is the target URL requested through each front during the
+	// periodic smoke; "off" disables the smoke loop.
+	SmokeURL string `toml:"smoke_url"`
 }
 
 // Socks5Config controls the local SOCKS5 forward proxy.
@@ -302,6 +310,19 @@ type CollectorConfig struct {
 	SiteParkDuration    Duration `toml:"site_park_duration"`
 	SiteExcludeAfter    int      `toml:"site_exclude_after"`
 	SiteExcludeDuration Duration `toml:"site_exclude_duration"`
+	// SiteNotFoundExcludeAfter excludes a source after this many consecutive
+	// 404/410 failures (each already parked for SiteParkDuration), instead of
+	// waiting for the generic SiteExcludeAfter threshold across days. 0 keeps
+	// the generic threshold.
+	SiteNotFoundExcludeAfter int `toml:"site_not_found_exclude_after"`
+	// SiteZeroYieldParkCycles parks a source for SiteParkDuration once it has
+	// been fetched this many times and never emitted a single candidate
+	// (Total == 0). 0 disables the auto-park.
+	SiteZeroYieldParkCycles int `toml:"site_zero_yield_park_cycles"`
+	// LowYieldCandidatesPerSite caps candidates emitted per cycle from a
+	// source in the low-yield band (proven but with no recent live output),
+	// instead of spending the full max_candidates_per_site on it.
+	LowYieldCandidatesPerSite int `toml:"low_yield_candidates_per_site"`
 	// SLO intake controller: proven/hot count decides how much fresh intake is
 	// admitted. At/above ProvenHighWater bulk plain candidates are archived
 	// instead of sent to the checker (encrypted candidates continue for the

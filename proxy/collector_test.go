@@ -420,6 +420,26 @@ func TestEmitResumeAtLowWaterAdmitsPlainAgain(t *testing.T) {
 	}
 }
 
+// A low-yield source is capped to low_yield_candidates_per_site per cycle
+// instead of the global max_candidates_per_site.
+func TestEmitLowYieldCandidateCap(t *testing.T) {
+	const site = "http://low-yield.example/"
+	r := NewSiteRegistry(3, time.Minute)
+	r.recordFetchKind(site, true, 0, 0, true, "", 0, 0, "200 0 cands", "", 0)
+	cfg := &Config{}
+	cfg.Collector.MaxCandidatesPerSite = 10
+	cfg.Collector.LowYieldCandidatesPerSite = 2
+	c := &Collector{cfg: cfg, stats: r, seen: make(map[string]time.Time)}
+	out := make(chan Candidate, 10)
+	cands := make([]Candidate, 5)
+	for i := range cands {
+		cands[i] = Candidate{Host: "192.0.2.90", Port: 9000 + i, Schema: "http"}
+	}
+	if n := c.emit(context.Background(), site, cands, out); n != 2 {
+		t.Fatalf("low-yield emit = %d, want 2 (low-yield cap)", n)
+	}
+}
+
 // via-proxy attempts that failed on the proxy itself must not charge their
 // status class or Retry-After to the target source; target-side answers still
 // feed the aggregate classification.

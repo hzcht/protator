@@ -569,6 +569,22 @@ def install_config(rendered: bytes, old_bytes: bytes | None) -> None:
         raise
 
 
+def gate_config_is_active(raw: bytes | None) -> bool:
+    """Report whether a rendered gate config carries a live urltest group."""
+    if not raw:
+        return False
+    try:
+        cfg = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(cfg, dict):
+        return False
+    outbounds = cfg.get("outbounds")
+    if not isinstance(outbounds, list):
+        return False
+    return any(isinstance(ob, dict) and ob.get("tag") == AUTO_TAG for ob in outbounds)
+
+
 def sync(dry_run: bool) -> int:
     url = source_url()
     doc = fetch_stable(url)
@@ -581,13 +597,20 @@ def sync(dry_run: bool) -> int:
     rendered_sub = render_json(build_subscription(users))
 
     old_config = None
-    config_changed = True
     if GATE_CONFIG.is_file():
         try:
             old_config = GATE_CONFIG.read_bytes()
         except OSError:
             raise SyncError("cannot read existing gate config") from None
-        config_changed = old_config != rendered_config
+    # A transient empty stable slice (typically during a protator restart or
+    # right after it) must not wipe a working gate: hold the last active config
+    # until the export produces a fresh stable list again. Fail-closed still
+    # applies when there is no prior active config.
+    hold = (not outbounds) and gate_config_is_active(old_config)
+    if hold:
+        config_changed = False
+    else:
+        config_changed = old_config is None or old_config != rendered_config
 
     sub_changed = True
     if SUB_PATH.is_file():
@@ -612,7 +635,12 @@ def sync(dry_run: bool) -> int:
     if not dry_run and sub_changed:
         atomic_write(SUB_PATH, rendered_sub, 0o644)
 
-    state = "fail-closed" if not outbounds else "active"
+    if hold:
+        state = "hold"
+    elif outbounds:
+        state = "active"
+    else:
+        state = "fail-closed"
     print(
         f"gate-sync: stable={len(outbounds)} profiles={len(users)} state={state} "
         f"config={'changed' if config_changed else 'unchanged'} "

@@ -134,7 +134,12 @@ type SiteRegistry struct {
 	park         time.Duration
 	excludeAfter int
 	excludeDur   time.Duration
-	baseInterval time.Duration
+	// Source hygiene (set from collector config; 0 = legacy behaviour):
+	// notFoundExcludeAfter short-circuits 404/410 exclusion, zeroParkCycles
+	// parks sources that never emitted after N fetches.
+	notFoundExcludeAfter int
+	zeroParkCycles       int
+	baseInterval         time.Duration
 	// clock is overridable in tests; production always uses time.Now.
 	clock func() time.Time
 	// Probe-outage freeze (see SetProbeOutage).
@@ -204,6 +209,19 @@ func (r *SiteRegistry) SetFailurePolicy(park, excludeDur time.Duration, excludeA
 	}
 	if excludeAfter > 0 {
 		r.excludeAfter = excludeAfter
+	}
+}
+
+// SetSourceHygiene installs the source-hygiene thresholds from collector
+// config. Non-positive values keep the current setting (0 = legacy fallback).
+func (r *SiteRegistry) SetSourceHygiene(notFoundExcludeAfter, zeroParkCycles int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if notFoundExcludeAfter > 0 {
+		r.notFoundExcludeAfter = notFoundExcludeAfter
+	}
+	if zeroParkCycles > 0 {
+		r.zeroParkCycles = zeroParkCycles
 	}
 }
 
@@ -444,6 +462,13 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 			s.Unchanged++
 		}
 		s.NextDue = now.Add(r.pollIntervalLocked(s, now))
+		// A source that has never emitted a single candidate after
+		// zeroParkCycles fetches is dead weight; park it for the normal park
+		// duration instead of polling it forever (it still counts in the
+		// zero-yield visibility gauge because CoolUntil stays zero).
+		if r.zeroParkCycles > 0 && s.Total == 0 && s.Cycles >= int64(r.zeroParkCycles) {
+			s.NextDue = now.Add(r.park)
+		}
 		return false
 	}
 	s.OK = false
@@ -455,8 +480,14 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 
 	// Repeated failures quarantine the source for a long window. The streak
 	// survives cooldown/park expiry; only a successful fetch clears it. It is
-	// scheduled, never deleted from sites.txt.
-	if r.excludeAfter > 0 && s.Fails >= r.excludeAfter {
+	// scheduled, never deleted from sites.txt. A dead URL (404/410) is already
+	// parked 24h per failure, so waiting for the generic threshold takes days;
+	// notFoundExcludeAfter short-circuits that when configured.
+	excludeAt := r.excludeAfter
+	if kind == failKindNotFound && r.notFoundExcludeAfter > 0 {
+		excludeAt = r.notFoundExcludeAfter
+	}
+	if excludeAt > 0 && s.Fails >= excludeAt {
 		wasCooling := s.Cooling(now)
 		until := now.Add(r.excludeDur)
 		s.ExcludedUntil = until
@@ -655,6 +686,26 @@ func (r *SiteRegistry) SelectDue(due []string, limit, explorePercent int) []stri
 		out = append(out, u)
 	}
 	return out
+}
+
+// CandidateCap returns the effective per-cycle candidate cap for a source:
+// base (0 = unlimited) for productive/exploration sources, but lowYieldCap
+// for a source in the low-yield band (proven with no recent live output) so
+// dead lists do not keep feeding thousands of candidates into the checker.
+func (r *SiteRegistry) CandidateCap(url string, base, lowYieldCap int) int {
+	if lowYieldCap <= 0 {
+		return base
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.stats[url]
+	if s == nil || s.Cycles == 0 || r.scoreBandLocked(s, r.now()) != bandLowYield {
+		return base
+	}
+	if base <= 0 || lowYieldCap < base {
+		return lowYieldCap
+	}
+	return base
 }
 
 // Prune drops stats for sources no longer present in sites.txt, keeping the

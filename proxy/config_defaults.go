@@ -200,6 +200,12 @@ func (c *Config) fillServerDefaults() error {
 	if c.Server.ClientRateLimitPerMin < 0 {
 		c.Server.ClientRateLimitPerMin = 0
 	}
+	if c.Server.SmokeInterval.Duration <= 0 {
+		c.Server.SmokeInterval = Duration{6 * time.Hour}
+	}
+	if strings.TrimSpace(c.Server.SmokeURL) == "" {
+		c.Server.SmokeURL = "http://checkip.amazonaws.com/"
+	}
 	// Geo allowlist: normalize codes to trimmed upper-case ISO alpha-2.
 	if len(c.Server.ServeCountries) > 0 {
 		norm := make([]string, 0, len(c.Server.ServeCountries))
@@ -362,6 +368,15 @@ func (c *Config) fillCollectorDefaults() {
 	if c.Collector.SiteExcludeDuration.Duration <= 0 {
 		c.Collector.SiteExcludeDuration = Duration{7 * 24 * time.Hour}
 	}
+	if c.Collector.SiteNotFoundExcludeAfter <= 0 {
+		c.Collector.SiteNotFoundExcludeAfter = 3
+	}
+	if c.Collector.SiteZeroYieldParkCycles <= 0 {
+		c.Collector.SiteZeroYieldParkCycles = 6
+	}
+	if c.Collector.LowYieldCandidatesPerSite <= 0 {
+		c.Collector.LowYieldCandidatesPerSite = 100
+	}
 	if c.Collector.ProvenLowWater <= 0 {
 		c.Collector.ProvenLowWater = 150
 	}
@@ -411,9 +426,12 @@ func (c *Config) fillStorageDefaults() {
 		c.Storage.RevalidateSeedMax = 5000
 	}
 	// Explicit 0/1 keeps the strict "drop on first failure" behaviour some
-	// operators want; only an unset key picks the two-strike default.
+	// operators want; only an unset key picks the three-strike default. Two
+	// strikes turned out to drop ~20% of the checked pool per pass on flaky
+	// nights; three keeps the same protection against truly dead entries
+	// without churning healthy ones.
 	if c.Storage.DemoteAfterFails == 0 {
-		c.Storage.DemoteAfterFails = 2
+		c.Storage.DemoteAfterFails = 3
 	}
 	if c.Storage.QueueFile == "" {
 		c.Storage.QueueFile = "data/proxy.lst"

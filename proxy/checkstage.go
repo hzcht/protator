@@ -132,3 +132,23 @@ func recordCheckDuration(d time.Duration) {
 		Stats.CheckDurGT230.Add(1)
 	}
 }
+
+// recordCheckPassDuration files the same duration buckets restricted to
+// passing checks, so budget/timeout tuning can see whether the slow tail
+// produces any passes.
+func recordCheckPassDuration(d time.Duration) {
+	switch {
+	case d <= time.Second:
+		Stats.CheckPassDurLE1.Add(1)
+	case d <= 5*time.Second:
+		Stats.CheckPassDurLE5.Add(1)
+	case d <= 15*time.Second:
+		Stats.CheckPassDurLE15.Add(1)
+	case d <= 60*time.Second:
+		Stats.CheckPassDurLE60.Add(1)
+	case d <= 230*time.Second:
+		Stats.CheckPassDurLE230.Add(1)
+	default:
+		Stats.CheckPassDurGT230.Add(1)
+	}
+}

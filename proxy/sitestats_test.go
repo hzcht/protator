@@ -462,6 +462,95 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	}
 }
 
+// A dead URL (404/410) is already parked 24h per failure; the hygiene
+// threshold excludes it after 3 failures instead of waiting for the generic
+// 5 (which took 5 days with daily parks).
+func TestSiteRegistryNotFoundShortExclude(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	r := NewSiteRegistry(3, 30*time.Minute)
+	r.clock = func() time.Time { return now }
+	r.SetBaseInterval(25 * time.Minute)
+	r.SetFailurePolicy(24*time.Hour, 7*24*time.Hour, 5)
+	r.SetSourceHygiene(3, 0)
+	const url = "http://dead404.example/"
+	for i := 1; i <= 3; i++ {
+		r.recordFetchKind(url, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+		if i < 3 {
+			if r.Excluded(url) {
+				t.Fatalf("404 excluded too early at streak %d", i)
+			}
+			s := r.Site(url)
+			now = s.CoolUntil.Add(time.Second)
+			r.Failed(url)
+		}
+	}
+	if !r.Excluded(url) {
+		t.Fatal("404 must be excluded at the configured not_found threshold (3)")
+	}
+	if s := r.Site(url); !s.ExcludedUntil.Equal(now.Add(7 * 24 * time.Hour)) {
+		t.Fatalf("ExcludedUntil = %v, want +7d", s.ExcludedUntil)
+	}
+}
+
+// A source that never emitted any candidate after N fetches is parked for the
+// normal park duration; a source that has emitted stays on the normal poll.
+func TestSiteRegistryZeroYieldPark(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	r := NewSiteRegistry(3, 30*time.Minute)
+	r.clock = func() time.Time { return now }
+	r.SetBaseInterval(25 * time.Minute)
+	r.SetFailurePolicy(24*time.Hour, 7*24*time.Hour, 5)
+	r.SetSourceHygiene(0, 3)
+	const zero = "http://zero.example/"
+	for i := 1; i <= 3; i++ {
+		r.recordFetchKind(zero, true, 0, 0, true, "", 0, 0, "200 0 cands", "", 0)
+		s := r.Site(zero)
+		if i < 3 {
+			if !s.NextDue.Equal(now.Add(100 * time.Minute)) {
+				t.Fatalf("before park NextDue = %v, want +100m (low-yield poll)", s.NextDue.Sub(now))
+			}
+			continue
+		}
+		if !s.NextDue.Equal(now.Add(24 * time.Hour)) {
+			t.Fatalf("zero-yield park NextDue = %v, want +24h", s.NextDue.Sub(now))
+		}
+	}
+	// Once a source has emitted, the zero-yield park no longer applies.
+	r.recordFetchKind(zero, true, 1, 1, true, "h", 1, 1, "200 1 cand", "", 0)
+	if s := r.Site(zero); s.NextDue.Sub(now) >= 24*time.Hour {
+		t.Fatalf("productive source stayed zero-yield parked: NextDue=+%s", s.NextDue.Sub(now))
+	}
+}
+
+// Low-yield sources get a tighter per-cycle candidate cap; productive and
+// unknown sources keep the base cap.
+func TestSiteRegistryCandidateCap(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	r := NewSiteRegistry(3, 30*time.Minute)
+	r.clock = func() time.Time { return now }
+	r.SetBaseInterval(25 * time.Minute)
+	if got := r.CandidateCap("http://unknown.example/", 1000, 100); got != 1000 {
+		t.Fatalf("unknown CandidateCap = %d, want base 1000", got)
+	}
+	const low = "http://low.example/"
+	r.recordFetchKind(low, true, 0, 0, true, "", 0, 0, "200", "", 0)
+	if got := r.CandidateCap(low, 1000, 100); got != 100 {
+		t.Fatalf("low-yield CandidateCap = %d, want 100", got)
+	}
+	if got := r.CandidateCap(low, 0, 100); got != 100 {
+		t.Fatalf("low-yield CandidateCap with unlimited base = %d, want 100", got)
+	}
+	if got := r.CandidateCap(low, 1000, 0); got != 1000 {
+		t.Fatalf("disabled low-yield cap CandidateCap = %d, want base 1000", got)
+	}
+	const prod = "http://prod.example/"
+	r.recordFetchKind(prod, true, 5, 5, true, "h", 1, 5, "200", "", 0)
+	r.SetAlive(map[string]int{prod: 2})
+	if got := r.CandidateCap(prod, 1000, 100); got != 1000 {
+		t.Fatalf("productive CandidateCap = %d, want base 1000", got)
+	}
+}
+
 func TestSiteRegistrySelectDueExplorationQuota(t *testing.T) {
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	r := NewSiteRegistry(3, time.Minute)

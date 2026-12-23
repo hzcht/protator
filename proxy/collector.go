@@ -90,6 +90,7 @@ func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 	}
 	c.stats.SetBaseInterval(cfg.Collector.CycleSleep.Duration)
 	c.stats.SetFailurePolicy(cfg.Collector.SiteParkDuration.Duration, cfg.Collector.SiteExcludeDuration.Duration, cfg.Collector.SiteExcludeAfter)
+	c.stats.SetSourceHygiene(cfg.Collector.SiteNotFoundExcludeAfter, cfg.Collector.SiteZeroYieldParkCycles)
 	c.stats.SetExtractorFingerprint(ext.fingerprint())
 	if jar, err := cookiejar.New(nil); err == nil {
 		c.jar = jar
@@ -605,7 +606,11 @@ func (c *Collector) intakeIsSaturated() bool {
 }
 
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
-	if n := c.cfg.Collector.MaxCandidatesPerSite; n > 0 && len(cands) > n {
+	n := c.cfg.Collector.MaxCandidatesPerSite
+	if c.stats != nil {
+		n = c.stats.CandidateCap(site, n, c.cfg.Collector.LowYieldCandidatesPerSite)
+	}
+	if n > 0 && len(cands) > n {
 		// Uniform stride instead of a plain head-slice: huge generated lists
 		// are often grouped by region/protocol, and a head-slice would re-test
 		// the same cluster on every cycle while the tail stays cold forever.

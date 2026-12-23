@@ -9,7 +9,7 @@ import (
 // single hand-maintained version number: `git tag vX.Y.Z` is checked against
 // this const in CI (`release` job in .github/workflows/ci.yml), and the bump
 // lands in the same commit as the CHANGELOG release cut.
-const protatorVersion = "0.2.0"
+const protatorVersion = "0.3.0"
 
 // buildID is the VCS identity Go embeds when building from a git checkout.
 // It is why two binaries with the same protatorVersion are still tellable

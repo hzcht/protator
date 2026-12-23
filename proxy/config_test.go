@@ -97,6 +97,44 @@ func TestAlertsDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+// Source hygiene and queue-retention defaults from fillDefaults.
+func TestSourceHygieneAndDemoteDefaults(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c.Collector.SiteNotFoundExcludeAfter != 3 {
+		t.Errorf("SiteNotFoundExcludeAfter = %d, want 3", c.Collector.SiteNotFoundExcludeAfter)
+	}
+	if c.Collector.SiteZeroYieldParkCycles != 6 {
+		t.Errorf("SiteZeroYieldParkCycles = %d, want 6", c.Collector.SiteZeroYieldParkCycles)
+	}
+	if c.Collector.LowYieldCandidatesPerSite != 100 {
+		t.Errorf("LowYieldCandidatesPerSite = %d, want 100", c.Collector.LowYieldCandidatesPerSite)
+	}
+	if c.Storage.DemoteAfterFails != 3 {
+		t.Errorf("DemoteAfterFails = %d, want 3", c.Storage.DemoteAfterFails)
+	}
+
+	// Explicit values survive.
+	c2 := Config{
+		Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}},
+		Collector: CollectorConfig{
+			SiteNotFoundExcludeAfter:  2,
+			SiteZeroYieldParkCycles:   9,
+			LowYieldCandidatesPerSite: 40,
+		},
+		Storage: StorageConfig{DemoteAfterFails: 2},
+	}
+	if err := c2.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c2.Collector.SiteNotFoundExcludeAfter != 2 || c2.Collector.SiteZeroYieldParkCycles != 9 ||
+		c2.Collector.LowYieldCandidatesPerSite != 40 || c2.Storage.DemoteAfterFails != 2 {
+		t.Fatalf("explicit values overwritten: %+v %+v", c2.Collector, c2.Storage)
+	}
+}
+
 // ACME is opt-in: disabled requires nothing; enabled requires email and is
 // mutually exclusive with static TLS cert files. Defaults fill acme_dir and
 // acme_ca_server when enabled.

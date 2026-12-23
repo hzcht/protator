@@ -278,6 +278,12 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	a.cfg.Collector.SiteParkDuration = newCfg.Collector.SiteParkDuration
 	a.cfg.Collector.SiteExcludeDuration = newCfg.Collector.SiteExcludeDuration
 	a.cfg.Collector.SiteExcludeAfter = newCfg.Collector.SiteExcludeAfter
+	a.cfg.Collector.SiteNotFoundExcludeAfter = newCfg.Collector.SiteNotFoundExcludeAfter
+	a.cfg.Collector.SiteZeroYieldParkCycles = newCfg.Collector.SiteZeroYieldParkCycles
+	a.cfg.Collector.LowYieldCandidatesPerSite = newCfg.Collector.LowYieldCandidatesPerSite
+	if a.collector != nil {
+		a.collector.Stats().SetSourceHygiene(newCfg.Collector.SiteNotFoundExcludeAfter, newCfg.Collector.SiteZeroYieldParkCycles)
+	}
 	a.cfg.Checker.Budget = newCfg.Checker.Budget
 	a.cfg.Alerts.WebhookURL = newCfg.Alerts.WebhookURL
 	a.cfg.Alerts.WebhookCooldown = newCfg.Alerts.WebhookCooldown
@@ -318,6 +324,15 @@ func hotReloadDiff(old, new *proxy.Config) []string {
 	}
 	if old.Collector.SiteExcludeAfter != new.Collector.SiteExcludeAfter {
 		out = append(out, "collector.site_exclude_after")
+	}
+	if old.Collector.SiteNotFoundExcludeAfter != new.Collector.SiteNotFoundExcludeAfter {
+		out = append(out, "collector.site_not_found_exclude_after")
+	}
+	if old.Collector.SiteZeroYieldParkCycles != new.Collector.SiteZeroYieldParkCycles {
+		out = append(out, "collector.site_zero_yield_park_cycles")
+	}
+	if old.Collector.LowYieldCandidatesPerSite != new.Collector.LowYieldCandidatesPerSite {
+		out = append(out, "collector.low_yield_candidates_per_site")
 	}
 	if old.Checker.Budget != new.Checker.Budget {
 		out = append(out, "checker.check_budget")
@@ -378,6 +393,12 @@ func restartRequiredDiff(old, new *proxy.Config) []string {
 	}
 	if old.Logging.Format != new.Logging.Format {
 		out = append(out, "logging.format")
+	}
+	if old.Server.SmokeInterval != new.Server.SmokeInterval {
+		out = append(out, "server.smoke_interval")
+	}
+	if old.Server.SmokeURL != new.Server.SmokeURL {
+		out = append(out, "server.smoke_url")
 	}
 	return out
 }

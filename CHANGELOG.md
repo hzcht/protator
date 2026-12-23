@@ -7,8 +7,23 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
+- **Source hygiene.** `collector.site_not_found_exclude_after` (3) excludes
+  repeated 404/410 sources after 3 failures instead of waiting for the generic
+  threshold; `collector.site_zero_yield_park_cycles` (6) parks sources that
+  have never emitted a single candidate for `site_park_duration`;
+  `collector.low_yield_candidates_per_site` (100) caps per-cycle candidates
+  from low-yield sources so dead lists stop feeding thousands of checks.
+- **Serving self-smoke.** `server.smoke_interval` (6h) sends two requests
+  through each local HTTP/HTTPS/SOCKS5 front using `server.smoke_url` (default
+  `http://checkip.amazonaws.com/`, `"off"` disables), keeping serving-path
+  metrics fresh on quiet deployments.
+- **Pass-duration metrics.** `check_pass_duration_*` counters split successful
+  checks into the same duration buckets as all checks, so `check_budget`/stage
+  timeout tuning can distinguish slow passes from slow failures.
 - **ACME / Let's Encrypt.** `server.acme_enabled` obtains and renews HTTPS
   certificates via TLS-ALPN-01 challenge (served on the HTTPS front). Requires
   `server.acme_email`; mutually exclusive with static `tls_cert_file`/`tls_key_file`.
@@ -56,6 +71,12 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   connection to the selected pool proxy through a fixed http/https/socks5
   upstream (`client -> protator -> chain_proxy -> pool proxy -> target`).
 
+### Changed
+
+- **Revalidation demote default.** `storage.demote_after_fails` defaults to 3
+  instead of 2; two strikes dropped ~20% of the checked pool per pass on
+  flaky nights.
+
 ### Fixed
 
 - **False captcha classification.** Captcha/blocked detection now runs only on
@@ -64,6 +85,10 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **False `save_stale` health beat.** The save loop refreshes the save beat on
   clean ticks too, so a quiet queue between collector cycles is no longer
   reported as a stuck saver; a failing dirty save still turns stale.
+- **Gate-sync holds the last active config.** When the stable export is
+  transiently empty (protator restart), gate-sync keeps the last active gate
+  config and reports `state=hold` instead of switching to fail-closed;
+  fail-closed still applies when there is no prior active config.
 
 ## [0.2.0] - 2026-12-21
 

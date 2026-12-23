@@ -243,7 +243,11 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	// Measurement only: the named results let one defer see every exit path,
 	// so no future branch can quietly fall out of the cost histogram.
 	defer func() {
-		recordCheckDuration(time.Since(start))
+		d := time.Since(start)
+		recordCheckDuration(d)
+		if err == nil {
+			recordCheckPassDuration(d)
+		}
 		recordCheckFail(err)
 		if cand.reprobe {
 			Stats.ReprobeChecks.Add(1)
