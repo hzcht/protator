@@ -332,8 +332,8 @@ site_exclude_duration = "168h"
 site_not_found_exclude_after = 3
 # A source fetched at least site_zero_yield_park_cycles times that has never
 # emitted a single candidate is parked for site_park_duration instead of
-# polling forever (0 = disabled). Zero-yield visibility reporting still counts
-# it because parking does not arm a failure cooldown.
+# polling forever (0 = disabled). Parked sources are not counted by the
+# zero-yield visibility probe until they become due again.
 site_zero_yield_park_cycles = 6
 # Per-cycle candidate cap for sources in the low-yield band (proven with no
 # recent live output): applies instead of the global max_candidates_per_site
@@ -342,17 +342,21 @@ low_yield_candidates_per_site = 100
 # SLO intake controller: at/above proven_high_water fresh plain candidates are
 # archived to the candidate pool instead of being sent to the checker
 # (encrypted candidates keep flowing for the stable export/gate); intake
-# resumes at/below proven_low_water. The latch is re-checked while a site's
-# candidate list is emitted, and plain candidates are also archived once the
-# shared checker channel holds 1/8 of channel_size, so a resumed cycle never
-# blocks on a full channel or floods the checker. This keeps checking spend
-# tied to the serving tier instead of collecting for its own sake.
-proven_low_water = 150
+# resumes at/below proven_low_water. While the latch is paused and proven is
+# below high water, plain_intake_trickle_percent of plain candidates still slip
+# through so a long pause between low and high water does not starve the
+# serving tier. The latch is re-checked while a site's candidate list is
+# emitted, and plain candidates are also archived once the shared checker
+# channel holds 1/8 of channel_size, so a resumed cycle never blocks on a full
+# channel or floods the checker.
+proven_low_water = 220
 proven_high_water = 350
+plain_intake_trickle_percent = 15
 # A source fetched at least this many times that has emitted zero candidates
-# (and is not cooling) is reported by the one-minute stats loop and counted in
-# collector_zero_yield_sources. Scoring keeps such a source behind productive
-# ones already; after site_zero_yield_park_cycles it is also parked.
+# and is due now (not cooling, not parked) is reported by the one-minute stats
+# loop and counted in collector_zero_yield_sources. Scoring keeps such a source
+# behind productive ones already; after site_zero_yield_park_cycles it is also
+# parked.
 site_zero_yield_cycles = 3
 # Cap on the persisted candidate pool. The checker churns a few candidates per
 # second, so a pool much larger than this is dead weight: once full, the oldest

@@ -877,10 +877,12 @@ func (r *SiteRegistry) Snapshot() []SiteStat {
 	return out
 }
 
-// ZeroYield reports sources that have been fetched at least minCycles times,
-// have never emitted a candidate (Total == 0), and are not in cooldown. It
-// returns the count and up to sampleLimit URLs (sorted, so a log line is
-// stable between minutes).
+// ZeroYield reports sources that are due now, have been fetched at least
+// minCycles times, have never emitted a candidate (Total == 0), and are not
+// in cooldown. Sources parked by the zero-yield policy (NextDue in the future)
+// are excluded: they are not burning a fetch slot right now. It returns the
+// count and up to sampleLimit URLs (sorted, so a log line is stable between
+// minutes).
 //
 // This is a visibility probe, not a policy: scoreLocked already puts a
 // productive source ahead of these, Order already rotates the unproven, and
@@ -895,6 +897,9 @@ func (r *SiteRegistry) ZeroYield(minCycles, sampleLimit int) (count int, sample 
 	defer r.mu.Unlock()
 	for _, s := range r.stats {
 		if s.untracked || s.Cycles < int64(minCycles) || s.Total != 0 || s.Cooling(now) {
+			continue
+		}
+		if !s.NextDue.IsZero() && now.Before(s.NextDue) {
 			continue
 		}
 		count++

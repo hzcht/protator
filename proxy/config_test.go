@@ -67,6 +67,27 @@ func TestDefaultFrontListenersLoopback(t *testing.T) {
 	}
 }
 
+// SLO intake defaults: low water at 220 and a 15% trickle while paused.
+func TestSLOIntakeDefaults(t *testing.T) {
+	c := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults: %v", err)
+	}
+	if c.Collector.ProvenLowWater != 220 || c.Collector.ProvenHighWater != 350 {
+		t.Fatalf("water marks = %d/%d, want 220/350", c.Collector.ProvenLowWater, c.Collector.ProvenHighWater)
+	}
+	if c.Collector.PlainIntakeTricklePercent != 15 {
+		t.Fatalf("PlainIntakeTricklePercent = %d, want 15", c.Collector.PlainIntakeTricklePercent)
+	}
+	c.Collector.PlainIntakeTricklePercent = 150
+	if err := c.fillDefaults(); err != nil {
+		t.Fatalf("fillDefaults clamp: %v", err)
+	}
+	if c.Collector.PlainIntakeTricklePercent != 100 {
+		t.Fatalf("clamped trickle = %d, want 100", c.Collector.PlainIntakeTricklePercent)
+	}
+}
+
 // The webhook is opt-in, but its knobs must be usable as soon as a URL is
 // set. A bad URL fails loudly (and without echoing the token it may carry).
 func TestAlertsDefaultsAndValidation(t *testing.T) {

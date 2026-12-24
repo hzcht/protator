@@ -274,6 +274,7 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	// Apply hot-reloadable fields into the live config (same pointer, new values).
 	a.cfg.Collector.ProvenLowWater = newCfg.Collector.ProvenLowWater
 	a.cfg.Collector.ProvenHighWater = newCfg.Collector.ProvenHighWater
+	a.cfg.Collector.PlainIntakeTricklePercent = newCfg.Collector.PlainIntakeTricklePercent
 	a.cfg.Collector.SourceExplorePercent = newCfg.Collector.SourceExplorePercent
 	a.cfg.Collector.SiteParkDuration = newCfg.Collector.SiteParkDuration
 	a.cfg.Collector.SiteExcludeDuration = newCfg.Collector.SiteExcludeDuration
@@ -312,6 +313,9 @@ func hotReloadDiff(old, new *proxy.Config) []string {
 	}
 	if old.Collector.ProvenHighWater != new.Collector.ProvenHighWater {
 		out = append(out, "collector.proven_high_water")
+	}
+	if old.Collector.PlainIntakeTricklePercent != new.Collector.PlainIntakeTricklePercent {
+		out = append(out, "collector.plain_intake_trickle_percent")
 	}
 	if old.Collector.SourceExplorePercent != new.Collector.SourceExplorePercent {
 		out = append(out, "collector.source_explore_percent")

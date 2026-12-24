@@ -8,8 +8,10 @@ import (
 // protocolClientIdle is how long a QUIC client stays alive after its last
 // stream closes. Hysteria2/TUIC multiplex many TCP streams over one QUIC
 // session; creating a client per stream throws that away and pays a full
-// handshake for every request.
-const protocolClientIdle = 30 * time.Second
+// handshake for every request. 20 minutes covers the 15m revalidation cadence
+// so hot entries reuse their QUIC session instead of re-handshaking every pass;
+// clients still close on error invalidation and on shutdown.
+const protocolClientIdle = 20 * time.Minute
 
 type protocolClientEntry[T any] struct {
 	value T

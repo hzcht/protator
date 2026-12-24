@@ -378,13 +378,19 @@ func (c *Config) fillCollectorDefaults() {
 		c.Collector.LowYieldCandidatesPerSite = 100
 	}
 	if c.Collector.ProvenLowWater <= 0 {
-		c.Collector.ProvenLowWater = 150
+		c.Collector.ProvenLowWater = 220
 	}
 	if c.Collector.ProvenHighWater <= 0 {
 		c.Collector.ProvenHighWater = 350
 	}
 	if c.Collector.ProvenLowWater >= c.Collector.ProvenHighWater {
 		c.Collector.ProvenLowWater = c.Collector.ProvenHighWater / 2
+	}
+	if c.Collector.PlainIntakeTricklePercent <= 0 {
+		c.Collector.PlainIntakeTricklePercent = 15
+	}
+	if c.Collector.PlainIntakeTricklePercent > 100 {
+		c.Collector.PlainIntakeTricklePercent = 100
 	}
 	if c.Collector.SourceExplorePercent <= 0 {
 		c.Collector.SourceExplorePercent = 15

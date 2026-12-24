@@ -34,8 +34,12 @@ type Collector struct {
 	// threshold.
 	intakeMu        sync.Mutex
 	intakeSaturated bool
-	seen            map[string]time.Time
-	seenMu          sync.Mutex
+	// plainSeq counts plain candidates seen while the latch is paused; the
+	// deterministic mod-100 sequence decides which ones slip through as the
+	// trickle share (atomic: emit runs on concurrent site goroutines).
+	plainSeq int64
+	seen     map[string]time.Time
+	seenMu   sync.Mutex
 	// seenSwept is when the last expiry sweep of seen ran, so the sweep is
 	// amortized over time instead of running on every candidate once the map
 	// is over its cap (see seenRecently).
@@ -580,9 +584,11 @@ func (c *Collector) viaProxyPool(limit int) []*Proxy {
 
 // intakeIsSaturated reports whether the SLO intake controller is in its
 // saturated state: at ProvenHighWater it latches on, at ProvenLowWater it
-// latches off. While saturated, emit archives plain candidates instead of
-// spending checker budget on them; encrypted protocols pass through because
-// they feed the stable slice and the home gate.
+// latches off. While saturated, emit archives most plain candidates instead
+// of spending checker budget on them; encrypted protocols pass through
+// because they feed the stable slice and the home gate, and a small trickle
+// of plain candidates keeps flowing while proven is below high water so a
+// long pause between low and high water does not starve the serving tier.
 func (c *Collector) intakeIsSaturated() bool {
 	high := c.cfg.Collector.ProvenHighWater
 	if c.bucket == nil || high <= 0 {
@@ -597,12 +603,49 @@ func (c *Collector) intakeIsSaturated() bool {
 	defer c.intakeMu.Unlock()
 	if !c.intakeSaturated && proven >= high {
 		c.intakeSaturated = true
-		log.Printf("collector: proven=%d >= high water %d: pausing plain intake (encrypted candidates continue)", proven, high)
+		log.Printf("collector: proven=%d >= high water %d: pausing bulk plain intake (trickle %d%% + encrypted continue)",
+			proven, high, c.plainTricklePercent())
 	} else if c.intakeSaturated && proven <= low {
 		c.intakeSaturated = false
 		log.Printf("collector: proven=%d <= low water %d: resuming plain intake", proven, low)
 	}
 	return c.intakeSaturated
+}
+
+func (c *Collector) plainTricklePercent() int {
+	pct := c.cfg.Collector.PlainIntakeTricklePercent
+	if pct < 0 {
+		return 0
+	}
+	if pct > 100 {
+		return 100
+	}
+	return pct
+}
+
+// intakeTrickleAllowed reports whether the paused latch may still admit its
+// trickle: only while proven is below high water. At/above high water the
+// pause is total for plain candidates so the proven tier drains toward target.
+func (c *Collector) intakeTrickleAllowed() bool {
+	high := c.cfg.Collector.ProvenHighWater
+	if c.bucket == nil || high <= 0 {
+		return false
+	}
+	return c.bucket.ProvenCount() < high
+}
+
+// plainTrickleAdmits decides one paused plain candidate deterministically:
+// every 100 consecutive candidates admit exactly percent of them.
+func (c *Collector) plainTrickleAdmits() bool {
+	pct := c.plainTricklePercent()
+	if pct <= 0 {
+		return false
+	}
+	if pct >= 100 {
+		return true
+	}
+	n := atomic.AddInt64(&c.plainSeq, 1) - 1
+	return int(n%100) < pct
 }
 
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
@@ -629,6 +672,7 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 	// four. The hint is advisory only — Check falls back to the rest.
 	prefer := schemaFromURL(site)
 	paused := c.intakeIsSaturated()
+	trickleOK := paused && c.intakeTrickleAllowed()
 	// Plain candidates stop blocking once the shared channel holds more than
 	// its plain share (1/8 of the capacity): at checker speed a 10k backlog is
 	// half an hour of stale SLO decisions, and a cycle that resumes at low
@@ -657,8 +701,9 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 			// must not keep admitting plain candidates past it.
 			if i%plainRecheckBatch == 0 {
 				paused = c.intakeIsSaturated()
+				trickleOK = paused && c.intakeTrickleAllowed()
 			}
-			if paused {
+			if paused && (!trickleOK || !c.plainTrickleAdmits()) {
 				// Keep the IP in the persisted archive instead of discarding
 				// it; mark it seen so the same cycle does not archive
 				// duplicates.

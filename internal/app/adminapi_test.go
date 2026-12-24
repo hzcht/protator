@@ -260,6 +260,7 @@ proxy_auth = ["user:pass"]
 proven_low_water = 200
 proven_high_water = 400
 source_explore_percent = 25
+plain_intake_trickle_percent = 25
 site_park_duration = "12h"
 site_exclude_duration = "240h"
 site_exclude_after = 3
@@ -317,6 +318,9 @@ stable_size = 15
 	}
 	if a.cfg.Collector.SourceExplorePercent != 25 {
 		t.Errorf("SourceExplorePercent = %d, want 25", a.cfg.Collector.SourceExplorePercent)
+	}
+	if a.cfg.Collector.PlainIntakeTricklePercent != 25 {
+		t.Errorf("PlainIntakeTricklePercent = %d, want 25", a.cfg.Collector.PlainIntakeTricklePercent)
 	}
 	if a.cfg.Checker.Budget.Duration != 5000*time.Second {
 		t.Errorf("Checker.Budget = %v, want 5000s", a.cfg.Checker.Budget.Duration)

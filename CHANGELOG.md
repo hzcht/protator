@@ -7,6 +7,27 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Periodic load smoke.** `deploy/protator-load-smoke.timer` runs
+  `deploy/load-smoke.sh` every 12h (a light `servertest/stress.sh` pass, 200
+  requests per front) and appends one PASS/FAIL summary line per front to
+  `data/load-smoke.log`.
+
+### Changed
+
+- **SLO intake trickle and low water.** `collector.proven_low_water` default
+  is 220 (was 150) and `collector.plain_intake_trickle_percent` (15) admits a
+  deterministic share of plain candidates while the latch is paused below high
+  water, so long pauses between low and high water no longer starve the serving
+  tier; at/above high water plain intake stays fully paused.
+- **QUIC client cache idle.** Hysteria2/TUIC clients stay cached for 20 minutes
+  (was 30 seconds), covering the 15-minute revalidation cadence and cutting
+  repeated handshakes.
+- **Zero-yield probe.** `collector_zero_yield_sources` counts only sources that
+  are due now; parked and backed-off sources drop out of the gauge and log
+  until their next due time.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

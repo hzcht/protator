@@ -1,0 +1,22 @@
+[Unit]
+Description=Periodic light load smoke through protator forward fronts
+Documentation=file:///opt/proj/main/OPS.md
+After=network-online.target protator-soak.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=serge
+Group=serge
+WorkingDirectory=/opt/proj
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PROTATOR_REPO=/opt/proj
+Environment=PROTATOR_CONFIG=/opt/protator-soak/config.toml
+Environment=PROTATOR_LOAD_LOG=/opt/protator-soak/data/load-smoke.log
+ExecStart=/bin/bash /opt/proj/deploy/load-smoke.sh
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/protator-soak/data

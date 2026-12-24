@@ -152,7 +152,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 					if n > len(sample) {
 						more = " (+more)"
 					}
-					alertf(notifier, "zero_yield", "warning", "collector: %d sources with %d+ cycles and zero candidates (not cooling): %s%s",
+					alertf(notifier, "zero_yield", "warning", "collector: %d sources with %d+ cycles and zero candidates (due now): %s%s",
 						n, cycles, strings.Join(sample, " "), more)
 					lastZeroYieldLog = time.Now()
 				}

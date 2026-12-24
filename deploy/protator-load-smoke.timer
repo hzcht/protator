@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the protator load smoke every 12 hours
+Documentation=file:///opt/proj/main/OPS.md
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=12h
+AccuracySec=1min
+Unit=protator-load-smoke.service
+
+[Install]
+WantedBy=timers.target

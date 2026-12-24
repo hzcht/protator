@@ -10,6 +10,15 @@ type testCachedClient struct {
 	closed atomic.Bool
 }
 
+// The default idle TTL outlasts a revalidation cycle so hot QUIC entries reuse
+// their session instead of re-handshaking every pass.
+func TestProtocolClientIdleDefault(t *testing.T) {
+	var c protocolClientCache[*testCachedClient]
+	if got, want := c.idleTimeout(), 20*time.Minute; got != want {
+		t.Fatalf("default idleTimeout = %s, want %s", got, want)
+	}
+}
+
 func TestProtocolClientCacheReuseAndIdle(t *testing.T) {
 	Stats.Reset()
 	t.Cleanup(Stats.Reset)

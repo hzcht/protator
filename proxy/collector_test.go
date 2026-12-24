@@ -420,6 +420,66 @@ func TestEmitResumeAtLowWaterAdmitsPlainAgain(t *testing.T) {
 	}
 }
 
+// While the latch is paused below high water a deterministic trickle of plain
+// candidates (plain_intake_trickle_percent) is admitted so a long pause between
+// low and high water does not starve the serving tier; at/above high water the
+// pause stays total for plain candidates.
+func TestEmitPausedTrickleAdmitsFraction(t *testing.T) {
+	b, proved := provenTestBucket(t, 5)
+	cp := newTestPool(t)
+	cfg := &Config{}
+	cfg.Collector.ProvenLowWater = 2
+	cfg.Collector.ProvenHighWater = 5
+	cfg.Collector.PlainIntakeTricklePercent = 15
+	c := &Collector{cfg: cfg, bucket: b, pool: cp, seen: make(map[string]time.Time)}
+	if !c.intakeIsSaturated() {
+		t.Fatal("bucket at high water must latch saturated")
+	}
+	// Step into the paused band (below high, above low) without clearing the latch.
+	if !b.Remove(proved[0]) {
+		t.Fatal("failed to remove a proven proxy")
+	}
+	if got := b.ProvenCount(); got != 4 {
+		t.Fatalf("ProvenCount = %d, want 4", got)
+	}
+	if !c.intakeIsSaturated() {
+		t.Fatal("latch must stay saturated between low and high water")
+	}
+	out := make(chan Candidate, 1000)
+	cands := make([]Candidate, 100)
+	for i := range cands {
+		cands[i] = Candidate{Host: "192.0.2.100", Port: 10000 + i, Schema: "http"}
+	}
+	if n := c.emit(context.Background(), "http://trickle.test/", cands, out); n != 15 {
+		t.Fatalf("paused trickle emit = %d, want 15 of 100", n)
+	}
+	if len(out) != 15 {
+		t.Fatalf("channel got %d candidates, want 15", len(out))
+	}
+	if cp.Len() != 85 {
+		t.Fatalf("pool Len = %d, want 85 archived", cp.Len())
+	}
+
+	// At/above high water the pause is total: no trickle even when configured.
+	b2, _ := provenTestBucket(t, 5)
+	cp2 := newTestPool(t)
+	c2 := &Collector{cfg: cfg, bucket: b2, pool: cp2, seen: make(map[string]time.Time)}
+	if !c2.intakeIsSaturated() {
+		t.Fatal("bucket at high water must latch saturated")
+	}
+	out2 := make(chan Candidate, 1000)
+	cands2 := make([]Candidate, 20)
+	for i := range cands2 {
+		cands2[i] = Candidate{Host: "192.0.2.101", Port: 11000 + i, Schema: "http"}
+	}
+	if n := c2.emit(context.Background(), "http://high.test/", cands2, out2); n != 0 {
+		t.Fatalf("at high water emit = %d, want 0 (total pause)", n)
+	}
+	if cp2.Len() != 20 {
+		t.Fatalf("pool Len = %d, want all 20 archived", cp2.Len())
+	}
+}
+
 // A low-yield source is capped to low_yield_candidates_per_site per cycle
 // instead of the global max_candidates_per_site.
 func TestEmitLowYieldCandidateCap(t *testing.T) {

@@ -327,9 +327,16 @@ type CollectorConfig struct {
 	// admitted. At/above ProvenHighWater bulk plain candidates are archived
 	// instead of sent to the checker (encrypted candidates continue for the
 	// stable slice); intake resumes at/below ProvenLowWater. Zero values use
-	// the built-in defaults (150/350).
+	// the built-in defaults (220/350).
 	ProvenLowWater  int `toml:"proven_low_water"`
 	ProvenHighWater int `toml:"proven_high_water"`
+	// PlainIntakeTricklePercent is the share of plain candidates (0-100) that
+	// still passes while the SLO latch is paused and proven is below
+	// ProvenHighWater, so a long pause between low and high water does not
+	// starve the serving tier. At/above high water everything plain is
+	// archived. Zero uses the built-in default (15); 100 disables the pause
+	// for plain candidates below high water.
+	PlainIntakeTricklePercent int `toml:"plain_intake_trickle_percent"`
 	// SourceExplorePercent reserves this share of the per-cycle source slots
 	// for exploration sources (never fetched or still unproven), so ranked
 	// productive sources cannot starve discovery of new lists.
