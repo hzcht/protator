@@ -65,15 +65,19 @@ if command -v systemctl >/dev/null 2>&1 &&
   systemctl restart "$UNIT.service"
   echo "deploy: restarted $UNIT.service"
   if [ -n "${READY_URL:-}" ]; then
+    ready_ok=0
     for _ in $(seq 1 15); do
       if curl -fsS --max-time 2 "$READY_URL" >/dev/null 2>&1; then
         echo "deploy: ready ($READY_URL)"
+        ready_ok=1
         break
       fi
       sleep 1
     done
-    echo "deploy: $READY_URL not ready after 15s (service still running? check journal)" >&2
-    exit 1
+    if [ "$ready_ok" != 1 ]; then
+      echo "deploy: $READY_URL not ready after 15s (service still running? check journal)" >&2
+      exit 1
+    fi
   fi
 else
   echo "deploy: $UNIT.service is not enabled; binary installed, nothing restarted"
