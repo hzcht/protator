@@ -7,4 +7,3 @@ Type=oneshot
 ExecStart=/opt/proj/deploy/backup.sh
 # Optional off-host copy (rsync target, e.g. backup@host:/srv/backups/protator/):
 # Environment=PROTATOR_BACKUP_REMOTE=backup@host:/srv/backups/protator/
-ReadWritePaths=/var/backups/protator
