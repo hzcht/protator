@@ -250,7 +250,7 @@ func (a *admin) handleShutdown(w http.ResponseWriter, r *http.Request) {
 // handleConfigReload re-reads the config file and applies the values that can
 // be changed without restarting listeners: SLO water marks, exploration quota,
 // failure-kind park/exclude durations, check budget, alert webhook, export
-// refresh. Listener addresses, TLS/ACME settings, require_proxy_auth and
+// refresh. Listener addresses, TLS settings, require_proxy_auth and
 // similar require a restart and are reported as skipped.
 func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -295,13 +295,13 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	if a.bucket != nil {
 		a.bucket.SetAllowedCountries(newCfg.Server.ServeCountries)
 	}
-	// Skipped: listener/TLS/ACME/auth/admin/logging require restart.
+	// Skipped: listener/TLS/auth/admin/logging require restart.
 	skipped := restartRequiredDiff(a.cfg, newCfg)
 	writeJSON(w, map[string]interface{}{
 		"ok":      true,
 		"applied": applied,
 		"skipped": skipped,
-		"note":    "listener/TLS/ACME/auth/admin/logging changes require restart",
+		"note":    "listener/TLS/auth/admin/logging changes require restart",
 	})
 }
 
@@ -376,12 +376,6 @@ func restartRequiredDiff(old, new *proxy.Config) []string {
 	}
 	if old.Server.TLSKeyFile != new.Server.TLSKeyFile {
 		out = append(out, "server.tls_key_file")
-	}
-	if old.Server.ACMEEnabled != new.Server.ACMEEnabled {
-		out = append(out, "server.acme_enabled")
-	}
-	if old.Server.ACMEEmail != new.Server.ACMEEmail {
-		out = append(out, "server.acme_email")
 	}
 	if old.Server.RequireProxyAuth != new.Server.RequireProxyAuth {
 		out = append(out, "server.require_proxy_auth")

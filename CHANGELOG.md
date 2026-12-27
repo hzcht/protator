@@ -7,6 +7,14 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Removed
+
+- **Unwired ACME manager and configuration.** `proxy/acme.go` and the
+  `server.acme_enabled`/`acme_email`/`acme_dir`/`acme_ca_server` keys were
+  removed: the manager had no callers and could not complete a TLS-ALPN-01
+  order (no `acmeIdentifier` extension, CSR key discarded), while the 0.2.1
+  entry advertised it as active.
+
 ### Added
 
 - **Periodic load smoke.** `deploy/protator-load-smoke.timer` runs
@@ -45,17 +53,13 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Pass-duration metrics.** `check_pass_duration_*` counters split successful
   checks into the same duration buckets as all checks, so `check_budget`/stage
   timeout tuning can distinguish slow passes from slow failures.
-- **ACME / Let's Encrypt.** `server.acme_enabled` obtains and renews HTTPS
-  certificates via TLS-ALPN-01 challenge (served on the HTTPS front). Requires
-  `server.acme_email`; mutually exclusive with static `tls_cert_file`/`tls_key_file`.
-  Certificates cached in `server.acme_dir` (`data/acme`), renewed before expiry.
 - **JSON log format.** `logging.format` ("text" default, "json") emits one
   JSON object per line with ts, level, component, msg fields to the per-category
   files and stderr, for shipping to Loki/ELK/Datadog. Text format is unchanged.
 - **Hot-reload config.** `POST /api/config/reload` re-reads the config file and
   applies hot-reloadable fields (SLO water marks, exploration quota,
   failure-kind park/exclude, check budget, alert webhook, export refresh)
-  without restarting listeners. Listener/TLS/ACME/auth/admin/logging changes
+  without restarting listeners. Listener/TLS/auth/admin/logging changes
   are reported as skipped and require a restart.
 - **Prometheus metrics with labels.** `GET /api/metrics?format=prometheus`
   emits labeled families (`protator_client_requests_total{front=...}`,
