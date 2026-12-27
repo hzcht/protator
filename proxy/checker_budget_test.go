@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -40,6 +42,64 @@ func TestAttemptRefusesExhaustedBudget(t *testing.T) {
 	}
 	if got := stageOf(err); got != stageBudget {
 		t.Fatalf("stage = %v, want budget", got)
+	}
+}
+
+// TestStageClockClipsToDeadline pins the per-stage clock helper: a stage gets
+// min(its own ceiling, what remains of the attempt); past the deadline there
+// is nothing left to give.
+func TestStageClockClipsToDeadline(t *testing.T) {
+	if got, ok := stageClock(time.Time{}, 15*time.Second); !ok || got != 15*time.Second {
+		t.Fatalf("zero deadline: (%s, %v), want (15s, true)", got, ok)
+	}
+	if got, ok := stageClock(time.Now().Add(2*time.Second), 15*time.Second); !ok || got > 2*time.Second || got < time.Second {
+		t.Fatalf("ceiling above remaining: (%s, %v), want ~2s", got, ok)
+	}
+	if got, ok := stageClock(time.Now().Add(time.Minute), 5*time.Second); !ok || got != 5*time.Second {
+		t.Fatalf("ceiling below remaining: (%s, %v), want (5s, true)", got, ok)
+	}
+	if got, ok := stageClock(time.Now().Add(2*time.Second), 0); !ok || got > 2*time.Second || got < time.Second {
+		t.Fatalf("no ceiling: (%s, %v), want ~2s", got, ok)
+	}
+	if _, ok := stageClock(time.Now().Add(-time.Second), time.Minute); ok {
+		t.Fatal("past-deadline clock still returned ok")
+	}
+}
+
+// TestFullCheckStagesShareAttemptClock: stages used to take the full attempt
+// budget from context.Background() one after another, so a slow IP stage plus
+// a slow leak stage stacked past the budget (~255s ceiling under
+// check_budget=90s). The IP stage consumes 500ms of an 800ms attempt; the leak
+// stage hangs for 5s and must be cut off by the remaining ~300ms, not given a
+// fresh 800ms.
+func TestFullCheckStagesShareAttemptClock(t *testing.T) {
+	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(500 * time.Millisecond)
+		_, _ = w.Write([]byte("5.6.7.8"))
+	}))
+	defer svc.Close()
+	leak := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(5 * time.Second):
+			_, _ = w.Write([]byte("{}"))
+		}
+	}))
+	defer leak.Close()
+
+	p := proxyThrough(t)
+	c := checkerThroughProxy(t, []string{svc.URL}, "9.9.9.9", p)
+	c.cfg.Checker.LeakProbeURLs = []string{leak.URL}
+
+	start := time.Now()
+	err := c.fullCheck(p, 800*time.Millisecond)
+	el := time.Since(start)
+	if err != nil && stageOf(err) != stageBudget {
+		t.Fatalf("fullCheck: %v (stage %v)", err, stageOf(err))
+	}
+	if el > 1100*time.Millisecond {
+		t.Fatalf("fullCheck took %s with an 800ms attempt clock; stages are stacking budgets", el)
 	}
 }
 

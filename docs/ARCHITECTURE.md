@@ -122,7 +122,7 @@ flowchart TB
     CONN -->|ok| GEO --> GOOD
 ```
 
-- Whole-candidate ceiling: `check_budget`; each protocol attempt: `total_timeout`.
+- Whole-candidate ceiling: `check_budget`; each protocol attempt: `total_timeout`; every stage inside an attempt is clipped to what remains of the attempt clock.
 - Sub-requests share one keep-alive transport bound to that proxy.
 - `require_stable_exit` re-probes the exit IP; `e2e_probe` dials through the serving path; `tls_probe_host` checks the chain the exit presents (evidence only, never a verdict).
 

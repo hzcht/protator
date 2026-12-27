@@ -7,14 +7,6 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
-### Removed
-
-- **Unwired ACME manager and configuration.** `proxy/acme.go` and the
-  `server.acme_enabled`/`acme_email`/`acme_dir`/`acme_ca_server` keys were
-  removed: the manager had no callers and could not complete a TLS-ALPN-01
-  order (no `acmeIdentifier` extension, CSR key discarded), while the 0.2.1
-  entry advertised it as active.
-
 ### Added
 
 - **Periodic load smoke.** `deploy/protator-load-smoke.timer` runs
@@ -35,6 +27,22 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Zero-yield probe.** `collector_zero_yield_sources` counts only sources that
   are due now; parked and backed-off sources drop out of the gauge and log
   until their next due time.
+
+### Fixed
+
+- **Whole-attempt check clock.** `fullCheck` stages (`ip`, TLS honesty, leak,
+  e2e, confirm/content) now clip their timeouts to one attempt deadline instead
+  of restarting the full attempt budget from a fresh context; a multi-stage
+  pass can no longer outlive `check_budget`/`total_timeout` (the tail that
+  landed 17.8% of passes in the 60-230s bucket under `check_budget=90s`).
+
+### Removed
+
+- **Unwired ACME manager and configuration.** `proxy/acme.go` and the
+  `server.acme_enabled`/`acme_email`/`acme_dir`/`acme_ca_server` keys were
+  removed: the manager had no callers and could not complete a TLS-ALPN-01
+  order (no `acmeIdentifier` extension, CSR key discarded), while the 0.2.1
+  entry advertised it as active.
 
 ## [0.3.0] - 2026-12-23
 

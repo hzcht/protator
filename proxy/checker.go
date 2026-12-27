@@ -373,6 +373,30 @@ func (c *Checker) attemptBudget(deadline time.Time) time.Duration {
 	return left
 }
 
+// errCheckBudget marks an attempt that ran out of its whole-attempt clock
+// between stages.
+var errCheckBudget = errors.New("check budget exhausted")
+
+// stageClock clips a stage's own ceiling to what remains of the attempt's
+// clock (deadline zero = unbounded attempt, the ceiling is used as-is). ok is
+// false when nothing is left; ceiling <= 0 means the attempt clock is the
+// stage's only ceiling. Without this every stage restarted the full budget
+// from context.Background(), and a passing five-stage check could occupy a
+// worker for ~255s under check_budget=90s.
+func stageClock(deadline time.Time, ceiling time.Duration) (time.Duration, bool) {
+	if deadline.IsZero() {
+		return ceiling, true
+	}
+	rem := time.Until(deadline)
+	if rem <= 0 {
+		return 0, false
+	}
+	if ceiling <= 0 || rem < ceiling {
+		return rem, true
+	}
+	return ceiling, true
+}
+
 // preferFirst returns the probe order with pref moved to the front (deduped).
 func preferFirst(order []string, pref string) []string {
 	out := make([]string, 0, len(order))
@@ -473,6 +497,12 @@ func (c *Checker) preDial(host string, port int, budget time.Duration) error {
 // per-client total_timeout, which was per protocol and let one candidate
 // multiply the deadline by the length of probe_order.
 func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
+	// One clock for the whole attempt: every stage below is clipped to what
+	// remains of it (stageClock), so stages cannot stack past budget.
+	var deadline time.Time
+	if budget > 0 {
+		deadline = time.Now().Add(budget)
+	}
 	// Use the cached transport, not a throwaway: the whole point of the cache
 	// is reusing this transport's connection pool across checks of the same
 	// proxy. fullCheck used to CloseIdleConnections on the way out, which
@@ -504,15 +534,37 @@ func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
 	// a real HTTP request, so one TLS handshake to a known host is cheap and
 	// settles whether it forges certificates for its clients. Non-fatal by
 	// design — see tlsHonestyProbe.
-	c.tlsHonestyProbe(p, budget)
+	if rem, ok := stageClock(deadline, tlsProbeBudget); ok {
+		c.tlsHonestyProbe(p, rem)
+	}
 	// IP-stage extras: header-leak must pass before content stage.
-	if err := c.leakCheck(client, budget); err != nil {
+	rem, ok := stageClock(deadline, 0)
+	if !ok {
+		return stageErr(stageBudget, errCheckBudget)
+	}
+	if err := c.leakCheck(client, rem); err != nil {
 		return stageErr(stageLeak, err)
 	}
-	if err := c.e2eProbe(p, budget); err != nil {
+	rem, ok = stageClock(deadline, 0)
+	if !ok {
+		return stageErr(stageBudget, errCheckBudget)
+	}
+	if err := c.e2eProbe(p, rem); err != nil {
 		return stageErr(stageE2E, err)
 	}
+	rem, ok = stageClock(deadline, 0)
+	if !ok {
+		return stageErr(stageBudget, errCheckBudget)
+	}
 	// Run confirmExitIP and contentPass in parallel to reduce per-check latency.
+	// stageClient carries the remaining clock as its own timeout: the client is
+	// shared by both branches, so it is a separate value rather than a field
+	// rewritten on the client above.
+	stageClient := &http.Client{
+		Transport:     tr,
+		Timeout:       rem,
+		CheckRedirect: client.CheckRedirect,
+	}
 	var contentOK, testConnect bool
 	var confirmErr error
 	var wg sync.WaitGroup
@@ -523,12 +575,12 @@ func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
 		// with hundreds of them, the process. wg.Done must be deferred first so
 		// the sibling is never left waiting on a WaitGroup that never completes.
 		defer RecoverPanic("checker: confirmExitIP")
-		confirmErr = c.confirmExitIP(client, ip, winURL)
+		confirmErr = c.confirmExitIP(stageClient, ip, winURL)
 	}()
 	go func() {
 		defer wg.Done()
 		defer RecoverPanic("checker: contentPass")
-		contentOK, testConnect = c.contentPass(client, p, budget)
+		contentOK, testConnect = c.contentPass(stageClient, p, rem)
 	}()
 	wg.Wait()
 	if confirmErr != nil {
