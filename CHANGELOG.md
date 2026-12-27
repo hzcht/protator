@@ -7,6 +7,21 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Attempt clock vs candidate budget.** Exhausting one attempt's
+  `total_timeout` no longer skips the rest of `probe_order`; only a drained
+  candidate deadline breaks the loop. `fullCheck` rejects a non-positive
+  budget, `e2eProbe` clips its socket deadline to the attempt clock, and a
+  recovered panic in `confirmExitIP` fails the check instead of passing.
+- **Gate-hold alert on sync failures.** `protator-gate-sync.py` counts fetch,
+  validation and install failures towards the hold clock, validates corrupt
+  state timestamps, writes hold state atomically, and contains malformed
+  webhook URLs without echoing them.
+- **Backup script diagnostics.** `backup.sh` validates `PROTATOR_BACKUP_KEEP`,
+  cleans a temp archive on interruption, reports a failed install and guards a
+  leading dash in the config basename.
+
 ### Added
 
 - **Finer check-duration buckets.** `check_duration_*` and

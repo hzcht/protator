@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"log"
 	"runtime/debug"
 )
@@ -21,6 +22,21 @@ func RecoverPanic(what string) {
 	}
 	Stats.RecoverPanics.Add(1)
 	log.Printf("%s: panic recovered: %v\n%s", what, r, debug.Stack())
+}
+
+// GuardPanic is RecoverPanic for a goroutine whose result must fail closed: a
+// recovered panic is recorded in *err instead of leaving the zero value that
+// reads as a pass.
+func GuardPanic(what string, err *error) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	Stats.RecoverPanics.Add(1)
+	log.Printf("%s: panic recovered: %v\n%s", what, r, debug.Stack())
+	if err != nil {
+		*err = fmt.Errorf("%s panicked: %v", what, r)
+	}
 }
 
 // GuardedSend delivers one probe result, recovering a panic on the way.

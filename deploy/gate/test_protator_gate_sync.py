@@ -132,6 +132,30 @@ class GateHoldAlertTest(unittest.TestCase):
     def test_send_webhook_disabled(self):
         self.assertFalse(self.mod.send_webhook("gate_hold", "warning", "x"))
 
+    def test_send_webhook_malformed_url_is_contained(self):
+        # A malformed URL must not raise out of send_webhook or echo itself.
+        self.mod.ALERT_WEBHOOK = "not a url with secret-token"
+        self.assertFalse(self.mod.send_webhook("gate_hold", "warning", "x"))
+
+    def test_corrupt_state_bool_and_future_clock_reset_since(self):
+        calls = []
+        self.mod.send_webhook = lambda kind, sev, msg: calls.append(kind) or True
+        self.mod.HOLD_STATE_PATH.write_text(
+            json.dumps({"since": True, "alerted": False}), encoding="utf-8"
+        )
+        # A bool since must not be read as an ancient epoch: the clock starts now.
+        self.assertFalse(self.mod.update_hold_state(True, now=1000.0))
+        self.assertFalse(self.mod.update_hold_state(True, now=1599.0))
+        self.assertTrue(self.mod.update_hold_state(True, now=1600.0))
+        self.assertEqual(len(calls), 1)
+
+        self.mod.HOLD_STATE_PATH.write_text(
+            json.dumps({"since": 5000.0, "alerted": False}), encoding="utf-8"
+        )
+        # Future timestamp (clock jump backwards) restarts the hold clock.
+        self.assertFalse(self.mod.update_hold_state(True, now=1000.0))
+        self.mod.HOLD_STATE_PATH.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

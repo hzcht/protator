@@ -14,6 +14,13 @@ DEST="${PROTATOR_BACKUP_DIR:-/var/backups/protator}"
 KEEP="${PROTATOR_BACKUP_KEEP:-7}"
 REMOTE="${PROTATOR_BACKUP_REMOTE:-}"
 
+case "$KEEP" in
+    ''|*[!0-9]*)
+        echo "backup: invalid PROTATOR_BACKUP_KEEP=$KEEP, using 7" >&2
+        KEEP=7
+        ;;
+esac
+
 umask 077
 mkdir -p "$DEST" || { echo "backup: cannot create $DEST" >&2; exit 1; }
 
@@ -27,7 +34,12 @@ if [ "${#members[@]}" -gt 0 ]; then
     args+=(-C "$DATA_DIR" "${members[@]}")
 fi
 if [ -f "$CFG" ]; then
-    args+=(-C "$(dirname "$CFG")" "$(basename "$CFG")")
+    cfg_base="$(basename "$CFG")"
+    # A leading dash would be parsed as a tar option.
+    case "$cfg_base" in
+        -*) cfg_base="./$cfg_base" ;;
+    esac
+    args+=(-C "$(dirname "$CFG")" "$cfg_base")
     nfiles=$((nfiles + 1))
 fi
 if [ "${#args[@]}" -eq 0 ]; then
@@ -37,15 +49,20 @@ fi
 
 name="protator-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 tmp="$DEST/.$name.tmp"
+cleanup() { [ -n "${tmp:-}" ] && rm -f "$tmp"; }
+trap cleanup EXIT INT TERM
 if ! tar -czf "$tmp" "${args[@]}"; then
-    rm -f "$tmp"
     echo "backup: archive failed" >&2
     exit 1
 fi
-mv -f "$tmp" "$DEST/$name" || exit 1
+if ! mv -f "$tmp" "$DEST/$name"; then
+    echo "backup: cannot install $DEST/$name" >&2
+    exit 1
+fi
+tmp=""
 
 # Keep only the newest $KEEP archives.
-if [ "$KEEP" -gt 0 ] 2>/dev/null; then
+if [ "$KEEP" -gt 0 ]; then
     ls -1t "$DEST"/protator-*.tar.gz 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
         rm -f "$old"
     done

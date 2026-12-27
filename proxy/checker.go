@@ -321,9 +321,10 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 			return p, nil
 		}
 		lastErr = err
-		if stageOf(err) == stageBudget {
+		if stageOf(err) == stageBudget && c.attemptBudget(deadline) <= 0 {
 			// Out of candidate budget: further protocols would only re-test
-			// the same exhausted clock.
+			// the same exhausted clock. When only this attempt's total_timeout
+			// ran out, the next protocol still gets its own clipped attempt.
 			break
 		}
 	}
@@ -341,7 +342,7 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 func (c *Checker) attempt(cand Candidate, schema string, deadline time.Time) (*Proxy, error) {
 	budget := c.attemptBudget(deadline)
 	if budget <= 0 {
-		return nil, stageErr(stageBudget, errors.New("check budget exhausted"))
+		return nil, stageErr(stageBudget, errCheckBudget)
 	}
 	p := proxyForCandidate(cand, schema)
 	if err := c.fullCheck(p, budget); err != nil {
@@ -428,7 +429,7 @@ func (c *Checker) Revalidate(p *Proxy) (err error) {
 	}
 	budget := c.attemptBudget(deadline)
 	if budget <= 0 {
-		return stageErr(stageBudget, errors.New("check budget exhausted"))
+		return stageErr(stageBudget, errCheckBudget)
 	}
 	return c.fullCheck(p, budget)
 }
@@ -497,12 +498,12 @@ func (c *Checker) preDial(host string, port int, budget time.Duration) error {
 // per-client total_timeout, which was per protocol and let one candidate
 // multiply the deadline by the length of probe_order.
 func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
+	if budget <= 0 {
+		return stageErr(stageBudget, errCheckBudget)
+	}
 	// One clock for the whole attempt: every stage below is clipped to what
 	// remains of it (stageClock), so stages cannot stack past budget.
-	var deadline time.Time
-	if budget > 0 {
-		deadline = time.Now().Add(budget)
-	}
+	deadline := time.Now().Add(budget)
 	// Use the cached transport, not a throwaway: the whole point of the cache
 	// is reusing this transport's connection pool across checks of the same
 	// proxy. fullCheck used to CloseIdleConnections on the way out, which
@@ -537,54 +538,9 @@ func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
 	if rem, ok := stageClock(deadline, tlsProbeBudget); ok {
 		c.tlsHonestyProbe(p, rem)
 	}
-	// IP-stage extras: header-leak must pass before content stage.
-	rem, ok := stageClock(deadline, 0)
-	if !ok {
-		return stageErr(stageBudget, errCheckBudget)
-	}
-	if err := c.leakCheck(client, rem); err != nil {
-		return stageErr(stageLeak, err)
-	}
-	rem, ok = stageClock(deadline, 0)
-	if !ok {
-		return stageErr(stageBudget, errCheckBudget)
-	}
-	if err := c.e2eProbe(p, rem); err != nil {
-		return stageErr(stageE2E, err)
-	}
-	rem, ok = stageClock(deadline, 0)
-	if !ok {
-		return stageErr(stageBudget, errCheckBudget)
-	}
-	// Run confirmExitIP and contentPass in parallel to reduce per-check latency.
-	// stageClient carries the remaining clock as its own timeout: the client is
-	// shared by both branches, so it is a separate value rather than a field
-	// rewritten on the client above.
-	stageClient := &http.Client{
-		Transport:     tr,
-		Timeout:       rem,
-		CheckRedirect: client.CheckRedirect,
-	}
-	var contentOK, testConnect bool
-	var confirmErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		// Recovered per branch: without it a panic here kills the worker and,
-		// with hundreds of them, the process. wg.Done must be deferred first so
-		// the sibling is never left waiting on a WaitGroup that never completes.
-		defer RecoverPanic("checker: confirmExitIP")
-		confirmErr = c.confirmExitIP(stageClient, ip, winURL)
-	}()
-	go func() {
-		defer wg.Done()
-		defer RecoverPanic("checker: contentPass")
-		contentOK, testConnect = c.contentPass(stageClient, p, rem)
-	}()
-	wg.Wait()
-	if confirmErr != nil {
-		return stageErr(stageContent, confirmErr)
+	contentOK, testConnect, err := c.extraStages(p, tr, deadline, ip, winURL)
+	if err != nil {
+		return err
 	}
 	// A recovered panic in contentPass leaves the zero values, which read as a
 	// clean pass. Fail closed instead of admitting an unchecked proxy.
@@ -607,6 +563,66 @@ func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
 		p.SetGeoIP(country, asn)
 	}
 	return nil
+}
+
+// extraStages runs the probes after the IP stage — header leak, e2e tunnel,
+// then confirmExitIP and contentPass in parallel — all clipped to what remains
+// of the attempt clock (stageClock), so they cannot stack past the budget.
+func (c *Checker) extraStages(p *Proxy, tr *http.Transport, deadline time.Time, ip net.IP, winURL string) (contentOK, testConnect bool, err error) {
+	rem, ok := stageClock(deadline, 0)
+	if !ok {
+		return false, false, stageErr(stageBudget, errCheckBudget)
+	}
+	// IP-stage extras: header-leak must pass before content stage.
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   rem,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	if err := c.leakCheck(client, rem); err != nil {
+		return false, false, stageErr(stageLeak, err)
+	}
+	rem, ok = stageClock(deadline, 0)
+	if !ok {
+		return false, false, stageErr(stageBudget, errCheckBudget)
+	}
+	if err := c.e2eProbe(p, rem); err != nil {
+		return false, false, stageErr(stageE2E, err)
+	}
+	rem, ok = stageClock(deadline, 0)
+	if !ok {
+		return false, false, stageErr(stageBudget, errCheckBudget)
+	}
+	// A separate client value for the two parallel branches: they share it, so
+	// it must not be the client whose timeout other stages rely on.
+	stageClient := &http.Client{
+		Transport:     tr,
+		Timeout:       rem,
+		CheckRedirect: client.CheckRedirect,
+	}
+	var confirmErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		// Fail closed on panic: a swallowed panic leaves confirmErr nil,
+		// which would read as a passed stability check. wg.Done must be
+		// deferred first so the sibling is never left waiting.
+		defer GuardPanic("checker: confirmExitIP", &confirmErr)
+		confirmErr = c.confirmExitIP(stageClient, ip, winURL)
+	}()
+	go func() {
+		defer wg.Done()
+		defer RecoverPanic("checker: contentPass")
+		contentOK, testConnect = c.contentPass(stageClient, p, rem)
+	}()
+	wg.Wait()
+	if confirmErr != nil {
+		return false, false, stageErr(stageContent, confirmErr)
+	}
+	return contentOK, testConnect, nil
 }
 
 // needsConnect reports whether the serving path requires CONNECT tunnelling

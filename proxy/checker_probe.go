@@ -269,7 +269,13 @@ func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
 		}
 		conn = tconn
 	}
-	_ = conn.SetDeadline(time.Now().Add(c.cfg.Checker.ResponseT.Duration))
+	// ReadResponse ignores ctx, so the socket deadline itself must respect the
+	// attempt clock: keep the stage ceiling, clipped to the ctx deadline.
+	dl := time.Now().Add(c.cfg.Checker.ResponseT.Duration)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
+	}
+	_ = conn.SetDeadline(dl)
 	if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: protator-check\r\nConnection: close\r\n\r\n", addr); err != nil {
 		return fmt.Errorf("e2e write: %w", err)
 	}

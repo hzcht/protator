@@ -95,8 +95,8 @@ func TestFullCheckStagesShareAttemptClock(t *testing.T) {
 	start := time.Now()
 	err := c.fullCheck(p, 800*time.Millisecond)
 	el := time.Since(start)
-	if err != nil && stageOf(err) != stageBudget {
-		t.Fatalf("fullCheck: %v (stage %v)", err, stageOf(err))
+	if got := stageOf(err); got != stageBudget {
+		t.Fatalf("fullCheck stage = %v (err %v), want budget after the clock ran out", got, err)
 	}
 	if el > 1100*time.Millisecond {
 		t.Fatalf("fullCheck took %s with an 800ms attempt clock; stages are stacking budgets", el)

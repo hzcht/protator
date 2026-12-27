@@ -686,14 +686,16 @@ def send_webhook(kind: str, severity: str, message: str) -> bool:
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
     ).encode("utf-8")
-    req = urllib.request.Request(
-        ALERT_WEBHOOK,
-        data=payload,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
+        # Request construction is inside the handler: a malformed URL raises
+        # ValueError, and an uncaught traceback would echo the secret URL.
+        req = urllib.request.Request(
+            ALERT_WEBHOOK,
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=5.0) as resp:
             return 200 <= resp.status < 300
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
@@ -721,7 +723,9 @@ def update_hold_state(hold: bool, now: float | None = None) -> bool:
     except (OSError, ValueError, UnicodeDecodeError):
         state = {}
     since = state.get("since") if isinstance(state, dict) else None
-    if not isinstance(since, (int, float)):
+    # bool is an int subclass; a corrupt {"since": true} must not read as an
+    # ancient epoch, and a clock jump backwards (since > now) restarts the hold.
+    if isinstance(since, bool) or not isinstance(since, (int, float)) or since > now:
         since = now
     alerted = bool(isinstance(state, dict) and state.get("alerted"))
     sent = False
@@ -729,17 +733,20 @@ def update_hold_state(hold: bool, now: float | None = None) -> bool:
         sent = send_webhook(
             "gate_hold",
             "warning",
-            f"gate-sync: stable slice empty for {int(now - since)}s; holding last active gate config",
+            f"gate-sync: no fresh stable config for {int(now - since)}s "
+            "(stable slice empty or sync failing); holding last active gate config",
         )
         if sent:
             alerted = True
     try:
         HOLD_STATE_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-        HOLD_STATE_PATH.write_text(
+        tmp = HOLD_STATE_PATH.with_name(HOLD_STATE_PATH.name + ".tmp")
+        tmp.write_text(
             json.dumps({"since": since, "alerted": alerted}), encoding="utf-8"
         )
+        os.replace(tmp, HOLD_STATE_PATH)
     except OSError:
-        pass
+        print("gate-sync: hold state write failed", file=sys.stderr, flush=True)
     return sent
 
 
@@ -832,6 +839,11 @@ def main(argv: list[str]) -> int:
         return sync(args.dry_run)
     except SyncError as exc:
         print(f"gate-sync: {exc}", file=sys.stderr, flush=True)
+        if not args.dry_run:
+            # A fetch/validate/install failure leaves the previous gate config
+            # in place: count it towards the same hold clock so a long source
+            # outage alerts instead of staying silent.
+            update_hold_state(True)
         return 1
     finally:
         if lock_handle is not None:
