@@ -9,6 +9,12 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Load-smoke and gate-hold alerts.** `deploy/load-smoke.sh` posts a
+  `load_smoke` (`critical`) webhook event when any front misses PASS, and
+  `deploy/gate/protator-gate-sync.py` posts one `gate_hold` (`warning`) event
+  per hold episode after `PROTATOR_HOLD_ALERT_SECONDS` (default 600s); both use
+  the existing `{kind,severity,message,time}` payload and stay log-only when
+  no URL is configured.
 - **Periodic load smoke.** `deploy/protator-load-smoke.timer` runs
   `deploy/load-smoke.sh` every 12h (a light `servertest/stress.sh` pass, 200
   requests per front) and appends one PASS/FAIL summary line per front to

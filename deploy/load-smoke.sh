@@ -65,9 +65,33 @@ export ADMIN_TOKEN="$T"
 export PROXY_AUTH="$PA"
 export REQUESTS CONC TIMEOUT SETTLE
 
+alert_fail() {
+    # Best-effort webhook copy of a FAIL verdict: PROTATOR_ALERT_WEBHOOK wins,
+    # otherwise [alerts] webhook_url from the running config; empty = log only.
+    # The URL is a secret and is never printed.
+    local msg="$1" url="${PROTATOR_ALERT_WEBHOOK:-}"
+    [ -n "$url" ] || url=$(secval alerts webhook_url)
+    [ -n "$url" ] || return 0
+    ALERT_URL="$url" ALERT_MSG="$msg" python3 - <<'PY' 2>/dev/null || echo "load-smoke: alert delivery failed" >&2
+import json, os, time, urllib.request
+payload = json.dumps({
+    "kind": "load_smoke",
+    "severity": "critical",
+    "message": os.environ["ALERT_MSG"],
+    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+}).encode("utf-8")
+req = urllib.request.Request(
+    os.environ["ALERT_URL"], data=payload, method="POST",
+    headers={"Content-Type": "application/json"},
+)
+urllib.request.urlopen(req, timeout=5).close()
+PY
+}
+
 mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
 ts=$(date -Iseconds)
 rc=0
+failed=""
 for front in $FRONTS; do
     out=$(FRONT="$front" bash "$STRESS" 2>&1)
     ok=$(printf '%s\n' "$out" | awk -F': ' '/^success/{print $2; exit}')
@@ -76,6 +100,14 @@ for front in $FRONTS; do
     printf '%s front=%s success=%s latency=%s %s\n' \
         "$ts" "$front" "${ok:-?}" "${lat:-?}" "${verdict:-NO_VERDICT}" >> "$LOG"
     echo "load-smoke: front=$front success=${ok:-?} latency=${lat:-?} ${verdict:-NO_VERDICT}"
-    [ "${verdict:-}" = "VERDICT PASS" ] || rc=1
+    if [ "${verdict:-}" = "VERDICT PASS" ]; then
+        :
+    else
+        rc=1
+        failed="$failed $front"
+    fi
 done
+if [ "$rc" -ne 0 ]; then
+    alert_fail "load-smoke: front(s) failed the PASS verdict:${failed}; see $LOG"
+fi
 exit "$rc"

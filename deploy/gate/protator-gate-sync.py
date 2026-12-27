@@ -43,6 +43,11 @@ GATE_SERVICE = os.environ.get("PROTATOR_GATE_UNIT", "protator-gate.service")
 PUBLIC_HOST = os.environ.get("PROTATOR_PUBLIC_HOST", "192.168.31.137")
 PUBLIC_PORT = int(os.environ.get("PROTATOR_GATE_PORT", "8444"))
 LOCK_PATH = Path(os.environ.get("PROTATOR_LOCK_PATH", "/run/protator-gate/sync.lock"))
+ALERT_WEBHOOK = os.environ.get("PROTATOR_ALERT_WEBHOOK", "")
+HOLD_ALERT_SECONDS = int(os.environ.get("PROTATOR_HOLD_ALERT_SECONDS", "600"))
+HOLD_STATE_PATH = Path(
+    os.environ.get("PROTATOR_HOLD_STATE", "/run/protator-gate/hold-since")
+)
 
 GATE_INBOUND_TAG = "lan-in-protator"
 GATE_BIND = "0.0.0.0"
@@ -58,9 +63,17 @@ TYPE_KEYS = {
     "shadowsocks": {"type", "tag", "server", "server_port", "method", "password"},
     "hysteria2": {"type", "tag", "server", "server_port", "password", "tls"},
     "tuic": {
-        "type", "tag", "server", "server_port", "uuid", "password",
-        "congestion_control", "udp_relay_mode", "zero_rtt_handshake",
-        "heartbeat", "tls",
+        "type",
+        "tag",
+        "server",
+        "server_port",
+        "uuid",
+        "password",
+        "congestion_control",
+        "udp_relay_mode",
+        "zero_rtt_handshake",
+        "heartbeat",
+        "tls",
     },
 }
 TLS_KEYS = {"enabled", "server_name", "insecure", "utls", "reality", "alpn"}
@@ -69,15 +82,24 @@ REALITY_KEYS = {"enabled", "public_key", "short_id"}
 RESERVED_TAGS = {AUTO_TAG, DIRECT_TAG, BLOCK_TAG}
 TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 USER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 RULE_SETS = (
     ("geosite-ads", "geosite-ads.srs"),
     ("geosite-ru", "geosite-ru.srs"),
     ("geoip-ru", "geoip-ru.srs"),
 )
 PRIVATE_CIDRS = [
-    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-    "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "100.64.0.0/10",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
 ]
 
 
@@ -145,7 +167,9 @@ def _check_tls(ob_type: str, tls: object, where: str) -> None:
         utls = tls["utls"]
         if not isinstance(utls, dict) or set(utls) - UTLS_KEYS:
             raise SyncError(f"{where}: bad tls.utls")
-        if utls.get("enabled") is not True or not _is_safe_text(utls.get("fingerprint"), 64):
+        if utls.get("enabled") is not True or not _is_safe_text(
+            utls.get("fingerprint"), 64
+        ):
             raise SyncError(f"{where}: bad tls.utls fields")
     if "reality" in tls:
         if ob_type != "vless":
@@ -153,7 +177,9 @@ def _check_tls(ob_type: str, tls: object, where: str) -> None:
         reality = tls["reality"]
         if not isinstance(reality, dict) or set(reality) - REALITY_KEYS:
             raise SyncError(f"{where}: bad tls.reality")
-        if reality.get("enabled") is not True or not _is_safe_text(reality.get("public_key"), 256):
+        if reality.get("enabled") is not True or not _is_safe_text(
+            reality.get("public_key"), 256
+        ):
             raise SyncError(f"{where}: bad tls.reality fields")
         if "short_id" in reality and not (
             isinstance(reality["short_id"], str)
@@ -189,18 +215,29 @@ def validate_outbounds(doc: list) -> list[dict]:
         if unknown:
             raise SyncError(f"{where}: unsupported field for {ob_type}")
         tag = raw.get("tag")
-        if not isinstance(tag, str) or not TAG_RE.fullmatch(tag) or tag in RESERVED_TAGS or tag in seen:
+        if (
+            not isinstance(tag, str)
+            or not TAG_RE.fullmatch(tag)
+            or tag in RESERVED_TAGS
+            or tag in seen
+        ):
             raise SyncError(f"{where}: invalid or duplicate tag")
         seen.add(tag)
         server = raw.get("server")
         if not _is_safe_text(server, 253) or any(ch.isspace() for ch in server):
             raise SyncError(f"{where}: invalid server")
         port = raw.get("server_port")
-        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        if (
+            not isinstance(port, int)
+            or isinstance(port, bool)
+            or not 1 <= port <= 65535
+        ):
             raise SyncError(f"{where}: invalid server_port")
 
         if ob_type == "vless":
-            if not isinstance(raw.get("uuid"), str) or not UUID_RE.fullmatch(raw["uuid"]):
+            if not isinstance(raw.get("uuid"), str) or not UUID_RE.fullmatch(
+                raw["uuid"]
+            ):
                 raise SyncError(f"{where}: invalid vless uuid")
             if "flow" in raw and not _is_safe_text(raw["flow"], 64):
                 raise SyncError(f"{where}: invalid flow")
@@ -214,7 +251,9 @@ def validate_outbounds(doc: list) -> list[dict]:
                 raise SyncError(f"{where}: trojan requires tls")
             _check_tls(ob_type, raw["tls"], where)
         elif ob_type == "shadowsocks":
-            if not _is_safe_text(raw.get("method"), 64) or not _is_safe_text(raw.get("password"), 512):
+            if not _is_safe_text(raw.get("method"), 64) or not _is_safe_text(
+                raw.get("password"), 512
+            ):
                 raise SyncError(f"{where}: invalid shadowsocks fields")
         elif ob_type == "hysteria2":
             if "password" in raw and not isinstance(raw["password"], str):
@@ -223,7 +262,9 @@ def validate_outbounds(doc: list) -> list[dict]:
                 raise SyncError(f"{where}: hysteria2 requires tls")
             _check_tls(ob_type, raw["tls"], where)
         elif ob_type == "tuic":
-            if not isinstance(raw.get("uuid"), str) or not UUID_RE.fullmatch(raw["uuid"]):
+            if not isinstance(raw.get("uuid"), str) or not UUID_RE.fullmatch(
+                raw["uuid"]
+            ):
                 raise SyncError(f"{where}: invalid tuic uuid")
             if not _is_safe_text(raw.get("password"), 512):
                 raise SyncError(f"{where}: invalid tuic password")
@@ -231,7 +272,9 @@ def validate_outbounds(doc: list) -> list[dict]:
                 raise SyncError(f"{where}: invalid congestion_control")
             if raw.get("udp_relay_mode") not in {"native", "quic"}:
                 raise SyncError(f"{where}: invalid udp_relay_mode")
-            if "zero_rtt_handshake" in raw and not isinstance(raw["zero_rtt_handshake"], bool):
+            if "zero_rtt_handshake" in raw and not isinstance(
+                raw["zero_rtt_handshake"], bool
+            ):
                 raise SyncError(f"{where}: invalid zero_rtt_handshake")
             if "heartbeat" in raw and not _is_safe_text(raw["heartbeat"], 32):
                 raise SyncError(f"{where}: invalid heartbeat")
@@ -252,7 +295,11 @@ def load_main_users() -> list[dict]:
     if not isinstance(inbounds, list):
         raise SyncError("main sing-box config has no inbounds")
     inbound = next(
-        (item for item in inbounds if isinstance(item, dict) and item.get("type") == "vless"),
+        (
+            item
+            for item in inbounds
+            if isinstance(item, dict) and item.get("type") == "vless"
+        ),
         None,
     )
     if inbound is None:
@@ -266,7 +313,11 @@ def load_main_users() -> list[dict]:
         if not isinstance(raw, dict):
             raise SyncError(f"main user[{idx}] is not an object")
         name, uuid = raw.get("name"), raw.get("uuid")
-        if not isinstance(name, str) or not USER_NAME_RE.fullmatch(name) or name in names:
+        if (
+            not isinstance(name, str)
+            or not USER_NAME_RE.fullmatch(name)
+            or name in names
+        ):
             raise SyncError(f"main user[{idx}] has invalid or duplicate name")
         if not isinstance(uuid, str) or not UUID_RE.fullmatch(uuid):
             raise SyncError(f"main user[{idx}] has invalid uuid")
@@ -281,16 +332,20 @@ def load_rule_sets() -> list[dict]:
         path = RULE_SET_DIR / filename
         if not path.is_file():
             raise SyncError(f"missing rule-set {filename}")
-        sets.append({
-            "type": "local",
-            "tag": tag,
-            "format": "binary",
-            "path": str(path),
-        })
+        sets.append(
+            {
+                "type": "local",
+                "tag": tag,
+                "format": "binary",
+                "path": str(path),
+            }
+        )
     return sets
 
 
-def build_gate_config(users: list[dict], outbounds: list[dict], rule_sets: list[dict]) -> dict:
+def build_gate_config(
+    users: list[dict], outbounds: list[dict], rule_sets: list[dict]
+) -> dict:
     tags = [ob["tag"] for ob in outbounds]
     fail_closed = not tags
     final_tag = BLOCK_TAG if fail_closed else AUTO_TAG
@@ -301,24 +356,28 @@ def build_gate_config(users: list[dict], outbounds: list[dict], rule_sets: list[
         *outbounds,
     ]
     if not fail_closed:
-        config_outbounds.append({
-            "type": "urltest",
-            "tag": AUTO_TAG,
-            "outbounds": tags,
-            "url": URLTEST_URL,
-            "interval": "60s",
-            "tolerance": 100,
-        })
+        config_outbounds.append(
+            {
+                "type": "urltest",
+                "tag": AUTO_TAG,
+                "outbounds": tags,
+                "url": URLTEST_URL,
+                "interval": "60s",
+                "tolerance": 100,
+            }
+        )
 
     return {
         "log": {"level": "warn", "timestamp": True},
-        "inbounds": [{
-            "type": "vless",
-            "tag": GATE_INBOUND_TAG,
-            "listen": GATE_BIND,
-            "listen_port": PUBLIC_PORT,
-            "users": users,
-        }],
+        "inbounds": [
+            {
+                "type": "vless",
+                "tag": GATE_INBOUND_TAG,
+                "listen": GATE_BIND,
+                "listen_port": PUBLIC_PORT,
+                "users": users,
+            }
+        ],
         "outbounds": config_outbounds,
         "route": {
             "rules": [
@@ -344,7 +403,11 @@ def build_gate_config(users: list[dict], outbounds: list[dict], rule_sets: list[
             ],
             "final": "dns-tcp",
             "rules": [
-                {"rule_set": "geosite-ads", "action": "predefined", "rcode": "NXDOMAIN"},
+                {
+                    "rule_set": "geosite-ads",
+                    "action": "predefined",
+                    "rcode": "NXDOMAIN",
+                },
                 {"rule_set": ["geosite-ru"], "server": "dns-ru"},
                 {
                     "domain_suffix": [".ru", ".su", ".xn--p1ai"],
@@ -358,58 +421,74 @@ def build_gate_config(users: list[dict], outbounds: list[dict], rule_sets: list[
 def build_subscription(users: list[dict]) -> list[dict]:
     profiles = []
     for user in users:
-        profiles.append({
-            "remarks": f"protator-{user['name']}",
-            "log": {"loglevel": "warning"},
-            "inbounds": [
-                {
-                    "tag": "socks", "port": 10808, "listen": "127.0.0.1",
-                    "protocol": "socks",
-                    "settings": {"auth": "noauth", "udp": True},
-                    "sniffing": {
-                        "enabled": True,
-                        "destOverride": ["http", "tls", "quic"],
-                        "routeOnly": True,
-                    },
-                },
-                {
-                    "tag": "http", "port": 10809, "listen": "127.0.0.1",
-                    "protocol": "http",
-                    "settings": {"allowTransparent": False},
-                },
-            ],
-            "outbounds": [
-                {
-                    "tag": "proxy",
-                    "protocol": "vless",
-                    "settings": {
-                        "vnext": [{
-                            "address": PUBLIC_HOST,
-                            "port": PUBLIC_PORT,
-                            "users": [{"id": user["uuid"], "encryption": "none"}],
-                        }]
-                    },
-                    "streamSettings": {"network": "tcp", "security": "none"},
-                },
-                {"tag": "direct", "protocol": "freedom", "settings": {}},
-                {"tag": "block", "protocol": "blackhole", "settings": {}},
-            ],
-            "dns": {
-                "queryStrategy": "UseIPv4",
-                "servers": [
+        profiles.append(
+            {
+                "remarks": f"protator-{user['name']}",
+                "log": {"loglevel": "warning"},
+                "inbounds": [
                     {
-                        "address": "https+local://77.88.8.8/dns-query",
-                        "domains": ["regexp:.*\\.ru$", "regexp:.*\\.su$", "regexp:.*\\.xn--p1ai$"],
-                        "skipFallback": True,
+                        "tag": "socks",
+                        "port": 10808,
+                        "listen": "127.0.0.1",
+                        "protocol": "socks",
+                        "settings": {"auth": "noauth", "udp": True},
+                        "sniffing": {
+                            "enabled": True,
+                            "destOverride": ["http", "tls", "quic"],
+                            "routeOnly": True,
+                        },
                     },
-                    {"address": "https://1.1.1.1/dns-query", "skipFallback": True},
+                    {
+                        "tag": "http",
+                        "port": 10809,
+                        "listen": "127.0.0.1",
+                        "protocol": "http",
+                        "settings": {"allowTransparent": False},
+                    },
                 ],
-            },
-            "routing": {
-                "domainStrategy": "AsIs",
-                "rules": [{"type": "field", "ip": PRIVATE_CIDRS, "outboundTag": "direct"}],
-            },
-        })
+                "outbounds": [
+                    {
+                        "tag": "proxy",
+                        "protocol": "vless",
+                        "settings": {
+                            "vnext": [
+                                {
+                                    "address": PUBLIC_HOST,
+                                    "port": PUBLIC_PORT,
+                                    "users": [
+                                        {"id": user["uuid"], "encryption": "none"}
+                                    ],
+                                }
+                            ]
+                        },
+                        "streamSettings": {"network": "tcp", "security": "none"},
+                    },
+                    {"tag": "direct", "protocol": "freedom", "settings": {}},
+                    {"tag": "block", "protocol": "blackhole", "settings": {}},
+                ],
+                "dns": {
+                    "queryStrategy": "UseIPv4",
+                    "servers": [
+                        {
+                            "address": "https+local://77.88.8.8/dns-query",
+                            "domains": [
+                                "regexp:.*\\.ru$",
+                                "regexp:.*\\.su$",
+                                "regexp:.*\\.xn--p1ai$",
+                            ],
+                            "skipFallback": True,
+                        },
+                        {"address": "https://1.1.1.1/dns-query", "skipFallback": True},
+                    ],
+                },
+                "routing": {
+                    "domainStrategy": "AsIs",
+                    "rules": [
+                        {"type": "field", "ip": PRIVATE_CIDRS, "outboundTag": "direct"}
+                    ],
+                },
+            }
+        )
     return profiles
 
 
@@ -427,7 +506,13 @@ def collect_secrets(config: dict) -> set[str]:
         elif isinstance(node, list):
             for item in node:
                 walk(item, key)
-        elif isinstance(node, str) and key.lower() in {"uuid", "password", "auth", "public_key", "short_id"}:
+        elif isinstance(node, str) and key.lower() in {
+            "uuid",
+            "password",
+            "auth",
+            "public_key",
+            "short_id",
+        }:
             if len(node) >= 6:
                 values.add(node)
 
@@ -441,7 +526,9 @@ def sanitize(text: str, secrets: set[str]) -> str:
     return text
 
 
-def validate_with_singbox(rendered: bytes, temp_dir: Path | None, secrets: set[str]) -> None:
+def validate_with_singbox(
+    rendered: bytes, temp_dir: Path | None, secrets: set[str]
+) -> None:
     try:
         if temp_dir is not None:
             temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -517,7 +604,9 @@ def restart_service() -> None:
         raise SyncError(f"cannot restart {GATE_SERVICE}") from None
     if result.returncode != 0:
         detail = " ".join((result.stderr or "").split())[:200]
-        raise SyncError(f"restart {GATE_SERVICE} failed rc={result.returncode}: {detail}")
+        raise SyncError(
+            f"restart {GATE_SERVICE} failed rc={result.returncode}: {detail}"
+        )
     # Type=simple makes `systemctl restart` return as soon as the process is
     # spawned; require the unit to stay active for a beat so a bind/runtime
     # failure that exits milliseconds later still triggers the rollback.
@@ -585,6 +674,75 @@ def gate_config_is_active(raw: bytes | None) -> bool:
     return any(isinstance(ob, dict) and ob.get("tag") == AUTO_TAG for ob in outbounds)
 
 
+def send_webhook(kind: str, severity: str, message: str) -> bool:
+    """Post one alert event. The webhook URL is a secret and is never logged."""
+    if not ALERT_WEBHOOK:
+        return False
+    payload = json.dumps(
+        {
+            "kind": kind,
+            "severity": severity,
+            "message": message,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        ALERT_WEBHOOK,
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=5.0) as resp:
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        print("gate-sync: alert delivery failed", file=sys.stderr, flush=True)
+        return False
+
+
+def update_hold_state(hold: bool, now: float | None = None) -> bool:
+    """Track how long the gate has been in hold and alert once past the threshold.
+
+    The timer runs every 2 minutes, so the start of a hold is remembered in a
+    small state file and removed as soon as the export recovers. Returns True
+    when this run delivered the hold alert.
+    """
+    now = time.time() if now is None else now
+    if not hold:
+        try:
+            HOLD_STATE_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    state = {}
+    try:
+        state = json.loads(HOLD_STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        state = {}
+    since = state.get("since") if isinstance(state, dict) else None
+    if not isinstance(since, (int, float)):
+        since = now
+    alerted = bool(isinstance(state, dict) and state.get("alerted"))
+    sent = False
+    if not alerted and now - since >= HOLD_ALERT_SECONDS:
+        sent = send_webhook(
+            "gate_hold",
+            "warning",
+            f"gate-sync: stable slice empty for {int(now - since)}s; holding last active gate config",
+        )
+        if sent:
+            alerted = True
+    try:
+        HOLD_STATE_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        HOLD_STATE_PATH.write_text(
+            json.dumps({"since": since, "alerted": alerted}), encoding="utf-8"
+        )
+    except OSError:
+        pass
+    return sent
+
+
 def sync(dry_run: bool) -> int:
     url = source_url()
     doc = fetch_stable(url)
@@ -641,6 +799,8 @@ def sync(dry_run: bool) -> int:
         state = "active"
     else:
         state = "fail-closed"
+    if not dry_run:
+        update_hold_state(hold)
     print(
         f"gate-sync: stable={len(outbounds)} profiles={len(users)} state={state} "
         f"config={'changed' if config_changed else 'unchanged'} "
@@ -652,8 +812,11 @@ def sync(dry_run: bool) -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true",
-                        help="fetch and validate, but write nothing and restart nothing")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="fetch and validate, but write nothing and restart nothing",
+    )
     args = parser.parse_args(argv)
 
     lock_handle = None

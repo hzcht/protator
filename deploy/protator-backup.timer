@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily protator state backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=10m
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target

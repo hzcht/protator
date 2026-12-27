@@ -253,7 +253,7 @@ protator -config config/config.toml -reload    # POST /api/config/reload
 | WS notifier | `internal/app/adminws.go` | 1s tick | Coalesced deltas, skipped without clients |
 | export refresh | `internal/app/export.go` | `export.refresh_minutes` (5m) | Rebuild the proven-tier random sample and the curated stable slice for the list service |
 | gate sync | `deploy/gate/protator-gate-sync.timer` | `OnUnitActiveSec=2min` (30s after boot) | Fetch `?stable=1&format=singbox` from the loopback export, validate/render `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`; restart only on config change, backup/rollback on failure |
-| load smoke | `deploy/protator-load-smoke.timer` | `OnUnitActiveSec=12h` (10m after boot) | Runs `deploy/load-smoke.sh` (a light `servertest/stress.sh` pass, 200 requests per front) and appends one summary line per front to `data/load-smoke.log` |
+| load smoke | `deploy/protator-load-smoke.timer` | `OnUnitActiveSec=12h` (10m after boot) | Runs `deploy/load-smoke.sh` (a light `servertest/stress.sh` pass, 200 requests per front), appends one summary line per front to `data/load-smoke.log` and posts a `load_smoke` webhook alert on any FAIL |
 
 ## 8. Candidate pool
 
@@ -459,7 +459,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 
 | Key | Default | Description |
 |---|---|---|
-| `webhook_url` | `""` | Optional endpoint for watchdog events; redacted in `/api/config` |
+| `webhook_url` | `""` | Optional endpoint for watchdog events (`{kind,severity,message,time}`); redacted in `/api/config`; the load-smoke script posts `load_smoke` to it too, and gate-sync uses `PROTATOR_ALERT_WEBHOOK` for `gate_hold` |
 | `webhook_cooldown` | `15m` | Minimum interval per event kind |
 | `webhook_timeout` | `5s` | Single POST timeout |
 
@@ -479,7 +479,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 
 `format=txt|json|singbox|clash|xray|v2rayn` — `txt` (default) is one proxy URL per line, `json` is `{url,schema,host,port}` rows. `format=singbox` requires `stable=1` and returns sing-box outbound objects; `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment; `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped); `format=v2rayn` returns a base64 newline subscription of share links. All formats carry credentials — keep the listener loopback-only. An empty stable slice returns `[]`.
 
-The `deploy/gate/` consumer runs from `protator-gate-sync.timer` (30 s after boot, then every 2 min): it fetches the stable sing-box export, validates/renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, runs `sing-box check`, replaces them atomically (with `config.json.bak`), restarts `protator-gate.service` only when the rendered config changed, and rolls back on restart failure. A fetch/validation failure leaves the previous config in place.
+The `deploy/gate/` consumer runs from `protator-gate-sync.timer` (30 s after boot, then every 2 min): it fetches the stable sing-box export, validates/renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, runs `sing-box check`, replaces them atomically (with `config.json.bak`), restarts `protator-gate.service` only when the rendered config changed, and rolls back on restart failure. A fetch/validation failure leaves the previous config in place. When the stable slice is empty and the previous gate config was active, the script holds it (`state=hold`) and, once the hold lasts past `PROTATOR_HOLD_ALERT_SECONDS` (default 600s), posts one `gate_hold` webhook alert per episode to `PROTATOR_ALERT_WEBHOOK`; the hold clock resets as soon as the state leaves hold.
 
 The gate config is a snapshot between sync runs, so a newly eligible tunnel appears after the next export rebuild (`refresh_minutes`, default 5m) plus a timer tick. With no stable tunnels its final outbound is `block` (fail closed) while private/RU direct rules stay intact.
 
