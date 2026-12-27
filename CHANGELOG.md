@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Tagged releases get a heading with the tag's date; unreleased work lives in
 `## [Unreleased]`.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-27
 
 ### Added
 
