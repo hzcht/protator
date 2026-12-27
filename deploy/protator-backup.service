@@ -4,6 +4,13 @@ After=protator-soak.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/proj/deploy/backup.sh
+WorkingDirectory=/opt/proj
+Environment=PROTATOR_DATA_DIR=/opt/protator-soak/data
+Environment=PROTATOR_CONFIG=/opt/protator-soak/config.toml
+Environment=PROTATOR_BACKUP_DIR=/var/backups/protator
 # Optional off-host copy (rsync target, e.g. backup@host:/srv/backups/protator/):
 # Environment=PROTATOR_BACKUP_REMOTE=backup@host:/srv/backups/protator/
+ExecStart=/bin/bash /opt/proj/deploy/backup.sh
+Nice=10
+PrivateTmp=true
+NoNewPrivileges=true
