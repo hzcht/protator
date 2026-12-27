@@ -220,7 +220,7 @@ flowchart TB
 | `POST /api/sources/cooldown` | Clear a source's cooldown |
 | `POST /api/collector/wake` | Force a collector cycle |
 | `POST /api/shutdown` | Graceful stop (drain, save, flush) |
-| `GET /api/metrics` | Counters, rates, gauges; `?format=text` flat Prometheus lines; `?format=prometheus` labeled families (per-front requests, check failure stages, dial failure classes) + histograms (`serve_dial_seconds`, `serve_ttfb_seconds`) + `protator_*` gauges |
+| `GET /api/metrics` | Counters, rates, gauges; `?format=text` flat Prometheus lines; `?format=prometheus` labeled families (per-front requests, check failure stages, dial failure classes) + histograms (`serve_dial_seconds`, `serve_ttfb_seconds`) + `protator_*` gauges; scrape example in `deploy/prometheus.yml` |
 | `GET /api/logs?category=...` | In-memory log tail (`collector`/`checker`/`serve`/`system`) |
 | `GET /api/config` | Effective config with secrets redacted |
 | `GET /api/stats/history` | 24h ring (1440 samples): queue live/hot/proven, pool candidates, rates (requests, checks, dial failures, served_ok, reval dropped) |

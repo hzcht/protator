@@ -1,0 +1,19 @@
+# Example Prometheus scrape job for protator's admin metrics endpoint.
+#
+# The admin API is loopback-only and token-gated: put the token in a file
+# readable by the Prometheus user (chmod 600), never in this file or in the
+# URL. Create it on the protator host without printing the token:
+#   umask 077
+#   sed -n 's/^admin_token[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' \
+#       /opt/protator-soak/config.toml > /etc/protator-scrape/token
+scrape_configs:
+  - job_name: protator
+    scrape_interval: 30s
+    metrics_path: /api/metrics
+    params:
+      format: ["prometheus"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/protator-scrape/token
+    static_configs:
+      - targets: ["127.0.0.1:19090"]

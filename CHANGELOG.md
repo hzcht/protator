@@ -15,6 +15,9 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   per hold episode after `PROTATOR_HOLD_ALERT_SECONDS` (default 600s); both use
   the existing `{kind,severity,message,time}` payload and stay log-only when
   no URL is configured.
+- **Prometheus scrape example.** `deploy/prometheus.yml` shows a token-file
+  scrape job for `/api/metrics?format=prometheus`; `main/OPS.md` lists the
+  useful series and curl alternative.
 - **State backup.** `deploy/backup.sh` with `protator-backup.{service,timer}`
   snapshots `proxy.lst`, `good_proxies.last`, `proven.idx`, `sites.idx`,
   `candidates.lst` and `config.toml` into a mode-600 daily archive (keeps 7)
