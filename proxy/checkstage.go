@@ -126,6 +126,10 @@ func recordCheckDuration(d time.Duration) {
 		Stats.CheckDurLE15.Add(1)
 	case d <= 60*time.Second:
 		Stats.CheckDurLE60.Add(1)
+	case d <= 90*time.Second:
+		Stats.CheckDurLE90.Add(1)
+	case d <= 120*time.Second:
+		Stats.CheckDurLE120.Add(1)
 	case d <= 230*time.Second:
 		Stats.CheckDurLE230.Add(1)
 	default:
@@ -146,6 +150,10 @@ func recordCheckPassDuration(d time.Duration) {
 		Stats.CheckPassDurLE15.Add(1)
 	case d <= 60*time.Second:
 		Stats.CheckPassDurLE60.Add(1)
+	case d <= 90*time.Second:
+		Stats.CheckPassDurLE90.Add(1)
+	case d <= 120*time.Second:
+		Stats.CheckPassDurLE120.Add(1)
 	case d <= 230*time.Second:
 		Stats.CheckPassDurLE230.Add(1)
 	default:

@@ -230,6 +230,8 @@ type Registry struct {
 	CheckDurLE5   atomic.Int64
 	CheckDurLE15  atomic.Int64
 	CheckDurLE60  atomic.Int64
+	CheckDurLE90  atomic.Int64
+	CheckDurLE120 atomic.Int64
 	CheckDurLE230 atomic.Int64
 	CheckDurGT230 atomic.Int64
 	// Same buckets restricted to passing checks: lets an operator see whether
@@ -239,6 +241,8 @@ type Registry struct {
 	CheckPassDurLE5   atomic.Int64
 	CheckPassDurLE15  atomic.Int64
 	CheckPassDurLE60  atomic.Int64
+	CheckPassDurLE90  atomic.Int64
+	CheckPassDurLE120 atomic.Int64
 	CheckPassDurLE230 atomic.Int64
 	CheckPassDurGT230 atomic.Int64
 	// The TCP pre-dial stage on its own: a dead host costs one SYN timeout per
@@ -432,12 +436,16 @@ func (r *Registry) Reset() {
 	r.CheckDurLE5.Store(0)
 	r.CheckDurLE15.Store(0)
 	r.CheckDurLE60.Store(0)
+	r.CheckDurLE90.Store(0)
+	r.CheckDurLE120.Store(0)
 	r.CheckDurLE230.Store(0)
 	r.CheckDurGT230.Store(0)
 	r.CheckPassDurLE1.Store(0)
 	r.CheckPassDurLE5.Store(0)
 	r.CheckPassDurLE15.Store(0)
 	r.CheckPassDurLE60.Store(0)
+	r.CheckPassDurLE90.Store(0)
+	r.CheckPassDurLE120.Store(0)
 	r.CheckPassDurLE230.Store(0)
 	r.CheckPassDurGT230.Store(0)
 	r.CheckTCPNanos.Store(0)
@@ -563,12 +571,16 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"check_duration_le_5s_total":            r.CheckDurLE5.Load(),
 		"check_duration_le_15s_total":           r.CheckDurLE15.Load(),
 		"check_duration_le_60s_total":           r.CheckDurLE60.Load(),
+		"check_duration_le_90s_total":           r.CheckDurLE90.Load(),
+		"check_duration_le_120s_total":          r.CheckDurLE120.Load(),
 		"check_duration_le_230s_total":          r.CheckDurLE230.Load(),
 		"check_duration_gt_230s_total":          r.CheckDurGT230.Load(),
 		"check_pass_duration_le_1s_total":       r.CheckPassDurLE1.Load(),
 		"check_pass_duration_le_5s_total":       r.CheckPassDurLE5.Load(),
 		"check_pass_duration_le_15s_total":      r.CheckPassDurLE15.Load(),
 		"check_pass_duration_le_60s_total":      r.CheckPassDurLE60.Load(),
+		"check_pass_duration_le_90s_total":      r.CheckPassDurLE90.Load(),
+		"check_pass_duration_le_120s_total":     r.CheckPassDurLE120.Load(),
 		"check_pass_duration_le_230s_total":     r.CheckPassDurLE230.Load(),
 		"check_pass_duration_gt_230s_total":     r.CheckPassDurGT230.Load(),
 		"check_tcp_ns_total":                    r.CheckTCPNanos.Load(),

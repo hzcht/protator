@@ -133,8 +133,8 @@ flowchart TB
 | where it failed | `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total` (one per failure; includes revalidations) |
 | budget exhausted | `check_fail_budget_total` |
 | TLS honesty evidence | `check_tls_honest_total`, `check_tls_forged_total`, `check_tls_inconclusive_total`; breakdown `check_tls_inconclusive_dial_total`, `check_tls_inconclusive_timeout_total`, `check_tls_handshake_failed_total` |
-| fresh check duration | `check_duration_le_1s_total`, `_le_5s_`, `_le_15s_`, `_le_60s_`, `_le_230s_`, `_gt_230s_` |
-| passing check duration | `check_pass_duration_le_1s_total`, `_le_5s_`, `_le_15s_`, `_le_60s_`, `_le_230s_`, `_gt_230s_` (successful checks only; same buckets) |
+| fresh check duration | `check_duration_le_1s_total`, `_le_5s_`, `_le_15s_`, `_le_60s_`, `_le_90s_`, `_le_120s_`, `_le_230s_`, `_gt_230s_` |
+| passing check duration | `check_pass_duration_le_1s_total`, `_le_5s_`, `_le_15s_`, `_le_60s_`, `_le_90s_`, `_le_120s_`, `_le_230s_`, `_gt_230s_` (successful checks only; same buckets) |
 | TCP pre-dial cost | `check_tcp_dials_total`, `check_tcp_ns_total`, `check_tcp_timeouts_total` |
 | revalidation throughput | `reval_checked_total` (duration histogram excludes revalidations) |
 | fresh vs pool re-probe | `fresh_checks_total`/`fresh_checks_passed_total`, `reprobe_checks_total`/`reprobe_checks_passed_total`; the two total counters sum to `checks_total` (re-probe is a transient `Candidate` marker set by `emitPoolBatch`, never persisted in the pool line) |

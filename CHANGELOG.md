@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Tagged releases get a heading with the tag's date; unreleased work lives in
 `## [Unreleased]`.
 
+## [Unreleased]
+
+### Added
+
+- **Finer check-duration buckets.** `check_duration_*` and
+  `check_pass_duration_*` split the 60-230s bucket at 90s and 120s
+  (`le_90s`, `le_120s`) so the effect of the whole-attempt clock fix on the
+  slow tail stays visible.
+
 ## [0.3.1] - 2026-12-27
 
 ### Added
