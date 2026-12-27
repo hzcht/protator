@@ -223,3 +223,14 @@ sudo systemctl start protator-gate-sync.service
 `deploy/backup.sh` снимает согласованный снимок состояния (`data/proxy.lst`, `good_proxies.last`, `proven.idx`, `sites.idx`, `candidates.lst` и `config.toml`) в `PROTATOR_BACKUP_DIR` (по умолчанию `/var/backups/protator`) архивом `protator-<UTC>.tar.gz` с правами `0600`; хранятся последние `PROTATOR_BACKUP_KEEP` (7) архивов. Если задан `PROTATOR_BACKUP_REMOTE` (`user@host:/path/`), архив после записи копируется туда `rsync`. Установка на сервере: скопировать `deploy/backup.sh`, `protator-backup.service` и `protator-backup.timer` в `/etc/systemd/system/` (или указать `ExecStart` на `/opt/proj/deploy/backup.sh`), выполнить `systemctl daemon-reload && systemctl enable --now protator-backup.timer` (ежедневно, `Persistent=true`). Целевой каталог создаётся скриптом; архив содержит секреты из `config.toml`, поэтому каталог и архив должны оставаться недоступными другим пользователям.
 
 Восстановление (проверять на свободной машине/каталоге, не поверх работающего сервиса): остановить `protator-soak.service`; распаковать архив во временный каталог; скопировать `proxy.lst`, `good_proxies.last`, `proven.idx`, `sites.idx`, `candidates.lst` в `data/` (при необходимости `sites.idx` можно не восстанавливать — он пересоберётся), `config.toml` — в каталог конфига; выставить владельца/права; запустить сервис и проверить `/health` (`queue_live`, `queue_proven`), `/ready=200`, свежие beat'ы и `stable` в экспорте.
+
+## 13. Чек-лист раскрытия фронтов (перед реальными клиентами)
+
+- Слушатели: `server.listen`/`listen_https`/`socks5.listen` по умолчанию на loopback; для выхода наружу осознанно менять на `0.0.0.0:port`.
+- Аутентификация: `server.proxy_auth` непустой (`user:pass`), `server.require_proxy_auth = true` (открытый не-loopback старт — ошибка, так и оставить).
+- Лимит клиентов: `server.client_rate_limit_per_min` (0 выключено; перед раскрытием задать ненулевое значение — счётчик `front_rate_limited_total`).
+- Назначения: `server.deny_destinations` (по умолчанию приватные/bogon CIDR; не отключать без причины).
+- TLS фронта: либо `tls_cert_file`/`tls_key_file` (оба вместе), либо автогенерируемый self-signed; ACME/Let's Encrypt в коде отсутствует.
+- Цепочка: `chain_proxy` только TCP, socks4/hy2/tuic не чейнятся; для UDP-исходящих — без цепочки.
+- Админка и экспорт: `server.admin_listen` и `[export].listen` остаются на loopback; `admin_token` задан (иначе предупреждение при не-loopback привязке); `alerts.webhook_url` заполнен, иначе алерты только в логе.
+- Проверка: `protator -status`, `load-smoke.sh` до/после смены биндов, затем наблюдать `requests_total`/`served_ok_total`/`serve_failures_total` и `/ready`.
