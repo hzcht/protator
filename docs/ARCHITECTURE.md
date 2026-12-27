@@ -254,6 +254,7 @@ protator -config config/config.toml -reload    # POST /api/config/reload
 | export refresh | `internal/app/export.go` | `export.refresh_minutes` (5m) | Rebuild the proven-tier random sample and the curated stable slice for the list service |
 | gate sync | `deploy/gate/protator-gate-sync.timer` | `OnUnitActiveSec=2min` (30s after boot) | Fetch `?stable=1&format=singbox` from the loopback export, validate/render `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`; restart only on config change, backup/rollback on failure |
 | load smoke | `deploy/protator-load-smoke.timer` | `OnUnitActiveSec=12h` (10m after boot) | Runs `deploy/load-smoke.sh` (a light `servertest/stress.sh` pass, 200 requests per front), appends one summary line per front to `data/load-smoke.log` and posts a `load_smoke` webhook alert on any FAIL |
+| state backup | `deploy/protator-backup.timer` | `OnCalendar=daily` (persistent) | Runs `deploy/backup.sh`: tars `data/{proxy.lst,good_proxies.last,proven.idx,sites.idx,candidates.lst}` + `config.toml` into a mode-600 archive in `PROTATOR_BACKUP_DIR` (keeps `PROTATOR_BACKUP_KEEP`=7) and optionally rsyncs it to `PROTATOR_BACKUP_REMOTE` |
 
 ## 8. Candidate pool
 

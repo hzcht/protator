@@ -21,12 +21,14 @@ members=()
 for f in proxy.lst good_proxies.last proven.idx sites.idx candidates.lst; do
     [ -f "$DATA_DIR/$f" ] && members+=("$f")
 done
+nfiles=${#members[@]}
 args=()
 if [ "${#members[@]}" -gt 0 ]; then
     args+=(-C "$DATA_DIR" "${members[@]}")
 fi
 if [ -f "$CFG" ]; then
     args+=(-C "$(dirname "$CFG")" "$(basename "$CFG")")
+    nfiles=$((nfiles + 1))
 fi
 if [ "${#args[@]}" -eq 0 ]; then
     echo "backup: no state files found under $DATA_DIR or $CFG" >&2
@@ -58,5 +60,5 @@ if [ -n "$REMOTE" ]; then
         rc=1
     fi
 fi
-echo "backup: wrote $name files=${#args[@]}"
+echo "backup: wrote $name files=$nfiles"
 exit "$rc"
