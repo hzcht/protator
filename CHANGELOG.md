@@ -21,6 +21,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Content tests and caches.** Content probes return as soon as every test failed instead of burning the budget, and transport-cache eviction counts only the entry it removed.
 - **Config defaults warnings.** `pick_fresh_window` compares effective values so an omitted `revalidate_interval` still warns, and an invalid `logging.format` logs the value it rejected.
 - **Probe cleanup.** GeoIP readers are closed when the content-test file fails to load, and the collector drops the dead rotation window and keeps the cycle cap only as a safety net.
+- **Hot reload without data races.** Config reload builds a new snapshot and publishes it atomically to the checker, collector and admin; workers read an immutable snapshot instead of sharing fields mutated in place.
 
 ### Changed
 

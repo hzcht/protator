@@ -39,7 +39,7 @@ func (a *admin) healthView(tls bool) map[string]interface{} {
 		m["worker_restarts"] = a.workers.Restarts()
 	}
 	if a.beats != nil {
-		m["beats"] = a.beats.view(a.cfg.Storage.RevalidateInterval.Duration, a.cfg.Collector.CycleSleep.Duration, a.cfg.Storage.SaveInterval.Duration, exportRefreshInterval(a.cfg))
+		m["beats"] = a.beats.view(a.config().Storage.RevalidateInterval.Duration, a.config().Collector.CycleSleep.Duration, a.config().Storage.SaveInterval.Duration, exportRefreshInterval(a.config()))
 	}
 	counters := proxy.Stats.Snapshot()
 	for _, k := range []string{
@@ -325,7 +325,7 @@ func isSecretField(name string) bool {
 
 func (a *admin) handleConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{
-		"effective_config": redactedConfig(a.cfg),
+		"effective_config": redactedConfig(a.config()),
 		"config_path":      a.cfgPath,
 	})
 }
@@ -334,7 +334,7 @@ func (a *admin) handleConfig(w http.ResponseWriter, r *http.Request) {
 // server.admin_token is set. The health probes stay open: a supervisor that
 // cannot authenticate would report a broken service instead of an unready one.
 func (a *admin) requireAdminToken(next http.HandlerFunc) http.HandlerFunc {
-	token := a.cfg.Server.AdminToken
+	token := a.config().Server.AdminToken
 	if token == "" {
 		return next
 	}
@@ -353,7 +353,7 @@ func (a *admin) requireAdminToken(next http.HandlerFunc) http.HandlerFunc {
 // The gate runs on the HTTP upgrade request, before the hijack: a rejected
 // handshake never becomes a socket, and the page passes ?token= in the WS URL.
 func (a *admin) requireAdminTokenWS(next http.Handler) http.Handler {
-	token := a.cfg.Server.AdminToken
+	token := a.config().Server.AdminToken
 	if token == "" {
 		return next
 	}

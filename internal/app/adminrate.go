@@ -72,7 +72,7 @@ func (l *ipRateLimiter) allow(key string) bool {
 func (a *admin) limitMutating(next http.HandlerFunc) http.HandlerFunc {
 	a.rateOnce.Do(func() {
 		if a.rateLimiter == nil {
-			a.rateLimiter = newIPRateLimiter(a.cfg.Server.AdminRatePerMinute)
+			a.rateLimiter = newIPRateLimiter(a.config().Server.AdminRatePerMinute)
 		}
 	})
 	limiter := a.rateLimiter

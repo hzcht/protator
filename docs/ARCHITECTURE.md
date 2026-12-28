@@ -352,10 +352,10 @@ The defaults below are the shipped `config/config.toml` values. Keys commented o
 | `admin_listen` | `127.0.0.1:9090` | Admin listener (empty disables) |
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
-| `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions across the HTTP, HTTPS, and SOCKS5 fronts (1-minute window); rejections are counted in `front_rate_limited_total` |
+| `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions, applied independently by each of the HTTP, HTTPS, and SOCKS5 fronts (each keeps its own 1-minute window); rejections are counted in `front_rate_limited_total` |
 | `smoke_interval` | `6h` | Periodic self-smoke through the local HTTP/HTTPS/SOCKS5 fronts (2 requests each); 0 also uses the default |
 | `smoke_url` | `http://checkip.amazonaws.com/` | Target URL for the self-smoke; `"off"` disables the loop |
-| `POST /api/config/reload` | — | Hot-reloads SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, and the `serve_countries` allowlist without restart. Listener/TLS/auth/admin/logging/chain changes require a restart. |
+| `POST /api/config/reload` | — | Hot-reloads SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, and the `serve_countries` allowlist without restart. Applied by copy-on-write: a new config snapshot is built, published atomically to the checker/collector/admin, and readers keep the previous immutable snapshot until the swap. Listener/TLS/auth/admin/logging/chain changes require a restart. |
 
 ### `[socks5]`
 

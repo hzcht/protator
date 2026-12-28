@@ -20,7 +20,10 @@ import (
 // Collector scrapes proxy-list pages (HTTP first, browser as fallback) and
 // pushes extracted candidates into the validation pipeline.
 type Collector struct {
-	cfg     *Config
+	cfg *Config
+	// cfgPtr holds the hot-reload snapshot; cfg is the bootstrap value for
+	// tests that build a Collector literal. Readers go through config().
+	cfgPtr  atomic.Pointer[Config]
 	ext     *Extractor
 	client  *http.Client
 	jar     http.CookieJar
@@ -65,6 +68,21 @@ var defaultUAs = []string{
 	"Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
 }
 
+// config returns the active configuration snapshot.
+func (c *Collector) config() *Config {
+	if p := c.cfgPtr.Load(); p != nil {
+		return p
+	}
+	return c.cfg
+}
+
+// SetConfig publishes a new configuration snapshot for hot-reload.
+func (c *Collector) SetConfig(cfg *Config) {
+	if cfg != nil {
+		c.cfgPtr.Store(cfg)
+	}
+}
+
 // NewCollector builds the collector, compiling the site-specific regexes.
 func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 	ext, err := NewExtractor(mustLoadRegexes(cfg.Collector.RegexFile))
@@ -98,6 +116,7 @@ func NewCollector(cfg *Config, bucket *Bucket) (*Collector, error) {
 	if cfg.Collector.UseBrowser {
 		c.browser = newBrowserPool(cfg.Collector.BrowserHead, cfg.Collector.PageTimeout.Duration)
 	}
+	c.cfgPtr.Store(cfg)
 	return c, nil
 }
 
@@ -122,8 +141,8 @@ func (c *Collector) aliveBySource() map[string]int {
 // channel lets an external watchdog (e.g. empty-queue alert) kick an
 // immediate cycle instead of waiting out CycleSleep.
 func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan struct{}) {
-	if err := c.stats.Load(c.cfg.Collector.StateFile); err != nil {
-		log.Printf("collector: state %s: %v (starting cold)", c.cfg.Collector.StateFile, err)
+	if err := c.stats.Load(c.config().Collector.StateFile); err != nil {
+		log.Printf("collector: state %s: %v (starting cold)", c.config().Collector.StateFile, err)
 	}
 	defer c.saveStats()
 	force := false
@@ -138,7 +157,7 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 			if n := c.collectStatic(ctx, out); n > 0 {
 				Stats.CandidatesEmitted.Add(int64(n))
 			}
-			sites, err := LoadSites(c.cfg.Collector.SitesFile)
+			sites, err := LoadSites(c.config().Collector.SitesFile)
 			if err != nil {
 				log.Printf("collector: %v", err)
 			} else {
@@ -158,7 +177,7 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 					}
 				}
 				force = false
-				if n := c.cfg.Collector.MaxSitesPerCycle; n > 0 && len(due) > n {
+				if n := c.config().Collector.MaxSitesPerCycle; n > 0 && len(due) > n {
 					if forced {
 						// A forced wake bypasses the schedule but still uses
 						// the priority-ordered head.
@@ -168,7 +187,7 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 						// reserve: untried/unproven sources keep a quota while
 						// the rest follows the due order (overdue first,
 						// priority breaks ties), so no due source starves.
-						due = c.stats.SelectDue(due, n, c.cfg.Collector.SourceExplorePercent)
+						due = c.stats.SelectDue(due, n, c.config().Collector.SourceExplorePercent)
 					}
 				}
 				if len(due) == 0 {
@@ -188,7 +207,7 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 		case <-wake:
 			force = true
 			log.Printf("collector: wake (emergency cycle)")
-		case <-time.After(c.cfg.Collector.CycleSleep.Duration):
+		case <-time.After(c.config().Collector.CycleSleep.Duration):
 		}
 	}
 }
@@ -196,11 +215,11 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 // saveStats persists per-source state. A failed write never stops collection:
 // the next cycle retries, and a cold start only loses ETag/backoff hints.
 func (c *Collector) saveStats() {
-	if c.cfg.Collector.StateFile == "" {
+	if c.config().Collector.StateFile == "" {
 		return
 	}
-	if err := c.stats.Save(c.cfg.Collector.StateFile); err != nil {
-		log.Printf("collector: save state %s: %v", c.cfg.Collector.StateFile, err)
+	if err := c.stats.Save(c.config().Collector.StateFile); err != nil {
+		log.Printf("collector: save state %s: %v", c.config().Collector.StateFile, err)
 	}
 }
 
@@ -209,7 +228,7 @@ func (c *Collector) saveStats() {
 // dedup/attribution path as scraped sites. seenRecently still applies, so an
 // unchanged file is not re-submitted to the checker every cycle.
 func (c *Collector) collectStatic(ctx context.Context, out chan<- Candidate) int {
-	path := strings.TrimSpace(c.cfg.Collector.StaticLinksFile)
+	path := strings.TrimSpace(c.config().Collector.StaticLinksFile)
 	if path == "" {
 		return 0
 	}
@@ -246,13 +265,13 @@ func (c *Collector) collectStatic(ctx context.Context, out chan<- Candidate) int
 // scheduler (SelectDue) already caps the cycle at max_sites_per_cycle; the cap
 // is re-applied here as a safety net for direct callers.
 func (c *Collector) cycle(ctx context.Context, sites []string, out chan<- Candidate) {
-	if n := c.cfg.Collector.MaxSitesPerCycle; n > 0 && len(sites) > n {
+	if n := c.config().Collector.MaxSitesPerCycle; n > 0 && len(sites) > n {
 		sites = sites[:n]
 	}
 	var wg sync.WaitGroup
 	var okSites, failSites int64
 	var totalCands int64
-	sem := make(chan struct{}, c.cfg.Collector.FetchWorkers)
+	sem := make(chan struct{}, c.config().Collector.FetchWorkers)
 sitesLoop:
 	for _, site := range sites {
 		select {
@@ -359,7 +378,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 	// back into the proxy's health: collection is real traffic and must help
 	// the pool converge, otherwise dead devices keep looking fresh forever
 	// and the via-proxy fallback never recovers.
-	retries := c.cfg.Collector.FetchRetries
+	retries := c.config().Collector.FetchRetries
 	if retries > 0 && c.bucket != nil && c.bucket.Len() > 0 {
 		var viaNotes []string
 		// Filter the retry pool by schema before spending attempts: net/http
@@ -396,7 +415,7 @@ func (c *Collector) fetch(ctx context.Context, site string, out chan<- Candidate
 			case r.proxyFault:
 				// The attempt died on the proxy (EOF / timeout / device-junk
 				// status / proxy TLS): charge it like every other serving path.
-				if fails := p.MarkServeFail(); fails >= int64(c.cfg.Server.ServeMaxFails) {
+				if fails := p.MarkServeFail(); fails >= int64(c.config().Server.ServeMaxFails) {
 					c.bucket.Remove(p)
 				}
 			default:
@@ -550,11 +569,11 @@ func (c *Collector) viaProxyPool(limit int) []*Proxy {
 // of plain candidates keeps flowing while proven is below high water so a
 // long pause between low and high water does not starve the serving tier.
 func (c *Collector) intakeIsSaturated() bool {
-	high := c.cfg.Collector.ProvenHighWater
+	high := c.config().Collector.ProvenHighWater
 	if c.bucket == nil || high <= 0 {
 		return false
 	}
-	low := c.cfg.Collector.ProvenLowWater
+	low := c.config().Collector.ProvenLowWater
 	if low <= 0 || low >= high {
 		low = high / 2
 	}
@@ -573,7 +592,7 @@ func (c *Collector) intakeIsSaturated() bool {
 }
 
 func (c *Collector) plainTricklePercent() int {
-	pct := c.cfg.Collector.PlainIntakeTricklePercent
+	pct := c.config().Collector.PlainIntakeTricklePercent
 	if pct < 0 {
 		return 0
 	}
@@ -587,7 +606,7 @@ func (c *Collector) plainTricklePercent() int {
 // trickle: only while proven is below high water. At/above high water the
 // pause is total for plain candidates so the proven tier drains toward target.
 func (c *Collector) intakeTrickleAllowed() bool {
-	high := c.cfg.Collector.ProvenHighWater
+	high := c.config().Collector.ProvenHighWater
 	if c.bucket == nil || high <= 0 {
 		return false
 	}
@@ -609,9 +628,9 @@ func (c *Collector) plainTrickleAdmits() bool {
 }
 
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
-	n := c.cfg.Collector.MaxCandidatesPerSite
+	n := c.config().Collector.MaxCandidatesPerSite
 	if c.stats != nil {
-		n = c.stats.CandidateCap(site, n, c.cfg.Collector.LowYieldCandidatesPerSite)
+		n = c.stats.CandidateCap(site, n, c.config().Collector.LowYieldCandidatesPerSite)
 	}
 	if n > 0 && len(cands) > n {
 		// Uniform stride instead of a plain head-slice: huge generated lists

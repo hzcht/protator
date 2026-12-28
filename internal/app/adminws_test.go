@@ -308,7 +308,7 @@ func TestWSDeltaFullRenderCapped(t *testing.T) {
 // ever sees the request.
 func TestAdminWSTokenGates(t *testing.T) {
 	a, _, _ := newTestAdmin(t)
-	a.cfg.Server.AdminToken = "s3cret"
+	a.config().Server.AdminToken = "s3cret"
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -348,8 +348,8 @@ func TestAdminWSTokenGates(t *testing.T) {
 // admin instances run without a token and the page must still stream.
 func TestAdminWSTokenEmptyPassesThrough(t *testing.T) {
 	a, _, _ := newTestAdmin(t)
-	if a.cfg.Server.AdminToken != "" {
-		t.Fatalf("test admin unexpectedly has a token %q", a.cfg.Server.AdminToken)
+	if a.config().Server.AdminToken != "" {
+		t.Fatalf("test admin unexpectedly has a token %q", a.config().Server.AdminToken)
 	}
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

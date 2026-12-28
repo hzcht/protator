@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oschwald/geoip2-golang"
@@ -39,7 +40,10 @@ import (
 // When a candidate has no explicit protocol the configured probe order tries
 // http, socks5, socks4 (and https) until one passes every stage.
 type Checker struct {
-	cfg          *Config
+	cfg *Config
+	// cfgPtr holds the hot-reload snapshot; cfg is the bootstrap value for
+	// tests that build a Checker literal. Workers read through config().
+	cfgPtr       atomic.Pointer[Config]
 	selfIP       net.IP
 	selfIPHealth *selfIPHealth
 	tests        []ContentTest
@@ -76,8 +80,24 @@ var reAnyIP = regexp.MustCompile(`([0-9]{1,3}(?:\.[0-9]{1,3}){3})`)
 
 // NewChecker builds a Checker, resolving our own public IP first and loading
 // the content-test templates.
+// config returns the active configuration snapshot.
+func (c *Checker) config() *Config {
+	if p := c.cfgPtr.Load(); p != nil {
+		return p
+	}
+	return c.cfg
+}
+
+// SetConfig publishes a new configuration snapshot for hot-reload.
+func (c *Checker) SetConfig(cfg *Config) {
+	if cfg != nil {
+		c.cfgPtr.Store(cfg)
+	}
+}
+
 func NewChecker(cfg *Config) (*Checker, error) {
 	c := &Checker{cfg: cfg, ipRe: reAnyIP, transportCacheMax: 1000, selfIPHealth: newSelfIPHealth()}
+	c.cfgPtr.Store(cfg)
 	self, err := c.resolveSelfIP()
 	if err != nil {
 		return nil, fmt.Errorf("resolve self IP: %w", err)
@@ -164,7 +184,7 @@ func (c *Checker) SelfIP() net.IP { return c.selfIP }
 // resolveSelfIP determines our public IP, racing the configured services and
 // taking the first answer.
 func (c *Checker) resolveSelfIP() (net.IP, error) {
-	urls := c.cfg.Checker.SelfIPURLs
+	urls := c.config().Checker.SelfIPURLs
 	type res struct {
 		ip  net.IP
 		err error
@@ -322,7 +342,7 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	// with an optional URL-derived hint reordering the first attempt. The
 	// hint is non-binding: if the preferred protocol fails, the rest of the
 	// order is still tried, so mislabeled lists lose nothing.
-	order := c.cfg.Checker.ProbeOrder
+	order := c.config().Checker.ProbeOrder
 	if cand.Prefer != "" && validSchema(cand.Prefer) {
 		order = preferFirst(order, cand.Prefer)
 	}
@@ -369,7 +389,7 @@ func (c *Checker) attempt(cand Candidate, schema string, deadline time.Time) (*P
 // a hand-built Config in tests then behaves like the old per-attempt clock
 // instead of failing every check with "no time left".
 func (c *Checker) checkDeadline() time.Time {
-	if b := c.cfg.Checker.Budget.Duration; b > 0 {
+	if b := c.config().Checker.Budget.Duration; b > 0 {
 		return time.Now().Add(b)
 	}
 	return time.Time{}
@@ -378,7 +398,7 @@ func (c *Checker) checkDeadline() time.Time {
 // attemptBudget is what a single attempt may spend: the per-attempt ceiling
 // (total_timeout) clipped to what remains of the candidate budget.
 func (c *Checker) attemptBudget(deadline time.Time) time.Duration {
-	left := c.cfg.Checker.TotalT.Duration
+	left := c.config().Checker.TotalT.Duration
 	if !deadline.IsZero() {
 		if rem := time.Until(deadline); rem < left {
 			left = rem
@@ -482,7 +502,7 @@ func rejectBogon(host string, selfIP net.IP) error {
 // host this stage is pure SYN timeout, and until the TCP counters existed there
 // was no way to tell that cost from a proxy that connected and then stalled.
 func (c *Checker) preDial(host string, port int, budget time.Duration) error {
-	to := c.cfg.Checker.TCPTimeout.Duration
+	to := c.config().Checker.TCPTimeout.Duration
 	if budget < to {
 		to = budget
 	}
@@ -541,7 +561,7 @@ func (c *Checker) fullCheck(p *Proxy, budget time.Duration) error {
 	// stock (freshnessRank downgrades it). 0 disables the gate; the flag is
 	// only meaningful on a real answer, which is why a failed probe does not
 	// touch it.
-	if lim := c.cfg.Checker.ProvenLatencyMax.Duration; lim > 0 {
+	if lim := c.config().Checker.ProvenLatencyMax.Duration; lim > 0 {
 		p.MarkCheckSlow(time.Since(start) > lim)
 	}
 	// Exit-honesty evidence on the same warm path: the proxy has just carried
@@ -656,7 +676,7 @@ func (c *Checker) connectEvidencePossible() bool {
 			return true
 		}
 	}
-	for _, u := range c.cfg.Checker.SelfIPURLs {
+	for _, u := range c.config().Checker.SelfIPURLs {
 		if viaConnectURL(u) {
 			return true
 		}

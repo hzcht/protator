@@ -105,7 +105,7 @@ func TestAdminLogsTailByCategory(t *testing.T) {
 // credentials over a listener that was bound for convenience.
 func TestAdminConfigRedactsAndTokenGates(t *testing.T) {
 	a, _, _ := newTestAdmin(t)
-	a.cfg.Server.AdminToken = "s3cret"
+	a.config().Server.AdminToken = "s3cret"
 
 	if status, _ := doJSON(t, a, http.MethodGet, "/api/config", ""); status != http.StatusUnauthorized {
 		t.Fatalf("without token: status %d, want 401", status)
@@ -140,8 +140,8 @@ func TestAdminConfigRedactsAndTokenGates(t *testing.T) {
 
 	// proxy_auth carries user:pass pairs for the forward fronts; it must be
 	// redacted like any other credential while the boolean knob stays visible.
-	a.cfg.Server.ProxyAuth = []string{"soakuser:topsecretpass"}
-	a.cfg.Server.RequireProxyAuth = true
+	a.config().Server.ProxyAuth = []string{"soakuser:topsecretpass"}
+	a.config().Server.RequireProxyAuth = true
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/api/config", nil)
 	req.Header.Set("Authorization", "Bearer s3cret")
@@ -201,8 +201,8 @@ func TestAdminActionEndpoints(t *testing.T) {
 	if col.Stats().Failed(sitesFile) {
 		t.Error("a source that was never fetched must not be cooling")
 	}
-	for i := 0; i < a.cfg.Collector.SiteMaxFails+1; i++ {
-		if a.cfg.Collector.SiteMaxFails == 0 {
+	for i := 0; i < a.config().Collector.SiteMaxFails+1; i++ {
+		if a.config().Collector.SiteMaxFails == 0 {
 			break
 		}
 		col.Stats().Record(sitesFile, false, 0, 0, "boom")
@@ -313,23 +313,23 @@ stable_size = 15
 	_ = skipped // restart-only fields correctly reported
 
 	// Verify the live config was actually updated.
-	if a.cfg.Collector.ProvenLowWater != 200 {
-		t.Errorf("ProvenLowWater = %d, want 200", a.cfg.Collector.ProvenLowWater)
+	if a.config().Collector.ProvenLowWater != 200 {
+		t.Errorf("ProvenLowWater = %d, want 200", a.config().Collector.ProvenLowWater)
 	}
-	if a.cfg.Collector.SourceExplorePercent != 25 {
-		t.Errorf("SourceExplorePercent = %d, want 25", a.cfg.Collector.SourceExplorePercent)
+	if a.config().Collector.SourceExplorePercent != 25 {
+		t.Errorf("SourceExplorePercent = %d, want 25", a.config().Collector.SourceExplorePercent)
 	}
-	if a.cfg.Collector.PlainIntakeTricklePercent != 25 {
-		t.Errorf("PlainIntakeTricklePercent = %d, want 25", a.cfg.Collector.PlainIntakeTricklePercent)
+	if a.config().Collector.PlainIntakeTricklePercent != 25 {
+		t.Errorf("PlainIntakeTricklePercent = %d, want 25", a.config().Collector.PlainIntakeTricklePercent)
 	}
-	if a.cfg.Checker.Budget.Duration != 5000*time.Second {
-		t.Errorf("Checker.Budget = %v, want 5000s", a.cfg.Checker.Budget.Duration)
+	if a.config().Checker.Budget.Duration != 5000*time.Second {
+		t.Errorf("Checker.Budget = %v, want 5000s", a.config().Checker.Budget.Duration)
 	}
-	if a.cfg.Alerts.WebhookURL != "https://hooks.example/alert" {
-		t.Errorf("WebhookURL = %q", a.cfg.Alerts.WebhookURL)
+	if a.config().Alerts.WebhookURL != "https://hooks.example/alert" {
+		t.Errorf("WebhookURL = %q", a.config().Alerts.WebhookURL)
 	}
-	if a.cfg.Export.StableSize != 15 {
-		t.Errorf("StableSize = %d, want 15", a.cfg.Export.StableSize)
+	if a.config().Export.StableSize != 15 {
+		t.Errorf("StableSize = %d, want 15", a.config().Export.StableSize)
 	}
 
 	// Method discipline: GET must be rejected.

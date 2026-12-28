@@ -123,7 +123,7 @@ func (a *admin) handleProxiesRevalidate(w http.ResponseWriter, r *http.Request) 
 		notFound = append(notFound, key)
 	}
 	if revalidated > 0 {
-		workers := a.cfg.Storage.RevalidateWorkers
+		workers := a.config().Storage.RevalidateWorkers
 		if workers < 1 {
 			workers = 1
 		}

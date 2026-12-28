@@ -268,6 +268,7 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 		ws:            newWSHub(),
 		procCancel:    procCancel,
 	}
+	a.cfgPtr.Store(cfg)
 
 	ln, err := listenMixed(cfg.Server.AdminListen, tlsConfig)
 	if err != nil {

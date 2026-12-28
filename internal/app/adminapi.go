@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"protator/proxy"
@@ -26,7 +27,10 @@ import (
 // mutexes on one struct is how a connection set ends up guarded by the lock
 // that also protects the stats history.
 type admin struct {
-	cfg       *proxy.Config
+	cfg *proxy.Config
+	// cfgPtr publishes the hot-reload snapshot; config() reads it and falls
+	// back to cfg for tests that build an admin literal.
+	cfgPtr    atomic.Pointer[proxy.Config]
 	cfgPath   string
 	bucket    *proxy.Bucket
 	pool      *proxy.CandidatePool
@@ -247,6 +251,14 @@ func (a *admin) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// config returns the active configuration snapshot.
+func (a *admin) config() *proxy.Config {
+	if p := a.cfgPtr.Load(); p != nil {
+		return p
+	}
+	return a.cfg
+}
+
 // handleConfigReload re-reads the config file and applies the values that can
 // be changed without restarting listeners: SLO water marks, exploration quota,
 // failure-kind park/exclude durations, check budget, alert webhook, export
@@ -269,34 +281,42 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// LoadConfig already applies fillDefaults; no need to call it again.
+	cur := a.config()
 	// Report changes before mutating: compare old vs new on hot-reloadable fields.
-	applied := hotReloadDiff(a.cfg, newCfg)
-	// Apply hot-reloadable fields into the live config (same pointer, new values).
-	a.cfg.Collector.ProvenLowWater = newCfg.Collector.ProvenLowWater
-	a.cfg.Collector.ProvenHighWater = newCfg.Collector.ProvenHighWater
-	a.cfg.Collector.PlainIntakeTricklePercent = newCfg.Collector.PlainIntakeTricklePercent
-	a.cfg.Collector.SourceExplorePercent = newCfg.Collector.SourceExplorePercent
-	a.cfg.Collector.SiteParkDuration = newCfg.Collector.SiteParkDuration
-	a.cfg.Collector.SiteExcludeDuration = newCfg.Collector.SiteExcludeDuration
-	a.cfg.Collector.SiteExcludeAfter = newCfg.Collector.SiteExcludeAfter
-	a.cfg.Collector.SiteNotFoundExcludeAfter = newCfg.Collector.SiteNotFoundExcludeAfter
-	a.cfg.Collector.SiteZeroYieldParkCycles = newCfg.Collector.SiteZeroYieldParkCycles
-	a.cfg.Collector.LowYieldCandidatesPerSite = newCfg.Collector.LowYieldCandidatesPerSite
+	applied := hotReloadDiff(cur, newCfg)
+	// Copy-on-write: readers hold a pointer to an immutable snapshot, so the
+	// live config is never mutated under working goroutines.
+	next := *cur
+	next.Collector.ProvenLowWater = newCfg.Collector.ProvenLowWater
+	next.Collector.ProvenHighWater = newCfg.Collector.ProvenHighWater
+	next.Collector.PlainIntakeTricklePercent = newCfg.Collector.PlainIntakeTricklePercent
+	next.Collector.SourceExplorePercent = newCfg.Collector.SourceExplorePercent
+	next.Collector.SiteParkDuration = newCfg.Collector.SiteParkDuration
+	next.Collector.SiteExcludeDuration = newCfg.Collector.SiteExcludeDuration
+	next.Collector.SiteExcludeAfter = newCfg.Collector.SiteExcludeAfter
+	next.Collector.SiteNotFoundExcludeAfter = newCfg.Collector.SiteNotFoundExcludeAfter
+	next.Collector.SiteZeroYieldParkCycles = newCfg.Collector.SiteZeroYieldParkCycles
+	next.Collector.LowYieldCandidatesPerSite = newCfg.Collector.LowYieldCandidatesPerSite
+	next.Checker.Budget = newCfg.Checker.Budget
+	next.Alerts.WebhookURL = newCfg.Alerts.WebhookURL
+	next.Alerts.WebhookCooldown = newCfg.Alerts.WebhookCooldown
+	next.Alerts.WebhookTimeout = newCfg.Alerts.WebhookTimeout
+	next.Export.RefreshMinutes = newCfg.Export.RefreshMinutes
+	next.Export.StableSize = newCfg.Export.StableSize
+	next.Server.ServeCountries = append([]string(nil), newCfg.Server.ServeCountries...)
+	a.cfgPtr.Store(&next)
+	if a.checker != nil {
+		a.checker.SetConfig(&next)
+	}
 	if a.collector != nil {
+		a.collector.SetConfig(&next)
 		a.collector.Stats().SetSourceHygiene(newCfg.Collector.SiteNotFoundExcludeAfter, newCfg.Collector.SiteZeroYieldParkCycles)
 	}
-	a.cfg.Checker.Budget = newCfg.Checker.Budget
-	a.cfg.Alerts.WebhookURL = newCfg.Alerts.WebhookURL
-	a.cfg.Alerts.WebhookCooldown = newCfg.Alerts.WebhookCooldown
-	a.cfg.Alerts.WebhookTimeout = newCfg.Alerts.WebhookTimeout
-	a.cfg.Export.RefreshMinutes = newCfg.Export.RefreshMinutes
-	a.cfg.Export.StableSize = newCfg.Export.StableSize
-	a.cfg.Server.ServeCountries = newCfg.Server.ServeCountries
 	if a.bucket != nil {
-		a.bucket.SetAllowedCountries(newCfg.Server.ServeCountries)
+		a.bucket.SetAllowedCountries(next.Server.ServeCountries)
 	}
 	// Skipped: listener/TLS/auth/admin/logging require restart.
-	skipped := restartRequiredDiff(a.cfg, newCfg)
+	skipped := restartRequiredDiff(cur, newCfg)
 	writeJSON(w, map[string]interface{}{
 		"ok":      true,
 		"applied": applied,

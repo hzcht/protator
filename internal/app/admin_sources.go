@@ -156,7 +156,7 @@ func (a *admin) handleSourceResetCooldown(w http.ResponseWriter, r *http.Request
 }
 
 func (a *admin) handleSites(w http.ResponseWriter, r *http.Request) {
-	path := a.cfg.Collector.SitesFile
+	path := a.config().Collector.SitesFile
 	switch r.Method {
 	case http.MethodGet:
 		list, err := proxy.LoadSiteList(path)

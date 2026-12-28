@@ -29,7 +29,7 @@ import (
 // requires unanimity: any single non-self IP wins, because services disagree
 // on X-Forwarded-For handling.
 func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string, error) {
-	urls := c.cfg.Checker.SelfIPURLs
+	urls := c.config().Checker.SelfIPURLs
 	if c.selfIPHealth != nil {
 		urls = c.selfIPHealth.active(urls, time.Now())
 	}
@@ -235,7 +235,7 @@ func (c *Checker) contentPass(client *http.Client, p *Proxy, budget time.Duratio
 // Every request here goes through `client`, which is already bound to the proxy
 // under test, so no proxy identity is needed on the parameters.
 func (c *Checker) leakCheck(client *http.Client, budget time.Duration) error {
-	urls := c.cfg.Checker.LeakProbeURLs
+	urls := c.config().Checker.LeakProbeURLs
 	if len(urls) == 0 {
 		return nil
 	}
@@ -290,10 +290,10 @@ func (c *Checker) leakCheck(client *http.Client, budget time.Duration) error {
 // `first` is the IP that race saw; `p` is not needed because client is already
 // bound to it.
 func (c *Checker) confirmExitIP(client *http.Client, first net.IP, u string) error {
-	if !c.cfg.Checker.RequireStableExit {
+	if !c.config().Checker.RequireStableExit {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), c.cfg.Checker.ResponseT.Duration)
+	ctx, cancel := context.WithTimeout(context.Background(), c.config().Checker.ResponseT.Duration)
 	defer cancel()
 	body, err := getBodyCtx(ctx, client, u)
 	if err != nil {
@@ -313,10 +313,10 @@ func (c *Checker) confirmExitIP(client *http.Client, first net.IP, u string) err
 // the same code the forward servers use) and carries a real GET over it,
 // verifying the proxy can move actual client bytes end to end.
 func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
-	if !c.cfg.Checker.E2EProbe || len(c.cfg.Checker.SelfIPURLs) == 0 {
+	if !c.config().Checker.E2EProbe || len(c.config().Checker.SelfIPURLs) == 0 {
 		return nil
 	}
-	u, err := url.Parse(c.cfg.Checker.SelfIPURLs[0])
+	u, err := url.Parse(c.config().Checker.SelfIPURLs[0])
 	if err != nil {
 		return err
 	}
@@ -333,11 +333,11 @@ func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
 	// Same rule as every other stage: this probe may not outlive the attempt
 	// it belongs to. connect_timeout + response_timeout is the stage's own
 	// ceiling (90s in production), which alone is longer than a whole check.
-	total := c.cfg.Checker.ConnectT.Duration + c.cfg.Checker.ResponseT.Duration
+	total := c.config().Checker.ConnectT.Duration + c.config().Checker.ResponseT.Duration
 	if budget > 0 && budget < total {
 		total = budget
 	}
-	connect := c.cfg.Checker.ConnectT.Duration
+	connect := c.config().Checker.ConnectT.Duration
 	if total < connect {
 		connect = total
 	}
@@ -358,7 +358,7 @@ func (c *Checker) e2eProbe(p *Proxy, budget time.Duration) error {
 	}
 	// ReadResponse ignores ctx, so the socket deadline itself must respect the
 	// attempt clock: keep the stage ceiling, clipped to the ctx deadline.
-	dl := time.Now().Add(c.cfg.Checker.ResponseT.Duration)
+	dl := time.Now().Add(c.config().Checker.ResponseT.Duration)
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
 		dl = d
 	}
@@ -488,18 +488,18 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 	tr := &http.Transport{
 		Proxy: http.ProxyURL(proxyURLOf(p)),
 		DialContext: (&net.Dialer{
-			Timeout:   c.cfg.Checker.ConnectT.Duration,
+			Timeout:   c.config().Checker.ConnectT.Duration,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		TLSHandshakeTimeout:   c.cfg.Checker.TLSHandshake.Duration,
-		ResponseHeaderTimeout: c.cfg.Checker.ResponseT.Duration,
+		TLSHandshakeTimeout:   c.config().Checker.TLSHandshake.Duration,
+		ResponseHeaderTimeout: c.config().Checker.ResponseT.Duration,
 		MaxIdleConnsPerHost:   8,
 		IdleConnTimeout:       30 * time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
 	}
 	if dial, ok := proxyDialerFor(p.Schema); ok {
 		tr.Proxy = nil
-		to := c.cfg.Checker.ConnectT.Duration
+		to := c.config().Checker.ConnectT.Duration
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dial(p, to, ctx, network, addr)
 		}

@@ -125,7 +125,7 @@ func encryptedCandidateSchema(schema string) bool {
 // retryAfterHint parses Retry-After for scheduling a source, capped by the
 // configured park duration so a broken/hostile header cannot freeze it.
 func (c *Collector) retryAfterHint(h string) time.Duration {
-	limit := c.cfg.Collector.SiteParkDuration.Duration
+	limit := c.config().Collector.SiteParkDuration.Duration
 	if limit <= 0 {
 		limit = 24 * time.Hour
 	}
@@ -379,7 +379,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 	if err != nil {
 		return fetchResult{note: "bad proxy url", proxyFault: true, kind: failKindOther}
 	}
-	to := c.cfg.Collector.HTTPTimeout.Duration
+	to := c.config().Collector.HTTPTimeout.Duration
 	if to > collectViaAttemptTimeout {
 		to = collectViaAttemptTimeout
 	}
