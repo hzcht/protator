@@ -1,32 +1,33 @@
 # Extractor: input formats and pattern contract
 
-`config/regexp.txt` holds one regex per line, run against every fetched page
-body. Bare `ip:port` and share links run first: universal patterns in
-`proxy/extract.go`, share links in `proxy/extract_share.go`, spys in
-`proxy/extract_spys.go`, the skip gate in `proxy/extract_gate.go`, and the
-anchored fast path in `proxy/extract_anchor.go`.
+`config/regexp.txt` holds one regex per line; each one is matched against
+every fetched page body. Bare `ip:port` and share links are processed first:
+universal patterns in `proxy/extract.go`, share links in
+`proxy/extract_share.go`, spys in `proxy/extract_spys.go`, the skip gate in
+`proxy/extract_gate.go`, and the anchored fast path in
+`proxy/extract_anchor.go`.
 
 | Shape | Notes |
 |-------|-------|
-| `scheme://ip:port` | http, https, socks4/5; scheme kept |
-| `scheme://user:pass@ip:port` | raw userinfo kept for http/https/socks5; socks4 drops auth (the protocol has none); userinfo without `:` is a mention — the socket is kept with its scheme, anonymous |
-| `user:pass@ip:port` | bare export form; `name@ip:port` without a colon is ignored (email/mention); best-effort, see below |
+| `scheme://ip:port` | http, https, socks4 and socks5; the scheme is kept |
+| `scheme://user:pass@ip:port` | raw userinfo is kept for http, https and socks5; socks4 drops auth (the protocol has none); userinfo without `:` is treated as a mention — the socket is kept with its scheme, anonymous |
+| `user:pass@ip:port` | bare export form; `name@ip:port` without a colon is ignored (an email or mention); best effort, see below |
 | `ip:port:user:pass` | column exports: anonymous **and** credentialed candidates; the suffix needs a letter and bounded fields |
-| bare `ip:port` | protocol unknown → probed later via `checker.probe_order` |
+| bare `ip:port` | protocol unknown; probed later via `checker.probe_order` |
 | `[ipv6]:port` | bracketed literal only; bare IPv6 is not parsed |
 | spys.one JS ports | `document.write(":"+(a^b)+...)` decoded without a browser |
 | whole-body base64 | padded or unpadded; see below |
-| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP only (ws/grpc/xhttp rejected), credentials carried end to end; `host:port/?…` with the optional empty path accepted, and a `#fragment` dropped |
-| `ss://` | `proxy/shadowsocks.go`; SIP002 and legacy forms, AEAD 2017/2022 TCP only |
-| `hy2://` / `hysteria2://` | `proxy/hysteria2.go`; UDP/QUIC + HTTP/3 auth, `auth`/`sni`/`peer`/`insecure`, no-auth; Salamander, port hopping, `pinSHA256` rejected |
-| `tuic://uuid:password@ip:port` | `proxy/tuic.go`; TUIC v5 UDP/QUIC, `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay not exposed |
+| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP only (ws, grpc and xhttp are rejected); credentials are carried end to end; `host:port/?…` with an optional empty path is accepted, and a `#fragment` is dropped |
+| `ss://` | `proxy/shadowsocks.go`; SIP002 and legacy forms; AEAD 2017 and 2022 over TCP only |
+| `hy2://` / `hysteria2://` | `proxy/hysteria2.go`; UDP/QUIC with HTTP/3 authentication; `auth`, `sni`/`peer`, `insecure`; no-auth servers supported; Salamander, port hopping and `pinSHA256` are rejected |
+| `tuic://uuid:password@ip:port` | `proxy/tuic.go`; TUIC v5 over UDP/QUIC; `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay is not exposed |
 | client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, ws/grpc transports and Clash obfs are skipped. Recognised documents bypass regex extraction; other JSON falls through (a `"proxies":["ip:port", …]` list of plain strings is not a Clash profile and falls through to the extractor). `collector.static_links_file` may hold share links or any of these documents and is emitted as source `static://<path>` |
 
-The bare credential form is best-effort: its userinfo class has no leading
+The bare credential form is best effort: its userinfo class has no leading
 boundary and permits hyphens, so a token glued to prose
 (`contact-user:pass@1.2.3.4:8080`) is read as a hyphenated username. A left
 boundary would truncate legitimate hyphenated usernames. Prefer the scheme
-form; validation rejects credentials a proxy refuses.
+form; validation rejects credentials that a proxy refuses.
 
 URI schemes and the JS source literals the spys pass matches (`<script>`,
 `document.write`) are ASCII-case-insensitive. Those regexes use explicit byte
@@ -36,16 +37,16 @@ also admits LONG S and KELVIN SIGN, while URI scheme syntax, JS source and
 downstream dispatch are ASCII.
 
 Patterns in `regexp.txt` target shapes where the address and port are **not
-adjacent** — tables, JSON records, path-style links. Groups are auto-detected:
-whichever group looks like an IP is the host, the other is the port, in either
-order.
+adjacent** — tables, JSON records, path-style links. Groups are detected
+automatically: the group that looks like an IP is the host and the other is
+the port, in either order.
 
 ## Adding a pattern
 
 1. Fetch the page and inspect the bytes around a row (DevTools → view source,
    not the rendered DOM).
-2. Write the smallest regex that captures address and port: both as capture
-   groups, or one group plus a port in the preceding text.
+2. Write the smallest regex that captures the address and port: either as two
+   capture groups, or as one group with the port in the preceding text.
 3. Add it to `regexp.txt` with a comment naming the site. The extractor
    compiles the file at startup and fails on a bad regex.
 4. Run the regression tests; they load the real `config/regexp.txt`
@@ -65,8 +66,8 @@ Pattern cost properties, pinned by tests:
   from `(?:socks?5?|http|https)` and scans byte by byte; two lines
   (`socks?5?...`, `https?...`) let the engine jump to `sock`/`http`. `#33`
   (SOCKS/HTTP `host:port=`) and `#44` (3proxy `scheme ip port`) are split this
-  way: 9.5/17.8 ms → <0.1/9.4 ms on first fetch. Keep one scheme-less line
-  when the original scheme was optional.
+  way, cutting the time on a first fetch from 9.5/17.8 ms to <0.1/9.4 ms. Keep
+  one scheme-less line when the original scheme was optional.
 
 ## Gates and the anchored fast path
 
@@ -76,8 +77,8 @@ Passes are derived from the pattern source at startup, never hardcoded:
   head; `needsIPv4` proves the pattern requires the canonical quad anywhere in
   its parse (concat requires all children; alternation requires every branch;
   quest/star/`{0,n}` prove nothing). On a body without a dotted quad (one byte
-  scan via `hasIPv4Token`), all gated patterns are skipped. All shipped
-  patterns except the IPv6 table one are gated; junk-page cost dropped from
+  scan via `hasIPv4Token`), all gated patterns are skipped. Every shipped
+  pattern except the IPv6 table one is gated; junk-page cost dropped from
   165 ms to 2.6 ms.
 - **Pass filters.** The spys pass runs only when a quad exists *and* the body
   contains ASCII-case `document.write`; `reBareV4` runs only with a quad; the
@@ -85,16 +86,16 @@ Passes are derived from the pattern source at startup, never hardcoded:
   literal; credentialed passes run only when `'@'` is followed by a digit (the
   quad follows `'@'`); scheme passes run only when the body contains
   ASCII-case `http` or `socks`. Each filter is one linear scan (fold search
-  seeds candidates with `IndexByte`) and can only skip in the safe direction
-  because the regexes use the same ASCII grammar. `hasIPv4Token` skips a
+  seeds candidates with `IndexByte`) and can only skip when it is safe to do
+  so, because the regexes use the same ASCII grammar. `hasIPv4Token` skips a
   dotless body with one `IndexByte` before its byte walk.
 - **Required-literal gate (`patternRequiredLiteral`).** For a pattern with no
   literal prefix, the parse tree proves the longest literal every match must
   contain (concat requires all children; alternation and min-0 repeats prove
   nothing; FoldCase literals are refused). A body without `port=` skips the
-  JSON-style `ip=...port=` pattern (`#51`, ~6 ms on the fixture). Runs only
-  when the engine has no prefix; the gate contract test asserts skipped
-  patterns match nothing.
+  JSON-style `ip=...port=` pattern (`#51`, ~6 ms on the fixture). The gate
+  runs only when the engine has no prefix; the gate contract test asserts that
+  skipped patterns match nothing.
 - **Anchored fast path (`extract_anchor.go`).** Patterns that open with the
   quad are probed at quad offsets inside a parse-derived window bound: tail
   children advance by maximum match length, unbounded single-class repeats
@@ -109,14 +110,14 @@ Passes are derived from the pattern source at startup, never hardcoded:
   `#52` (~13 ms) on the full-body pass.
 
 Extraction is bounded per page: `maxExtractCandidates` (20k) limits unique
-candidates and match slices deterministically (first N in document order), so
-an 8 MB generated list cannot allocate hundreds of MB before
+candidates and match slices deterministically (the first N in document
+order), so an 8 MB generated list cannot allocate hundreds of MB before
 `max_candidates_per_site` samples it. The candidate-set fingerprint covers the
 kept prefix; `BodyHash` covers the full body. The collector checks the stored
-SHA-256 before `Extract`, so repeat fetches pay only the hash; a changed body
-runs full extraction. The extractor fingerprint (algorithm version +
-`regexp.txt` lines) in `data/sites.idx` invalidates stored fingerprints and
-validators when either changes.
+SHA-256 before `Extract`, so repeat fetches pay only the cost of the hash; a
+changed body runs full extraction. The extractor fingerprint (algorithm
+version + `regexp.txt` lines) in `data/sites.idx` invalidates stored
+fingerprints and validators when either changes.
 
 Restrictions pinned by tests:
 
@@ -136,8 +137,8 @@ Restrictions pinned by tests:
   cannot be charged then because its length is data. The loop caps what it
   spends: each pattern gets one body's worth of window, then falls back to
   legacy `FindAll`. Without this, a page sparse in quads but short on `>`
-  gives every token the rest of the body as a window (T·N engine scans instead
-  of N). `TestFindAtQuadTokensBoundsTotalWindow` pins it.
+  gives every token the rest of the body as its window (T·N engine scans
+  instead of N). `TestFindAtQuadTokensBoundsTotalWindow` pins it.
 - A case-folded literal in a site pattern is bounded at four UTF-8 bytes per
   rune: Go's `(?i)` can match a longer Unicode fold variant (`k` ↔ KELVIN
   SIGN, `s` ↔ LONG S), and budgeting source bytes would let a window end
@@ -176,7 +177,7 @@ Restrictions pinned by tests:
   `proxy/auth_test.go`). Socks4 has no auth in the protocol.
 - **`vmess://`**: needs a VMess AEAD transport; no extraction pattern.
 - **Rejected transports**: `type=ws`/`grpc` and `reality` for Trojan; for
-  `ss://` — `rc4-md5`, stream ciphers, any non-empty `plugin=` query and
+  `ss://`: `rc4-md5`, stream ciphers, any non-empty `plugin=` query, and
   unknown methods. Rejection happens at extraction.
 
 ## Pattern shapes

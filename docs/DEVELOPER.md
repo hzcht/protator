@@ -10,20 +10,20 @@ gofumpt -l main internal proxy util     # must print nothing
 go run -tags with_utls ./main -config config/config.toml
 ```
 
-Run from the repository root: `config/` and `data/` are relative paths. `go run ./main -config config/config.toml -check` validates config and required files without starting listeners.
+Run from the repository root: `config/` and `data/` are relative paths. `go run ./main -config config/config.toml -check` validates the configuration and the required files without starting any listeners.
 
 ## Project structure
 
-- `main/main.go` — executable stub (`app.Run`); `main/start.ps1`, `main/stop.ps1`, `main/rotate-log.ps1` (stderr log rotation), `main/OPS.md` — operator scripts and Russian runbook.
+- `main/main.go` — executable stub (`app.Run`). `main/start.ps1`, `main/stop.ps1` and `main/rotate-log.ps1` (stderr log rotation) are operator scripts, and `main/OPS.md` is the Russian runbook.
 - `internal/app/` — wiring and service layer:
-  - `proxy.go` — flags, config check, pipeline startup, shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `export_stable.go` — stable filter/ranking and sing-box outbound renderer; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `smoke.go` — periodic serving self-smoke through local fronts; `workers.go` — checker worker supervisor.
+  - `proxy.go` — flags, the config check, pipeline startup and shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `export_stable.go` — stable filter/ranking and sing-box outbound renderer; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `smoke.go` — periodic serving self-smoke through local fronts; `workers.go` — checker worker supervisor.
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
 - `proxy/` — engine:
   - queue and serving: `bucket.go`, `bucket_live.go`, `pick.go`, `upstream.go`, `upstream_conn.go`, `upstream_serve.go`, `transport.go`, `sticky.go`, `dial.go`, `socks5_server.go`, `frontauth.go`.
   - collection: `collector.go`, `collect_fetch.go`, `source_fingerprint.go`, `extract.go`, `extract_gate.go`, `extract_anchor.go`, `extract_share.go`, `extract_spys.go`, `extract_base64.go`, `jswrite.go`, `subscription.go`, `sitestats.go`, `browser.go`, `hysteria2.go`, `tuic.go`, `tuic_dial.go`, `shadowsocks.go`, `clientcache.go`, `protocolclients.go`.
   - validation: `checker.go`, `checker_probe.go`, `checkstage.go`, `vless_validate.go`, `vless_reality.go`, `vless_build*.go`, `tlsutil.go`.
   - model and persistence: `model.go`, `model_url.go`, `model_parse.go`, `model_candidate.go`, `model_proto.go`, `store.go`, `store_write.go`, `provenidx.go`, `pool.go`, `stats.go`, `config.go`, `config_defaults.go`, `guard.go`, `debugproxies.go`.
-- `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `backup.sh` + `protator-backup.{service,timer}` (daily state snapshot, optional off-host rsync), `load-smoke.sh` + `protator-load-smoke.{service,timer}`, `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). `protator-gate-sync.timer` runs 30 s after boot then every 2 min, fetches the loopback stable export (snapshot rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config changed. Do not hand-edit generated files; change `deploy/gate/` or the export source and check with `protator-gate-sync --dry-run`.
+- `deploy/` — `protator.service` (systemd unit), `deploy.sh` (build/install/restart), `backup.sh` + `protator-backup.{service,timer}` (daily state snapshot, optional off-host rsync), `load-smoke.sh` + `protator-load-smoke.{service,timer}`, `gate/` (isolated home-gate sync script, dedicated `protator-gate.service`, `protator-gate-sync.{service,timer}` units). `protator-gate-sync.timer` runs 30 s after boot and then every 2 min; it fetches the loopback stable export (the snapshot is rebuilt every `export.refresh_minutes`, default 5 min), renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, and restarts the gate only when the config has changed. Do not hand-edit the generated files; change `deploy/gate/` or the export source, then check with `protator-gate-sync --dry-run`.
 - `third_party/` — local replaced modules: `hysteria/` (audited `apernet/hysteria` v2.14.0, replaced in root `go.mod`) and `goproxy/` (`elazarl/goproxy` v1.9.4 with the `ConnectHijack` pipelined-bytes patch; see pitfalls).
 - `config/` — `config.toml`, `checkers.toml`, `sites.txt`, `regexp.txt`.
 
@@ -31,7 +31,7 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 
 - `Proxy` health fields are `sync/atomic`; never add a mutex to `Proxy`.
 - `Bucket.PickHealthy` samples by proof tier (`hot` tail → proven pool → whole queue). Do not replace it with uniform sampling.
-- `NewTransport` keeps `DisableKeepAlives: true`; every request builds a fresh chain so retries cannot reuse a dead upstream. Keep-alives are on only in checker/collector transports.
+- `NewTransport` keeps `DisableKeepAlives: true`; every request builds a fresh chain so retries cannot reuse a dead upstream. Keep-alives are enabled only in the checker and collector transports.
 - `/ready` reads `Bucket.ProvenCount`, never `Len()`.
 - Bare goroutines call `defer proxy.RecoverPanic(...)`; sub-probes that report a fixed number of results use `proxy.GuardedSend`.
 - No `log.Fatalf` outside bind/startup paths. Listeners bind synchronously (fatal on error); accept loops log errors and keep running.
@@ -42,10 +42,10 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 ## Adding a protocol
 
 1. **Parse/extract**: add a parser that returns a validated `Candidate` (share links: `extract_share.go` / protocol-specific file; subscriptions: `subscription.go`).
-2. **Model**: add schema in `validSchema`, fields in `Candidate`/`Proxy` (or a grouped struct in `ProxyMeta`), accessors and identity in `Key()` / `URL()` / `URLLen()` (`model_*.go`, `model_proto.go`), and `ParseProxyLine`.
-3. **Dial**: implement `dialProto` and register it in `proxyDialerFor` (`dial.go`); return a `net.Conn`. Wrap QUIC streams in `eofDataConn` so FIN arriving with data does not lose the last TLS record.
-4. **Checker**: `fullCheck` uses `transportFor`/`dialProxy`; adjust `needsConnect`, pre-dial skip (UDP) and metadata stamping (`checker.go`, `checker_probe.go`).
-5. **Config**: schema in `validSchema`, protocol-specific defaults/fields if any.
+2. **Model**: add the schema in `validSchema`, the fields in `Candidate`/`Proxy` (or a grouped struct in `ProxyMeta`), the accessors and the identity in `Key()`, `URL()` and `URLLen()` (`model_*.go`, `model_proto.go`), and `ParseProxyLine`.
+3. **Dial**: implement `dialProto` and register it in `proxyDialerFor` (`dial.go`); return a `net.Conn`. Wrap QUIC streams in `eofDataConn`, so a FIN that arrives together with data does not lose the last TLS record.
+4. **Checker**: `fullCheck` uses `transportFor`/`dialProxy`; adjust `needsConnect`, the pre-dial skip (UDP) and metadata stamping (`checker.go`, `checker_probe.go`).
+5. **Config**: add the schema in `validSchema` and any protocol-specific defaults or fields.
 6. **Tests and docs**: parser/URL round-trip, extraction, URL persistence, checker metadata, a local server e2e test, and live coverage in `vless_live_test.go` / `live_links_test.go` when a real server is available. Update `README`, `docs/ARCHITECTURE.md`, `docs/REGEX.md`, `CHANGELOG`.
 
 ## Testing
@@ -58,14 +58,14 @@ go test -tags with_utls ./... -count=1
 ```
 
 - Use `t.TempDir()` for file I/O; unit tests must not use the network (in-test CONNECT/echo helpers live in `proxy/*_test.go`).
-- Loop contracts: extend the matching `proxy/revalidate_test.go`, `poolloop_test.go`, `collector_test.go`, `bucket_wait_test.go`, `internal/app/*_test.go`.
+- Loop contracts: extend the matching test file among `proxy/revalidate_test.go`, `poolloop_test.go`, `collector_test.go`, `bucket_wait_test.go` and `internal/app/*_test.go`.
 - Fuzz targets: `proxy/fuzz_test.go` (proxy lines, credential columns, share links). Never put a credential value in a log or failure message.
 - `go test -race` cannot compile on Windows without gcc/cgo; run it on `go-srv` or WSL (below).
 - Hot-path benchmarks live in `proxy/pick_bench_test.go` (pick, fresh pool rebuild, live page, queue save, pool add, pin set, extract). Run them after touching those paths.
 
 ### Build/test server (`go-srv`)
 
-LAN host `192.168.31.137` (ssh host `go-srv` from WSL, key auth) has go1.27.5, gcc, gofumpt, golangci-lint, gosec, govulncheck and the local sing-box/xray test endpoints. The code lives in `/opt/proj`; sync with:
+The LAN host `192.168.31.137` (ssh host `go-srv` from WSL, key authentication) has go1.27.5, gcc, gofumpt, golangci-lint, gosec, govulncheck and the local sing-box/xray test endpoints. The code lives in `/opt/proj`; sync with:
 
 ```bash
 rsync -az --delete --exclude 'bk/' --exclude '.opencode/' --exclude 'data/' \
@@ -79,7 +79,7 @@ The module cache is under `/home/serge/go/pkg/mod`; run `go mod verify`, `golang
 
 ### Live tests (opt-in, skipped by default)
 
-- `proxy/vless_live_test.go` — `PROTATOR_LIVE_VLESS_SUB` pointing at an Xray client subscription JSON (file or http URL). Checks extraction, `ParseProxyLine`/URL round-trip, serving HTTPS request, full checker and subscription parsing. No credentials are printed.
+- `proxy/vless_live_test.go` — `PROTATOR_LIVE_VLESS_SUB` pointing at an Xray client subscription JSON (file or http URL). It checks extraction, the `ParseProxyLine`/URL round trip, an HTTPS serving request, the full checker and subscription parsing. No credentials are printed.
   `PROTATOR_LIVE_VLESS_SUB=http://192.168.31.137:8080/vpn1.json go test -tags with_utls ./proxy -run TestLiveVLESS -v`
 - `proxy/live_links_test.go` — `PROTATOR_LIVE_LINKS` pointing at a file/URL with one share link per line (`#label` names the subtest). Exercises extraction, URL round-trip, serving transport and checker for every protocol.
   `PROTATOR_LIVE_LINKS=/opt/proj/.live/links.txt go test -tags with_utls ./proxy -run '^TestLiveLinks$' -v`
@@ -122,13 +122,13 @@ WSL has an older Go (`/usr/local/go`); use `go1.27.5` from the server or ensure 
 
 - Use `log.Printf` with a component prefix (`collector:`, `checker:`, `http:`, `serve:`, `revalidate:`, `pool:`, `alert:`, `admin:`, `socks5:`).
 - High-frequency per-site/per-candidate/per-dial lines use `logx.Debugf` and appear only with `-debug`.
-- Listener errors go through `noiseWriter` (`internal/app/logging.go`) which filters stdlib TLS-handshake noise and coalesces goproxy dial warnings; do not bypass it with a fresh logger.
+- Listener errors go through `noiseWriter` (`internal/app/logging.go`), which filters stdlib TLS-handshake noise and coalesces goproxy dial warnings; do not bypass it with a fresh logger.
 - Revalidate `suspect`/`dropped` lines are sampled (5/min each plus a suppressed summary).
-- Every log line also mirrors to stderr and to the per-category rotating files (`collector`, `checker`, `serve`, `system`).
+- Every log line is also mirrored to stderr and to the per-category rotating files (`collector`, `checker`, `serve`, `system`).
 
 ## Configuration
 
-`config/config.toml` documents every knob. Most used by developers:
+`config/config.toml` documents every knob. The ones most used by developers:
 
 ```toml
 [server]
@@ -163,36 +163,36 @@ static_links_file = ""
 
 | Pitfall | Consequence | Fix |
 |---|---|---|
-| Run from `main/` | `config/`/`data/` resolve to the wrong place | Run from repo root; `warnNestedLayout` warns |
+| Run from `main/` | `config/` and `data/` resolve to the wrong place | Run from the repo root; `warnNestedLayout` logs a warning |
 | Add a mutex to `Proxy` | Serving-path contention | Keep health fields atomic |
-| Make collector `emit` drop candidates | Lost finds under load | Plain candidates archive to the pool once the channel holds 1/8 of capacity; encrypted sends stay blocking |
-| `pick_fresh_window` shorter than `revalidate_interval` | Picker falls back to unproven queue | Keep fresh window longer; `fillDefaults` warns |
-| Bypass `noiseWriter` for a listener | TLS/dial noise floods logs | Pass the shared `logNoise` logger |
-| Move pool compaction under `mu` | Checker stalls during fsync | `compactAsync`: snapshot, write without lock, flush delta |
-| Call `log.Fatalf` after bind | Skips queue save/pool flush | Log and keep serving |
+| Make collector `emit` drop candidates | Candidates are lost under load | Plain candidates are archived to the pool once the channel holds 1/8 of capacity; encrypted sends stay blocking |
+| `pick_fresh_window` shorter than `revalidate_interval` | The picker falls back to the unproven queue | Keep the fresh window longer; `fillDefaults` logs a warning |
+| Bypass `noiseWriter` for a listener | TLS and dial noise floods the logs | Pass the shared `logNoise` logger |
+| Move pool compaction under `mu` | The checker stalls during fsync | Use `compactAsync`: take a snapshot, write without the lock, flush the delta |
+| Call `log.Fatalf` after bind | The queue save and pool flush are skipped | Log the error and keep serving |
 | `/ready` on `Len()` | Reports healthy with no proven proxy | Use `Bucket.ProvenCount` |
-| Dedup/probe by host:port | Credentials/schema variants collapse | Key by `Key()` (full URL including creds); candidate-set fingerprints also use `Candidate.key()` |
-| Fingerprint sources without credentials | UUID/password rotation on one host:port reads as unchanged | Hash `Schema`, `Prefer` and `Candidate.key()`; never host:port alone |
-| Demote sources without probe-outage freeze | A global probe outage drops every source to low-yield | Wire `SetProbeOutage` from `statsLoop`; outage span is shifted out on recovery |
-| Save per-source state outside `writeFileAtomicTo` | Partial `sites.idx` / leaked temp files | Use `writeFileAtomicTo` with `tmpPatternSiteStats`; register state dir in `SweepOrphanTMP` |
-| Cache extracted `Candidate` slices by body hash | Candidate strings are substrings of the page body, so a few entries pin whole up-to-8 MB pages (pprof: ~300 MB live heap) | Compare the stored `BodyHash` before calling `Extract`; never reintroduce a candidate-slice memo |
-| Keep extracted `Candidate`/`Proxy` strings aliasing the page body | A live Proxy's `Host`/credential substring keeps the entire up-to-8 MB source page reachable | `Extract` ends with `ownCandidateStrings` (`Candidate.ownStrings` clones every body-derived string); keep it when adding candidate fields |
-| Extract a page without a candidate/match cap | One huge source produced a ~271 MB candidate slice (heap 363 MB, VmHWM 852 MB, 10m30s cycle) before `max_candidates_per_site` sampled it | Keep `maxExtractCandidates` (20k) and the match limits in `extract`/`findAtQuadTokens`/`extractSpys`; truncation is deterministic and candidate fingerprints cover the kept prefix |
-| Upgrade goproxy without checking the CONNECT hijack patch | v1.9.4/1.9.5 drop the buffered bytes a client pipelines with CONNECT (`ClientHello` lost → tunnel hangs) | Keep `replace github.com/elazarl/goproxy => ./third_party/goproxy`; `case ConnectHijack` must wrap `proxyClient` with `bufferedClientReader`; `TestFrontTunnelsPipelinedConnectPayload` pins it |
-| Fold a dedup validation with only `stampCheck` | A restored one-proof proxy never reaches stable's 2-proof threshold, and fresh slow/TLS evidence is lost | Use `Proxy.applyCheckProof` in `Bucket.addLocked`; it increments `okTotal` and copies latency/slow/honesty; `TestBucketDedupFoldsValidationProof` pins it |
-| Sort/reseed startup seeds after `maxSeeds` cap | Stable-restoring encrypted proven proxies could fall outside the seed budget | `RevalidateSeeded` sorts by `seedPriority` before capping; `TestRevalidateSeededPrioritizesEncryptedProvenSeeds` |
-| Change extractor behavior without invalidating state | Stored fingerprints/validators skip re-extraction of pages after an extractor upgrade | Bump `extractorFingerprintVersion` for built-in extractor changes; `Extractor.fingerprint()` also hashes `regexp.txt`; mismatch on `Load` clears content state and re-dues sources |
-| Unwrap a QUIC stream before returning it | `Read` may return `(n>0, io.EOF)`; `crypto/tls` drops the record | Wrap in `eofDataConn` (TUIC/Hysteria2 do) |
-| Leave forward fronts open on non-loopback | Open proxy abuse | Set `proxy_auth` (and `require_proxy_auth = true`); `deny_destinations` blocks literal private targets |
-| Add a subscription format in collector code | Extractor already routes profile documents | Extend `proxy/subscription.go`; return `ok=false` for unrelated JSON |
-| Add a new regex pass without measuring | Full-body scans dominate extraction | Benchmark `BenchmarkExtractPage`; follow `docs/REGEX.md` gate/anchor contract |
+| Deduplicate or probe by host:port | Credential and schema variants collapse | Key by `Key()` (the full URL including credentials); candidate-set fingerprints also use `Candidate.key()` |
+| Fingerprint sources without credentials | UUID or password rotation on one host:port reads as unchanged | Hash `Schema`, `Prefer` and `Candidate.key()`; never host:port alone |
+| Demote sources without probe-outage freeze | A global probe outage drops every source to low-yield | Wire `SetProbeOutage` from `statsLoop`; the outage span is shifted out on recovery |
+| Save per-source state outside `writeFileAtomicTo` | A partial `sites.idx` or leaked temp files | Use `writeFileAtomicTo` with `tmpPatternSiteStats`; register the state directory in `SweepOrphanTMP` |
+| Cache extracted `Candidate` slices by body hash | Candidate strings are substrings of the page body, so a few entries pin entire up-to-8 MB pages (pprof: ~300 MB live heap) | Compare the stored `BodyHash` before calling `Extract`; never reintroduce a candidate-slice memo |
+| Keep extracted `Candidate`/`Proxy` strings aliasing the page body | A `Host` or credential substring on a live `Proxy` keeps the entire up-to-8 MB source page reachable | `Extract` ends with `ownCandidateStrings` (`Candidate.ownStrings` clones every body-derived string); keep it when adding candidate fields |
+| Extract a page without a candidate/match cap | One huge source produced a ~271 MB candidate slice (heap 363 MB, VmHWM 852 MB, a 10m30s cycle) before `max_candidates_per_site` sampled it | Keep `maxExtractCandidates` (20k) and the match limits in `extract`/`findAtQuadTokens`/`extractSpys`; truncation is deterministic and candidate fingerprints cover the kept prefix |
+| Upgrade goproxy without checking the CONNECT hijack patch | v1.9.4/1.9.5 drop the buffered bytes that a client pipelines with CONNECT (the `ClientHello` is lost, so the tunnel hangs) | Keep `replace github.com/elazarl/goproxy => ./third_party/goproxy`; `case ConnectHijack` must wrap `proxyClient` with `bufferedClientReader`; `TestFrontTunnelsPipelinedConnectPayload` pins it |
+| Fold a dedup validation with only `stampCheck` | A restored one-proof proxy never reaches stable's 2-proof threshold, and fresh slow/TLS evidence is lost | Use `Proxy.applyCheckProof` in `Bucket.addLocked`; it increments `okTotal` and copies latency, slow and honesty evidence; `TestBucketDedupFoldsValidationProof` pins it |
+| Sort or reseed startup seeds after the `maxSeeds` cap | Stable-restoring encrypted proven proxies could fall outside the seed budget | `RevalidateSeeded` sorts by `seedPriority` before capping; `TestRevalidateSeededPrioritizesEncryptedProvenSeeds` pins it |
+| Change extractor behavior without invalidating state | Stored fingerprints and validators skip re-extraction of pages after an extractor upgrade | Bump `extractorFingerprintVersion` for built-in extractor changes; `Extractor.fingerprint()` also hashes `regexp.txt`; a mismatch on `Load` clears the content state and re-dues sources |
+| Unwrap a QUIC stream before returning it | `Read` may return `(n>0, io.EOF)`; `crypto/tls` drops the record | Wrap it in `eofDataConn` (TUIC and Hysteria2 do) |
+| Leave the forward fronts open on a non-loopback interface | Open proxy abuse | Set `proxy_auth` (and `require_proxy_auth = true`); `deny_destinations` blocks literal private targets |
+| Add a subscription format in the collector code | The extractor already routes profile documents | Extend `proxy/subscription.go`; return `ok=false` for unrelated JSON |
+| Add a new regex pass without measuring | Full-body scans dominate extraction | Benchmark `BenchmarkExtractPage`; follow the gate/anchor contract in `docs/REGEX.md` |
 | Hardcode test ports | Flaky tests | Bind `127.0.0.1:0` |
 | Hand-edit `/etc/protator-gate/config.json` or `/var/www/sub/protator.json` | The next timer tick overwrites the generated snapshot | Change `deploy/gate/` or the export source; check with `protator-gate-sync --dry-run` |
 
 ## Debugging
 
 - **Live list**: `data/debug_proxies.txt` contains the last N validated proxy URLs; test one directly with `curl -x socks5://host:port https://httpbin.org/ip`.
-- **Metrics**: `GET /api/metrics` (JSON) or `?format=text` (Prometheus). `queue:` log line prints per-second rates every minute.
+- **Metrics**: `GET /api/metrics` (JSON) or `?format=text` (Prometheus). The `queue:` log line prints per-second rates every minute.
 - **Validation funnel**: `check_fail_predial_total`, `check_fail_ip_total`, `check_fail_leak_total`, `check_fail_e2e_total`, `check_fail_content_total`, `check_fail_connect_total`, `check_fail_budget_total`; TLS honesty evidence `check_tls_honest_total`, `check_tls_forged_total`, `check_tls_inconclusive_total` (`check_tls_inconclusive_dial_total`, `check_tls_inconclusive_timeout_total`, `check_tls_handshake_failed_total`); `check_duration_*` and `check_tcp_*`. `fresh_checks_*` vs `reprobe_checks_*` split `checks_total` into new intake and persisted-pool re-probes. See `proxy/checkstage.go`.
 - **Serving funnel**: `dial_ok_total` → `tunnels_established_total` → `first_byte_ok_total` → `served_ok_total`; `dial_fail_*` classes; `evictions_dial_total`/`evictions_serve_total`; `reval_dropped_total`, `reval_doubt_total`; latency bands `serve_dial_le_*`, `serve_ttfb_le_*`; `serve_attempts_*`; queue wait counters.
 - **Logs**: `GET /api/logs?category=collector|checker|serve|system` or files under `data/logs/`.
@@ -202,22 +202,22 @@ static_links_file = ""
 
 ## Protocol notes
 
-- **VLESS**: `vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...&spiderX=...&fp=...&security=tls|reality|none`. REALITY uses X25519 + HKDF-SHA256 + AES-GCM session ID written to both `SessionId` and `hello.Raw[39:71]`; certificate verified with Ed25519 HMAC-SHA512. Vision is handled by `sing-vmess` and requires `-tags with_utls`. `spider`/`spiderX` is preserved but not emitted on the wire. Validation lives in `validateVLESSParams`.
-- **Trojan**: `trojan://password@host:port?security=tls|none&sni=...&type=tcp`; password stored in URL form (percent-encoded) and hashed with SHA-224 at dial; raw TCP only.
-- **Shadowsocks**: 2017 AEAD (`aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305`) and SS2022 (`2022-blake3-aes-128-gcm`, `-aes-256-gcm`, `-chacha20-poly1305`). SIP002 and legacy whole-URL base64; plugins, `rc4-md5`, stream ciphers, UDP relay rejected. No CONNECT.
-- **Hysteria2**: `hy2://`/`hysteria2://`; options `auth`, `sni`/`peer`, `insecure`; no-auth servers supported; Salamander, port hopping, `pinSHA256`, UDP relay rejected. TCP pre-dial skipped. Streams wrapped in `eofDataConn`; shared client cache with `protocol_client_*` counters.
-- **TUIC v5**: `tuic://uuid:password@host:port?version=5&sni=...&alpn=...`; `congestion_control=cubic|new_reno|bbr`, `udp_relay_mode=native|quic|disable`, `zero_rtt`, `heartbeat`, `insecure`. UDP relay not exposed; TCP pre-dial skipped; shared client cache.
+- **VLESS**: `vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...&spiderX=...&fp=...&security=tls|reality|none`. REALITY uses X25519 + HKDF-SHA256 + AES-GCM; the session ID is written to both `SessionId` and `hello.Raw[39:71]`, and the certificate is verified with Ed25519 HMAC-SHA512. Vision is handled by `sing-vmess` and requires `-tags with_utls`. `spider`/`spiderX` is preserved but not emitted on the wire. Validation lives in `validateVLESSParams`.
+- **Trojan**: `trojan://password@host:port?security=tls|none&sni=...&type=tcp`; the password is stored in URL form (percent-encoded) and hashed with SHA-224 at dial; raw TCP only.
+- **Shadowsocks**: 2017 AEAD (`aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305`) and SS2022 (`2022-blake3-aes-128-gcm`, `-aes-256-gcm`, `-chacha20-poly1305`). SIP002 and legacy whole-URL base64 are supported; plugins, `rc4-md5`, stream ciphers and UDP relay are rejected. There is no CONNECT.
+- **Hysteria2**: `hy2://`/`hysteria2://`; options `auth`, `sni`/`peer` and `insecure`; no-auth servers are supported; Salamander, port hopping, `pinSHA256` and UDP relay are rejected. TCP pre-dial is skipped. Streams are wrapped in `eofDataConn`; the client cache is shared with `protocol_client_*` counters.
+- **TUIC v5**: `tuic://uuid:password@host:port?version=5&sni=...&alpn=...`; `congestion_control=cubic|new_reno|bbr`, `udp_relay_mode=native|quic|disable`, `zero_rtt`, `heartbeat`, `insecure`. UDP relay is not exposed; TCP pre-dial is skipped; the client cache is shared.
 - **Subscriptions/static**: `proxy/subscription.go` parses Xray/V2Ray JSON, sing-box JSON and Clash JSON/YAML; `collector.static_links_file` re-reads a local link/subscription file as `static://<path>`.
 
-Credentials are stamped on `Proxy` before publication to the bucket (`Check` does this); they are part of identity, so different credentials on one host:port remain distinct queue/pool entries.
+Credentials are stamped on `Proxy` before it is published to the bucket (`Check` does this); they are part of identity, so different credentials on one host:port remain distinct queue and pool entries.
 
 ## Admin UI and WebSocket
 
 UI sources are `internal/app/adminweb/{index.html,admin.css,admin.js}` embedded by `adminassets.go`; edit the files and rebuild the binary. No external assets or CDN.
 
-Adding a tab: add the panel + tab button in `index.html`, the handler in the matching `admin*.go` file and `routes()` in `admin.go`, then load/render logic in `admin.js`.
+To add a tab, add the panel and tab button in `index.html`, the handler in the matching `admin*.go` file, and the entry in `routes()` in `admin.go`, then add the load and render logic in `admin.js`.
 
-WebSocket `/ws` (token-gated like the rest of admin except `/health`, `/ready`, `/`, `/static/*`):
+WebSocket `/ws` is token-gated like the rest of the admin surface except `/health`, `/ready`, `/` and `/static/*`:
 
 ```json
 // server -> client on connect
@@ -232,15 +232,15 @@ The client sends nothing; bucket changes are coalesced to at most one `delta` pe
 
 | Symptom | Likely cause | Action |
 |---|---|---|
-| Checker CPU saturated | too many self-IP URLs / high timeouts | 2-3 `self_ip_urls`, tune `total_timeout`/`check_budget` |
-| Pool fills, channel full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m); re-probe is gated to the SLO band and the channel's bottom quarter |
-| Collector starves checker | `max_candidates_per_site` too high | Cap at 1000; keep `max_sites_per_cycle=60`; tune `proven_low_water`/`proven_high_water` and `source_explore_percent`; plain emit archives above 1/8 of channel capacity |
-| Revalidation never finishes | pass budget below queue size | Raise `revalidate_max_per_pass` (30k-50k); hot entries take the budget before cold rotation (`revalidate_cold_per_pass` 256); keep `revalidate_fresh_servers=15m` |
-| Hot tail empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m`; recent serving success also counts inside the fresh window |
-| `reval_doubt_total` rises, drops flat | flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
-| `probe_outages_total` rises | checks run, nothing passes for 15 min | The probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |
-| `cert_alerts_total` rises or `/health` says `certificate.expired` | TLS pair entered the 30-day window or expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `-check` fails an expired configured pair |
-| `collector_zero_yield_sources` > 0 | source produces nothing | Inspect `/api/sources`; fix or remove the source |
+| Checker CPU saturated | Too many self-IP URLs or high timeouts | Use 2-3 `self_ip_urls`; tune `total_timeout`/`check_budget` |
+| Pool fills and the channel is full | `pool_retry_batch` too high | Lower `pool_retry_batch` (shipped: 250; interval 3m); re-probe is gated to the SLO band and the channel's bottom quarter |
+| Collector starves the checker | `max_candidates_per_site` too high | Cap it at 1000; keep `max_sites_per_cycle=60`; tune `proven_low_water`/`proven_high_water` and `source_explore_percent`; plain emit archives above 1/8 of channel capacity |
+| Revalidation never finishes | The pass budget is below the queue size | Raise `revalidate_max_per_pass` (30k-50k); hot entries consume the budget before cold rotation (`revalidate_cold_per_pass` 256); keep `revalidate_fresh_servers=15m` |
+| Hot tail is empty | `pick_fresh_window` too short | Keep `pick_fresh_window=20m` > `revalidate_interval=15m`; recent serving success also counts inside the fresh window |
+| `reval_doubt_total` rises, drops flat | Flaky checks or test services | Check `self_ip_urls` / test services; raise `demote_after_fails`; `warnRevalCapacity` reports sizing |
+| `probe_outages_total` rises | Checks run, but nothing passes for 15 min | It is the probe path, not the pool: check DNS/egress, `check_url`, `self_ip_urls`; compare the `check_fail_*` classes |
+| `cert_alerts_total` rises or `/health` says `certificate.expired` | The TLS pair entered the 30-day window or has expired | Replace `tls_cert_file`/`tls_key_file` (restart required; no hot reload), or delete the pair to return to the generated self-signed cert; `-check` fails on an expired configured pair |
+| `collector_zero_yield_sources` > 0 | A source produces nothing | Inspect `/api/sources`; fix or remove the source |
 
 ## Release checklist
 
@@ -250,7 +250,7 @@ agreement and builds the artifacts; the steps below are the human part.
 
 ### Before tagging (entry criteria)
 
-All must hold on the exact commit being tagged:
+All of the following must hold on the exact commit being tagged:
 
 1. **Gates green on that commit**: `test-race`, `quality` and `build-windows`
    in CI, plus the local commands:
@@ -270,17 +270,18 @@ All must hold on the exact commit being tagged:
 
 2. **Soak by blast radius**: a change to `collector`, `checker`, `serve` or
    `storage` needs a 24-hour soak of the release candidate on `go-srv`:
-   `/ready` 200, `stable=12`, `probe_outages_total` flat, heap/RSS plateau,
+   `/ready` returns 200, `stable=12`, `probe_outages_total` stays flat,
+   heap/RSS stays on a plateau,
    `collector_sites_unchanged_total` and `collector_sites_skipped_not_due_total`
-   rising, zero `pool_write_failures_total`. Other changes need only the smoke
-   pair from item 4.
+   rise, and `pool_write_failures_total` stays at zero. Other changes need only
+   the smoke pair from item 4.
 3. **Ledger**: no open P0/P1 in `problems.md`; open P2 items are acceptable and
    are named in the release notes.
-4. **Smoke on the candidate binary**: `servertest/check.sh` with no FAIL and one
-   round of `servertest/stress.sh` PASS (all three fronts).
+4. **Smoke on the candidate binary**: `servertest/check.sh` with no FAIL,
+   and one round of `servertest/stress.sh` with PASS (all three fronts).
 5. **Docs**: every user-visible change is under `[Unreleased]` in
    `CHANGELOG.md`, each release section has at most one `### Type` subsection
-   per type (CI fails duplicates), and
+   per type (CI fails on duplicates), and
    `./bin/protator -check -config config/config.toml` passes.
 
 ### Cutting the release

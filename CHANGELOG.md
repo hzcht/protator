@@ -48,7 +48,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   no URL is configured.
 - **Prometheus scrape example.** `deploy/prometheus.yml` shows a token-file
   scrape job for `/api/metrics?format=prometheus`; `main/OPS.md` lists the
-  useful series and curl alternative.
+  useful series and a curl alternative.
 - **State backup.** `deploy/backup.sh` with `protator-backup.{service,timer}`
   snapshots `proxy.lst`, `good_proxies.last`, `proven.idx`, `sites.idx`,
   `candidates.lst` and `config.toml` into a mode-600 daily archive (keeps 7)
@@ -685,7 +685,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   trojan/vless/socks4 picks are skipped without spending a retry slot or
   charging a fault, with one aggregated log note.
 - **VLESS spider frame written with no deadline** after the handshake cleared
-  them, so a stopped-reading proxy leaked a goroutine forever.
+  the deadlines, so a stopped-reading proxy leaked a goroutine forever.
 - **The admin live-page cap was check-then-act** (`wsMaxClients`); the decision
   runs under the hub lock.
 - **`loopbackAddr("::1")` returned false**, producing a false admin-exposure
@@ -716,7 +716,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
   `revalidate_seed_rate` and `revalidate_seed_max`; component table gained
   `ProxyTransport` and `PinPool`; §9.4 documents trojan share links.
 - **DEVELOPER**: `main/config.toml` → `config/config.toml`; the pitfall row that
-  told to `cd main` was backwards and now explains the `main/config/` trap; the
+  said to `cd main` was backwards and now explains the `main/config/` trap; the
   `SetVLESS` snippet compiles again; the admin UI section describes real files
   in `adminweb/`; a **Race detector via WSL** section added (OracleLinux_7_9,
   go1.27.3, zero data races).
