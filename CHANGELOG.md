@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Tagged releases get a heading with the tag's date; unreleased work lives in
 `## [Unreleased]`.
 
+## [Unreleased]
+
+### Changed
+
+- **Self-IP probe services.** `ip-api.com` was dropped from `checker.self_ip_urls` (45 req/min free tier answered 502/EOF under the checker rate) and replaced with `icanhazip.com`. A self-IP URL failing three consecutive races is cooled down for two minutes; a success resets the streak.
+- **Collector cycle interval** default `cycle_sleep` went from 25m to 10m: a cycle drains in 2-4 minutes and the checker then sat idle for ~20 minutes.
+
 ## [0.3.2] - 2026-12-28
 
 ### Fixed

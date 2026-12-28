@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -29,6 +30,9 @@ import (
 // on X-Forwarded-For handling.
 func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string, error) {
 	urls := c.cfg.Checker.SelfIPURLs
+	if c.selfIPHealth != nil {
+		urls = c.selfIPHealth.active(urls, time.Now())
+	}
 	type res struct {
 		ip          net.IP
 		viaConnect  bool
@@ -48,16 +52,16 @@ func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string
 			defer RecoverPanic("checker: self-ip " + u)
 			body, err := getBodyCtx(ctx, client, u)
 			if err != nil {
-				GuardedSend(ch, res{err: err})
+				GuardedSend(ch, res{err: err, url: u})
 				return
 			}
 			ip := c.firstIP(body)
 			if ip == nil {
-				GuardedSend(ch, res{err: errors.New("no IP in service response")})
+				GuardedSend(ch, res{err: errors.New("no IP in service response"), url: u})
 				return
 			}
 			if ip.Equal(c.selfIP) {
-				GuardedSend(ch, res{transparent: true})
+				GuardedSend(ch, res{transparent: true, url: u})
 				return
 			}
 			vc := needsConnect(p.Schema) && viaConnectURL(u)
@@ -70,10 +74,19 @@ func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string
 		r := <-ch
 		switch {
 		case r.transparent:
+			if c.selfIPHealth != nil {
+				c.selfIPHealth.record(r.url, true, time.Now())
+			}
 			transparent++
 		case r.err == nil:
+			if c.selfIPHealth != nil {
+				c.selfIPHealth.record(r.url, true, time.Now())
+			}
 			return r.ip, r.viaConnect, r.url, nil
 		default:
+			if c.selfIPHealth != nil {
+				c.selfIPHealth.record(r.url, false, time.Now())
+			}
 			lastErr = r.err
 		}
 	}
@@ -84,6 +97,66 @@ func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string
 		lastErr = errors.New("all self-ip services failed")
 	}
 	return nil, false, "", lastErr
+}
+
+// selfIPHealth cools down a self-IP service that keeps failing: a free
+// endpoint under a rate limit answers 429/502 long before it stops answering
+// at all, and the race would pay its round trip on every candidate forever.
+// Three consecutive failures take a URL out of the race for two minutes; when
+// every URL is cooling the full list is tried again so a transient outage
+// cannot leave the checker with no probe at all.
+type selfIPHealth struct {
+	mu     sync.Mutex
+	states map[string]*selfIPState
+}
+
+type selfIPState struct {
+	fails int
+	until time.Time
+}
+
+const (
+	selfIPFailThreshold = 3
+	selfIPCooldown      = 2 * time.Minute
+)
+
+func newSelfIPHealth() *selfIPHealth {
+	return &selfIPHealth{states: make(map[string]*selfIPState)}
+}
+
+func (h *selfIPHealth) active(urls []string, now time.Time) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if st := h.states[u]; st != nil && now.Before(st.until) {
+			continue
+		}
+		out = append(out, u)
+	}
+	if len(out) == 0 {
+		return urls
+	}
+	return out
+}
+
+func (h *selfIPHealth) record(u string, ok bool, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ok {
+		delete(h.states, u)
+		return
+	}
+	st := h.states[u]
+	if st == nil {
+		st = &selfIPState{}
+		h.states[u] = st
+	}
+	st.fails++
+	if st.fails >= selfIPFailThreshold {
+		st.until = now.Add(selfIPCooldown)
+		st.fails = 0
+	}
 }
 
 // contentPass races the content tests; the first fully-matching test wins.

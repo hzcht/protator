@@ -211,9 +211,13 @@ idle_timeout = "5m"
 # at 6% of one core), so each extra URL is a serial round trip paid per
 # candidate. Two cheap http services race for the anonymity verdict; the
 # one https service is what proves CONNECT tunnelling works (viaConnect).
+# ip-api.com was replaced after the 2026-12-28 go-srv analysis: its free
+# endpoint rate-limits at 45 requests/min and answered 502/EOF under the
+# checker's rate (28 revalidation drops cited it). A URL that fails three
+# times in a row is now cooled down for two minutes instead of raced forever.
 self_ip_urls = [
   "http://checkip.amazonaws.com/",
-  "http://ip-api.com/json/",
+  "http://icanhazip.com/",
   "https://api.ipify.org?format=text",
 ]
 # Special config: test servers + expected-answer templates (generated).
@@ -299,7 +303,10 @@ http_timeout = "45s"
 page_timeout = "30s"
 use_browser = false
 browser_headless = true
-cycle_sleep = "25m"
+# 10m instead of 25m after the 2026-12-28 analysis: a cycle drains in 2-4
+# minutes and the checker then sat idle for ~20 minutes, so the queue settled
+# at ~700 live instead of holding a working margin.
+cycle_sleep = "10m"
 # Failing sources are skipped while in this cooldown after site_max_fails
 # consecutive failures; a forced wake still gives them one cheap direct try.
 # site_cooldown is also the base for the network-failure exponential backoff

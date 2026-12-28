@@ -39,13 +39,14 @@ import (
 // When a candidate has no explicit protocol the configured probe order tries
 // http, socks5, socks4 (and https) until one passes every stage.
 type Checker struct {
-	cfg     *Config
-	selfIP  net.IP
-	tests   []ContentTest
-	testsRe [][]*regexp.Regexp // parallel to tests; nil entry = substring match
-	ipRe    *regexp.Regexp
-	geoDB   *geoip2.Reader // City database (country); nil = off
-	geoASN  *geoip2.Reader // ASN database (separate file); nil = off
+	cfg          *Config
+	selfIP       net.IP
+	selfIPHealth *selfIPHealth
+	tests        []ContentTest
+	testsRe      [][]*regexp.Regexp // parallel to tests; nil entry = substring match
+	ipRe         *regexp.Regexp
+	geoDB        *geoip2.Reader // City database (country); nil = off
+	geoASN       *geoip2.Reader // ASN database (separate file); nil = off
 
 	// transportCache caches http.Transport per proxy address to avoid
 	// creating a new transport (and its connection pool) for every check.
@@ -76,7 +77,7 @@ var reAnyIP = regexp.MustCompile(`([0-9]{1,3}(?:\.[0-9]{1,3}){3})`)
 // NewChecker builds a Checker, resolving our own public IP first and loading
 // the content-test templates.
 func NewChecker(cfg *Config) (*Checker, error) {
-	c := &Checker{cfg: cfg, ipRe: reAnyIP, transportCacheMax: 1000}
+	c := &Checker{cfg: cfg, ipRe: reAnyIP, transportCacheMax: 1000, selfIPHealth: newSelfIPHealth()}
 	self, err := c.resolveSelfIP()
 	if err != nil {
 		return nil, fmt.Errorf("resolve self IP: %w", err)

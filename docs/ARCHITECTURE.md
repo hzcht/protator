@@ -374,7 +374,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 |---|---|---|
 | `workers` | 600 | Parallel validation workers |
 | `channel_size` | 10,000 | Candidate channel buffer |
-| `self_ip_urls` | 2 HTTP + 1 HTTPS | Exit-IP probes: two HTTP services race for the anonymity verdict; the HTTPS service proves CONNECT tunnelling |
+| `self_ip_urls` | 2 HTTP + 1 HTTPS | Exit-IP probes: two HTTP services (`checkip.amazonaws.com`, `icanhazip.com`) race for the anonymity verdict; the HTTPS service proves CONNECT tunnelling. A URL failing 3 races in a row is cooled down for 2 minutes |
 | `tests_file` | `config/checkers.toml` | Content test templates |
 | `tcp_timeout` | 8s | TCP pre-dial timeout (one per candidate; skipped for hy2/tuic) |
 | `connect_timeout` | 30s | Proxy/TLS connect timeout |
@@ -402,7 +402,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 | `fetch_retries` | 5 | Via-proxy retries on failure |
 | `http_timeout` | 45s | Fetch timeout |
 | `page_timeout` | 30s | Playwright page timeout (`use_browser`) |
-| `cycle_sleep` | 25m | Delay between cycles; base source poll interval |
+| `cycle_sleep` | 10m | Delay between cycles; base source poll interval |
 | `site_cooldown` | 30m | Base cooldown after `site_max_fails` consecutive failures; base of network exponential backoff and fallback for rate-limited answers without `Retry-After` |
 | `site_max_fails` | 3 | Consecutive fetch failures before captcha/blocked answers park and network failures start exponential backoff |
 | `site_park_duration` | 24h | Park duration for 404/410 immediately and captcha/blocked after `site_max_fails`; cap for exponential backoff |

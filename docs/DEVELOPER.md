@@ -147,7 +147,7 @@ check_budget = "90s"
 
 [collector]
 state_file = "data/sites.idx"
-cycle_sleep = "25m"
+cycle_sleep = "10m"
 max_sites_per_cycle = 60
 source_explore_percent = 15
 max_candidates_per_site = 1000
