@@ -315,7 +315,7 @@ func redactedConfig(cfg *proxy.Config) map[string]interface{} {
 // by substring so a future token/password field is redacted by default.
 func isSecretField(name string) bool {
 	// webhook_url often embeds a chat-service token in its path or query.
-	for _, needle := range []string{"token", "password", "secret", "key_file", "webhook_url", "auth"} {
+	for _, needle := range []string{"token", "password", "secret", "key_file", "webhook_url", "auth", "chain_proxy"} {
 		if strings.Contains(name, needle) {
 			return true
 		}

@@ -286,15 +286,18 @@ func (cp *CandidatePool) requestCompact() {
 func (cp *CandidatePool) compactLoop(stop <-chan struct{}) {
 	// Bare goroutine: a panic here (rendering, disk I/O, log paths) would
 	// otherwise kill the whole process through the runtime, skipping main's
-	// defers — queue save, pool flush. Recover and keep looping: a wedged
-	// compaction is an incident; a dead process is a catastrophe.
-	defer RecoverPanic("pool: compact loop")
+	// defers — queue save, pool flush. Recover inside the loop and keep
+	// iterating: a single bad rewrite must not disable compaction for the
+	// life of the process.
 	for {
 		select {
 		case <-stop:
 			return
 		case <-cp.compactReq:
-			cp.compactAsync()
+			func() {
+				defer RecoverPanic("pool: compact loop")
+				cp.compactAsync()
+			}()
 		}
 	}
 }
@@ -335,10 +338,15 @@ func (cp *CandidatePool) compactAsync() {
 	// while the handle is gone are parked in pending.
 	cp.detachFileLocked()
 	// Counted before the lock is released so Close can wait for exactly the
-	// rewrites that started. Done is the last statement, after the pending
-	// flush, so Close never proceeds while this still touches the file.
+	// rewrites that started. Done is deferred in the loop wrapper, after the
+	// pending flush, so Close never proceeds while this still touches the file
+	// and a recovered panic cannot strand compacting=true or the WaitGroup.
 	cp.compactWg.Add(1)
 	cp.mu.Unlock()
+	// Deferred so a recovered panic cannot strand compacting=true or the
+	// WaitGroup entry Close waits on. LIFO: release runs first, then Done.
+	defer cp.compactWg.Done()
+	defer cp.releaseCompaction()
 
 	// The outcome is merged back under the lock below. Writing drift here —
 	// with the lock released — raced every concurrent Add: an eviction that
@@ -376,8 +384,19 @@ func (cp *CandidatePool) compactAsync() {
 			cp.mu.Unlock()
 		}
 	}
-	cp.compactWg.Done()
 	log.Printf("pool: compacted %s (%d lines, %d appended meanwhile)", path, len(lines), len(pending))
+}
+
+// releaseCompaction repairs the state a recovered panic would otherwise leave
+// behind: compacting=true parks every Add in pending forever, and the detached
+// append handle has to be reattached before normal writes resume.
+func (cp *CandidatePool) releaseCompaction() {
+	cp.mu.Lock()
+	if cp.compacting {
+		cp.compacting = false
+		cp.attachFileLocked()
+	}
+	cp.mu.Unlock()
 }
 
 // renderPoolLines joins the pool file body: one line per entry, LF-terminated.
@@ -539,20 +558,14 @@ func (cp *CandidatePool) Len() int {
 // re-probed candidate can never validate — the exact hole the credentialed
 // extractor note warns about.
 func candidateLine(c Candidate) string {
-	if (c.Schema == "" || c.Schema == "http") && c.ProxyAuth == "" {
+	schema := c.Schema
+	if schema == "" {
+		schema = "http"
+	}
+	if schema == "http" && c.ProxyAuth == "" {
 		return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 	}
-	p := &Proxy{Schema: c.Schema, Host: c.Host, Port: c.Port, meta: &ProxyMeta{}}
-	if c.Schema == "vless" {
-		p.SetVLESS(c.VLESSUUID, c.VLESSFlow, c.VLESSSNI, c.VLESSPbk, c.VLESSSid, c.VLESSSpider, c.VLESSNoTLS)
-	}
-	if c.Schema == "trojan" {
-		p.SetTrojan(c.TrojanPassword, c.TrojanSNI, c.TrojanNoTLS)
-	}
-	if c.ProxyAuth != "" {
-		p.SetProxyAuth(c.ProxyAuth)
-	}
-	return p.URL()
+	return proxyForCandidate(c, schema).URL()
 }
 
 // poolPersistLine is candidateLine plus the source attribution, separated by

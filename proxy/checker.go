@@ -121,6 +121,12 @@ func NewChecker(cfg *Config) (*Checker, error) {
 	if cfg.Checker.TestsFile != "" && fileExists(cfg.Checker.TestsFile) {
 		tests, err := LoadTests(cfg.Checker.TestsFile)
 		if err != nil {
+			if c.geoDB != nil {
+				_ = c.geoDB.Close()
+			}
+			if c.geoASN != nil {
+				_ = c.geoASN.Close()
+			}
 			return nil, err
 		}
 		// Compile the MustContain templates once here. They are matched
@@ -141,6 +147,12 @@ func NewChecker(cfg *Config) (*Checker, error) {
 		}
 		c.tests = tests
 	} else if cfg.Checker.TestsFile != "" {
+		if c.geoDB != nil {
+			_ = c.geoDB.Close()
+		}
+		if c.geoASN != nil {
+			_ = c.geoASN.Close()
+		}
 		return nil, fmt.Errorf("tests file %s does not exist", cfg.Checker.TestsFile)
 	}
 	return c, nil

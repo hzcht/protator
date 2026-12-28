@@ -134,7 +134,6 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			}
 			checksDelta := cur["checks_total"] - prev["checks_total"]
 			passDelta := cur["checks_passed_total"] - prev["checks_passed_total"]
-			prev = cur
 			// Zero-yield visibility: a source fetched N times with nothing to
 			// show is burning a fetch slot and a worker, but scoring only
 			// deprioritises it — nothing said so out loud. Count it every
@@ -220,6 +219,9 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			// once more when the certificate actually expires. Runs before the
 			// empty-queue continue below so a dead queue cannot mask it.
 			certAlert(&certWatch, notifier, time.Now(), certNotAfter, certKnown)
+			// All deltas are consumed above: advance the baseline here, after
+			// every watchdog that compares cur against prev.
+			prev = cur
 			if live == 0 {
 				if empty {
 					alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
@@ -228,6 +230,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 						proxy.Stats.CollectorWakes.Add(1)
 					default:
 					}
+					empty = false // re-arm: alert at most every two minutes
 				} else {
 					empty = true
 				}

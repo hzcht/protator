@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -181,7 +182,11 @@ func (a *admin) requireSameOrigin(next http.Handler) http.Handler {
 			}
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)
-				if err != nil || u.Host == "" || !sameHost(u.Host, r.Host) {
+				scheme := "http"
+				if r.TLS != nil {
+					scheme = "https"
+				}
+				if err != nil || u.Host == "" || !sameHost(u.Scheme, u.Host, scheme, r.Host) {
 					writeError(w, http.StatusForbidden, "cross-origin request rejected")
 					return
 				}
@@ -191,19 +196,25 @@ func (a *admin) requireSameOrigin(next http.Handler) http.Handler {
 	})
 }
 
-// sameHost compares the hostname parts of an Origin host and the request Host.
-// Ports are ignored on purpose: the admin listener is one mixed port that
-// answers both HTTP and HTTPS, so scheme+host already pin the origin, and
-// comparing default-port spellings ("host" vs "host:443") only creates false
-// rejections.
-func sameHost(originHost, requestHost string) bool {
-	strip := func(h string) string {
-		if h2, _, err := net.SplitHostPort(h); err == nil {
-			return h2
-		}
-		return h
+// sameHost compares the authority of an Origin against the request Host,
+// ports included: the same hostname on another port is another server and must
+// not pass the no-token CSRF net. A port omitted on either side means the
+// scheme's default (80 for http, 443 for https), so "host" and "host:443" over
+// HTTPS still match.
+func sameHost(originScheme, originHost, requestScheme, requestHost string) bool {
+	oh, op := splitHostDefault(originHost, originScheme)
+	rh, rp := splitHostDefault(requestHost, requestScheme)
+	return strings.EqualFold(oh, rh) && op == rp
+}
+
+func splitHostDefault(hostport, scheme string) (string, string) {
+	if h, p, err := net.SplitHostPort(hostport); err == nil {
+		return h, p
 	}
-	return strip(originHost) == strip(requestHost)
+	if scheme == "https" {
+		return hostport, "443"
+	}
+	return hostport, "80"
 }
 
 // startAdminServer exposes the local admin UI and JSON metrics on

@@ -40,7 +40,7 @@ func ParseSubscription(body []byte) ([]Candidate, bool) {
 		var doc struct {
 			Proxies []map[string]any `yaml:"proxies"`
 		}
-		if err := yaml.Unmarshal(body, &doc); err == nil {
+		if err := yaml.Unmarshal(body, &doc); err == nil && doc.Proxies != nil {
 			out := make([]Candidate, 0, len(doc.Proxies))
 			for _, m := range doc.Proxies {
 				if c, ok := candidateFromClashProxy(m); ok {

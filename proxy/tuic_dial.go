@@ -131,6 +131,14 @@ func dialTUIC(p *Proxy, timeout time.Duration, ctx context.Context, network, add
 		return &tuicConn{Conn: &eofDataConn{Conn: r.conn}, release: release}, nil
 	case <-dialCtx.Done():
 		dialCancel()
+		// A late successful DialConn may still land in resultCh; close the
+		// stream it returns instead of leaking it.
+		go func() {
+			r := <-resultCh
+			if r.conn != nil {
+				_ = r.conn.Close()
+			}
+		}()
 		tuicClients.invalidate(p.Key(), cached)
 		release()
 		return nil, fmt.Errorf("tuic: connect timeout or canceled: %w", dialCtx.Err())

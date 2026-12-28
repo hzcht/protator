@@ -9,7 +9,6 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,10 +43,6 @@ type Collector struct {
 	// amortized over time instead of running on every candidate once the map
 	// is over its cap (see seenRecently).
 	seenSwept time.Time
-	// windowOff is the rotation offset for rotateWindow: how many ordered
-	// sources past the head the current cycle starts at. Atomic: cycle runs
-	// on one goroutine, but tests drive rotateWindow concurrently.
-	windowOff int64
 
 	// transportCache caches http.Transport per proxy address for via-proxy
 	// fetches. Key: "schema://host:port", Value: *http.Transport
@@ -247,42 +242,13 @@ func (c *Collector) collectStatic(ctx context.Context, out chan<- Candidate) int
 	return n
 }
 
-// rotateWindow walks the ordered source list in slices of MaxSitesPerCycle so
-// the tail is fetched every ceil(len/n) cycles instead of never. Always taking
-// the head starves everything past the cap: the head sources keep their yield
-// (and their cooldowns keep everyone else out), so the tail is effectively
-// dead configuration. The window advances by n per cycle and wraps, so the
-// first cycle still starts at the head and every source is reached regularly.
-func (c *Collector) rotateWindow(sites []string) []string {
-	n := c.cfg.Collector.MaxSitesPerCycle
-	if n <= 0 || len(sites) <= n {
-		return sites
-	}
-	start := int((atomic.AddInt64(&c.windowOff, int64(n)) - int64(n)) % int64(len(sites)))
-	if start == 0 {
-		log.Printf("collector: %d sources queued, fetching the top %d this cycle", len(sites), n)
-		return sites[:n]
-	}
-	out := make([]string, 0, n)
-	out = append(out, sites[start:]...)
-	// The tail can be longer than the window: cap it before wrapping, or a
-	// cycle starting mid-list fetches the whole rest of the list (60 -> 632
-	// sources) and floods the checker with one burst.
-	if len(out) > n {
-		out = out[:n]
-	} else if len(out) < n {
-		out = append(out, sites[:n-len(out)]...)
-	}
-	log.Printf("collector: %d sources queued, fetching %d at offset %d this cycle", len(sites), len(out), start)
-	return out
-}
-
-// cycle fetches all sites concurrently (limited by fetch_workers). The site
-// list arrives pre-ordered by the registry (best source first); max_sites_per_cycle
-// caps how many are attempted so a long list stays on a predictable rotation
-// instead of one cycle running for days.
+// cycle fetches the given sites concurrently (limited by fetch_workers). The
+// scheduler (SelectDue) already caps the cycle at max_sites_per_cycle; the cap
+// is re-applied here as a safety net for direct callers.
 func (c *Collector) cycle(ctx context.Context, sites []string, out chan<- Candidate) {
-	sites = c.rotateWindow(sites)
+	if n := c.cfg.Collector.MaxSitesPerCycle; n > 0 && len(sites) > n {
+		sites = sites[:n]
+	}
 	var wg sync.WaitGroup
 	var okSites, failSites int64
 	var totalCands int64
@@ -567,12 +533,6 @@ func (c *Collector) viaProxyPool(limit int) []*Proxy {
 			} else if j := rand.IntN(usable); j < limit { // #nosec G404 -- selection jitter, not cryptographic
 				out[j] = p
 			}
-			// Once the reservoir is full we have all the candidates the
-			// retry loop can spend; scanning the rest of a million-entry
-			// queue on every failed fetch would be pure overhead.
-			if len(out) == limit {
-				break
-			}
 			continue
 		}
 		skipped++
@@ -779,7 +739,9 @@ const (
 // candidates inside ten minutes is the rule, not the exception. Every emit
 // then walked the whole map under seenMu.
 func (c *Collector) seenRecently(cand Candidate) bool {
-	key := cand.Schema + "://" + cand.Host + ":" + strconv.Itoa(cand.Port)
+	// Full identity, credentials included: a credentialed candidate on an
+	// already-seen host:port is a different proxy and must not be suppressed.
+	key := cand.key()
 	now := time.Now()
 	c.seenMu.Lock()
 	defer c.seenMu.Unlock()
@@ -801,7 +763,7 @@ func (c *Collector) seenRecently(cand Candidate) bool {
 // from the check so a send abandoned on shutdown does not blacklist a
 // candidate that never reached the pipeline.
 func (c *Collector) markSeen(cand Candidate) {
-	key := cand.Schema + "://" + cand.Host + ":" + strconv.Itoa(cand.Port)
+	key := cand.key()
 	c.seenMu.Lock()
 	c.seen[key] = time.Now()
 	c.seenMu.Unlock()

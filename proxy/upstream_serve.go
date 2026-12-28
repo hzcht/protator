@@ -191,6 +191,10 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 	preLen := replay.Len()
 
 	var clientEOF atomic.Bool
+	// revClosed is set when the tunnel->client leg ends; the forwarder stops
+	// polling the client on its next probe timeout instead of looping forever
+	// while main waits on fwdDone.
+	var revClosed atomic.Bool
 	go func() {
 		defer close(fwdDone)
 		defer RecoverPanic("connect: client->tunnel")
@@ -233,6 +237,9 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 			}
 			if rerr != nil {
 				if isTimeoutErr(rerr) {
+					if revClosed.Load() {
+						return
+					}
 					continue
 				}
 				if errors.Is(rerr, io.EOF) {
@@ -327,6 +334,7 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 				Stats.BytesIn.Add(int64(m))
 				_ = client.SetWriteDeadline(time.Now().Add(d.idleTimeout))
 				if _, werr := client.Write(buf[:m]); werr != nil {
+					revClosed.Store(true)
 					_ = pc.Close()
 					return
 				}
@@ -341,9 +349,11 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 					if time.Since(time.Unix(0, atomic.LoadInt64(lastAct))) < d.idleTimeout {
 						continue
 					}
+					revClosed.Store(true)
 					_ = pc.Close()
 					return
 				}
+				revClosed.Store(true)
 				if !isSelfClosedErr(rerr) {
 					// The far side ended the tunnel (EOF / reset): relay that
 					// to the client instead of leaving it hanging — clients

@@ -151,26 +151,20 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var lastErr error
 	for attempt := 0; attempt <= t.retries; attempt++ {
 		if attempt > 0 {
-			// Replaying a body is only safe when the caller supplied GetBody
-			// (a front-end HTTP/1.1 server request never has one, and the
-			// previous RoundTrip already closed Body). Re-arming the consumed
-			// reader makes the retry die on the *new* proxy's watch and
-			// strangles an innocent exit with ServeFailures. A dial-level
-			// failure (connOK false) never touched the body, so that retry is
-			// still safe with the original reader.
-			if _, connOK := st.proxyUsed(); connOK {
+			// net/http closes req.Body on any connection failure (getConn
+			// errors included), so a retry with a body is only safe when the
+			// caller supplied GetBody. Without it the replayed request would
+			// die on the new proxy's watch and charge an innocent exit.
+			if req.Body != nil {
 				if req.GetBody == nil {
-					if req.Body != nil {
-						break
-					}
-				} else {
-					b, gerr := req.GetBody()
-					if gerr != nil {
-						lastErr = gerr
-						break
-					}
-					req.Body = b
+					break
 				}
+				b, gerr := req.GetBody()
+				if gerr != nil {
+					lastErr = gerr
+					break
+				}
+				req.Body = b
 			}
 		}
 		resp, err := t.base.RoundTrip(req)

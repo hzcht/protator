@@ -20,8 +20,6 @@ type browserPool struct {
 	pw      *playwright.Playwright
 	browser playwright.Browser
 	err     error
-
-	mu sync.Mutex
 }
 
 func newBrowserPool(headless bool, timeout time.Duration) *browserPool {
@@ -30,11 +28,9 @@ func newBrowserPool(headless bool, timeout time.Duration) *browserPool {
 
 // text returns the rendered page text for url, using the fallback browser.
 func (b *browserPool) text(ctx context.Context, url string) (string, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
+	// The launch is guarded by sync.Once; pages run concurrently, so one slow
+	// page does not serialize every other browser fetch.
 	b.once.Do(func() {
-		_ = playwright.Install()
 		pw, err := playwright.Run()
 		if err != nil {
 			b.err = err

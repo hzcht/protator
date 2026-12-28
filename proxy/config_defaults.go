@@ -132,10 +132,20 @@ func (c *Config) fillServerDefaults() error {
 	// unverified bulk. Warn rather than silently override: the operator may
 	// have a reason (a very fast revalidation loop), but it is the single
 	// setting that most quietly destroys serving stability.
-	if f, r := c.Server.PickFreshWindow.Duration, c.Storage.RevalidateInterval.Duration; r > 0 && f < r {
+	// Compared against the effective values (storage defaults are filled
+	// later), so an omitted revalidate_interval still triggers the warning.
+	freshWin := c.Server.PickFreshWindow.Duration
+	if freshWin <= 0 {
+		freshWin = defaultPickFreshWindow
+	}
+	revalEvery := c.Storage.RevalidateInterval.Duration
+	if revalEvery <= 0 {
+		revalEvery = 15 * time.Minute
+	}
+	if freshWin < revalEvery {
 		log.Printf("config: pick_fresh_window (%s) is shorter than revalidate_interval (%s); "+
 			"between revalidation passes the picker will have no proven proxies to choose from",
-			f, r)
+			freshWin, revalEvery)
 	}
 	// Serve timeouts: the consumers all gate on "> 0 means on", and
 	// config.toml documents 0 as "disabled". Only a negative value (which
@@ -482,7 +492,8 @@ func (c *Config) fillLoggingDefaults() {
 	switch c.Logging.Format {
 	case "", "text", "json":
 	default:
+		bad := c.Logging.Format
 		c.Logging.Format = "text"
-		log.Printf("config: logging.format %q is not text or json; using text", c.Logging.Format)
+		log.Printf("config: logging.format %q is not text or json; using text", bad)
 	}
 }

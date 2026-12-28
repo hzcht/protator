@@ -467,48 +467,77 @@ func applyJSMethod(name string, v jsVal, args []string) (jsVal, bool) {
 	if !ok {
 		return jsVal{}, false
 	}
+	indexArg := func(i int) (int, bool, bool) {
+		if i >= len(args) || strings.TrimSpace(args[i]) == "" {
+			return 0, false, true
+		}
+		n, ok := jsInt(args[i])
+		return n, true, ok
+	}
 	switch name {
-	case "substring", "substr":
-		// JS clamps both arguments; a missing end means "to the end".
-		lo := 0
-		hi := len(s)
-		if len(args) > 0 {
-			n, ok := jsInt(args[0])
-			if !ok {
-				return jsVal{}, false
-			}
+	case "substring":
+		// Both arguments are clamped to [0, len]; a swapped pair is ordered.
+		lo, hi := 0, len(s)
+		if n, present, ok := indexArg(0); !ok {
+			return jsVal{}, false
+		} else if present {
 			lo = clampJS(n, 0, len(s))
 		}
-		if len(args) > 1 && strings.TrimSpace(args[1]) != "" {
-			n, ok := jsInt(args[1])
-			if !ok {
-				return jsVal{}, false
-			}
+		if n, present, ok := indexArg(1); !ok {
+			return jsVal{}, false
+		} else if present {
 			hi = clampJS(n, 0, len(s))
 		}
 		if lo > hi {
+			lo, hi = hi, lo
+		}
+		return jsStr(s[lo:hi]), true
+	case "substr":
+		// substr(start, length): a negative start counts from the end and
+		// the second argument is a length, not an end index.
+		lo := 0
+		if n, present, ok := indexArg(0); !ok {
 			return jsVal{}, false
+		} else if present {
+			if n < 0 {
+				n = len(s) + n
+			}
+			lo = clampJS(n, 0, len(s))
+		}
+		hi := len(s)
+		if n, present, ok := indexArg(1); !ok {
+			return jsVal{}, false
+		} else if present {
+			if n <= 0 {
+				return jsStr(""), true
+			}
+			hi = lo + n
+			if hi > len(s) || hi < lo {
+				hi = len(s)
+			}
 		}
 		return jsStr(s[lo:hi]), true
 	case "slice":
-		lo := 0
-		hi := len(s)
-		if len(args) > 0 {
-			n, ok := jsInt(args[0])
-			if !ok {
-				return jsVal{}, false
+		// slice(start, end): negative indices count from the end.
+		rel := func(n int) int {
+			if n < 0 {
+				n = len(s) + n
 			}
-			lo = clampJS(n, 0, len(s))
+			return clampJS(n, 0, len(s))
 		}
-		if len(args) > 1 && strings.TrimSpace(args[1]) != "" {
-			n, ok := jsInt(args[1])
-			if !ok {
-				return jsVal{}, false
-			}
-			hi = clampJS(n, 0, len(s))
-		}
-		if lo > hi {
+		lo, hi := 0, len(s)
+		if n, present, ok := indexArg(0); !ok {
 			return jsVal{}, false
+		} else if present {
+			lo = rel(n)
+		}
+		if n, present, ok := indexArg(1); !ok {
+			return jsVal{}, false
+		} else if present {
+			hi = rel(n)
+		}
+		if hi <= lo {
+			return jsStr(""), true
 		}
 		return jsStr(s[lo:hi]), true
 	case "repeat":
@@ -559,6 +588,14 @@ func jsInt(expr string) (int, bool) {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return 0, false
+	}
+	if expr[0] == '-' || expr[0] == '+' {
+		if n, ok := jsAtom(expr[1:]); ok {
+			if expr[0] == '-' {
+				return -n, true
+			}
+			return n, true
+		}
 	}
 	for _, op := range []byte{'+', '-'} {
 		i := strings.IndexByte(expr, op)

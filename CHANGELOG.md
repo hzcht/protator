@@ -7,6 +7,21 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Candidate pool persistence.** Pool lines now serialize every protocol field through the same Candidate-to-Proxy converter used by checks: Shadowsocks, Hysteria2, TUIC and VLESS fingerprint survive compaction. The compaction loop recovers from panics inside its iteration and repairs the in-flight state so one bad rewrite cannot stop compaction or deadlock shutdown.
+- **JS string builtins.** `substr(start, length)` uses length semantics, `slice` supports negative indices, and integer expressions accept a leading sign.
+- **Subscription sniffing.** A YAML document claims parsing only when a `proxies` list is actually present, so prose containing the word falls through to regex extraction.
+- **Collector dedup.** The recently-seen gate keys on the full candidate identity, credentials included; a credentialed proxy on a seen host:port is no longer suppressed.
+- **Request body retries.** A request with a body retries only when `GetBody` can re-arm it, matching net/http closing the body on every failed attempt.
+- **CONNECT idle teardown.** An idle tunnel now stops the client-to-tunnel leg too, and the TUIC dialer closes a late stream that arrives after its context expired.
+- **Admin CSRF and config redaction.** Same-origin checks compare authority including the port (scheme defaults 80/443), and `/api/config` redacts `chain_proxy`.
+- **Watchdogs.** The revalidation-doubt watchdog reads real per-minute deltas (the baseline advanced before the check), and `empty_queue` re-arms after an alert.
+- **SOCKS5 bind and replay.** The SOCKS5 listener binds synchronously so a bind failure is fatal before startup completes, and the browser fallback runs pages concurrently without installing Playwright from the fetch path.
+- **Content tests and caches.** Content probes return as soon as every test failed instead of burning the budget, and transport-cache eviction counts only the entry it removed.
+- **Config defaults warnings.** `pick_fresh_window` compares effective values so an omitted `revalidate_interval` still warns, and an invalid `logging.format` logs the value it rejected.
+- **Probe cleanup.** GeoIP readers are closed when the content-test file fails to load, and the collector drops the dead rotation window and keeps the cycle cap only as a safety net.
+
 ### Changed
 
 - **Self-IP probe services.** `ip-api.com` was dropped from `checker.self_ip_urls` (45 req/min free tier answered 502/EOF under the checker rate) and replaced with `icanhazip.com`. A self-IP URL failing three consecutive races is cooled down for two minutes; a success resets the streak.

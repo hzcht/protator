@@ -692,13 +692,13 @@ func TestBeatTrackerAndExposureHelpers(t *testing.T) {
 		t.Fatal("loopbackAddr misclassified addresses")
 	}
 
-	// sameHost: ports ignored, hostnames compared case-sensitively like
-	// net/http's origin check.
-	if !sameHost("example.com:8080", "example.com:9090") || !sameHost("example.com", "example.com:443") {
-		t.Error("sameHost rejected same host on different ports")
+	// sameHost: authorities compare including the port; an omitted port is the
+	// scheme default (80/443), and hostnames fold case like net/http.
+	if !sameHost("https", "example.com", "https", "example.com:443") || !sameHost("http", "example.com:80", "http", "example.com") {
+		t.Error("sameHost rejected same host with default-port spellings")
 	}
-	if sameHost("a.example", "b.example") {
-		t.Error("sameHost accepted different hosts")
+	if sameHost("http", "example.com:8080", "http", "example.com:9090") || sameHost("http", "a.example", "http", "b.example") {
+		t.Error("sameHost accepted different ports or hosts")
 	}
 
 	// The nested-layout wrapper logs when cwd is a subdirectory of a checkout.

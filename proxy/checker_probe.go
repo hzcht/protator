@@ -170,6 +170,7 @@ func (c *Checker) contentPass(client *http.Client, p *Proxy, budget time.Duratio
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ch := make(chan res, len(c.tests))
+	done := make(chan struct{}, len(c.tests))
 	for i, t := range c.tests {
 		compiled := []*regexp.Regexp{}
 		if i < len(c.testsRe) {
@@ -177,9 +178,9 @@ func (c *Checker) contentPass(client *http.Client, p *Proxy, budget time.Duratio
 		}
 		patterns := t.MustContain
 		go func(t ContentTest, compiled []*regexp.Regexp, patterns []string) {
-			// No send is expected on the failure paths, so recovery here only
-			// has to keep the process alive; the select below carries the
-			// success value out under a ctx guard.
+			// done fires on every exit path: when every test fails fast the
+			// wait below returns immediately instead of burning the budget.
+			defer func() { done <- struct{}{} }()
 			defer RecoverPanic("checker: content test " + t.URL)
 			body, err := getBodyCtx(ctx, client, t.URL)
 			if err != nil {
@@ -206,10 +207,23 @@ func (c *Checker) contentPass(client *http.Client, p *Proxy, budget time.Duratio
 			}
 		}(t, compiled, patterns)
 	}
+	remaining := len(c.tests)
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	for remaining > 0 {
+		select {
+		case r := <-ch:
+			return true, r.viaConnect
+		case <-done:
+			remaining--
+		case <-timer.C:
+			return false, false
+		}
+	}
 	select {
 	case r := <-ch:
 		return true, r.viaConnect
-	case <-time.After(budget):
+	default:
 		return false, false
 	}
 }
@@ -512,8 +526,9 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 			if old, ok := v.(*http.Transport); ok {
 				old.CloseIdleConnections()
 			}
-			c.transportCache.Delete(k)
-			atomic.AddInt64(&c.transportCacheSize, -1)
+			if _, ok := c.transportCache.LoadAndDelete(k); ok {
+				atomic.AddInt64(&c.transportCacheSize, -1)
+			}
 			return false
 		})
 	}

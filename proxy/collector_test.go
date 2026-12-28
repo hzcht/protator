@@ -14,64 +14,12 @@ import (
 	"time"
 )
 
-// rotateWindow must hand the cycle at most max_sites_per_cycle sources: the
-// window advances by n each cycle and wraps, so consecutive windows cover the
-// whole list. Returning the entire tail (the old bug) made cycle sizes swing
-// from 60 to 632 sources and turned one cycle into a candidate flood.
-func TestRotateWindowCapsAndWraps(t *testing.T) {
-	sites := make([]string, 10)
-	for i := range sites {
-		sites[i] = fmt.Sprintf("site-%02d", i)
-	}
-	const n = 4
-	cfg := &Config{}
-	cfg.Collector.MaxSitesPerCycle = n
-	c := &Collector{cfg: cfg}
-
-	seen := make(map[string]bool, len(sites))
-	windows := (len(sites) + n - 1) / n
-	for call := 0; call < windows; call++ {
-		win := c.rotateWindow(sites)
-		if len(win) != n {
-			t.Fatalf("call %d: window size = %d, want %d", call, len(win), n)
-		}
-		inWindow := make(map[string]bool, n)
-		for _, site := range win {
-			if inWindow[site] {
-				t.Fatalf("call %d: duplicate %q inside one window", call, site)
-			}
-			inWindow[site] = true
-			seen[site] = true
-		}
-	}
-	for _, site := range sites {
-		if !seen[site] {
-			t.Fatalf("%q not covered by %d consecutive windows", site, windows)
-		}
-	}
-}
-
-// n <= 0 means "no cap" and a list that already fits must come back untouched.
-func TestRotateWindowNoCapReturnsAll(t *testing.T) {
-	sites := []string{"a", "b", "c"}
-	for _, n := range []int{0, -1, len(sites)} {
-		cfg := &Config{}
-		cfg.Collector.MaxSitesPerCycle = n
-		c := &Collector{cfg: cfg}
-		got := c.rotateWindow(sites)
-		if len(got) != len(sites) {
-			t.Fatalf("n=%d: got %d sites, want all %d", n, len(got), len(sites))
-		}
-	}
-}
-
-// cycle must fetch only its rotateWindow slice. This exercises the real fetch
-// path (worker semaphore, per-site goroutines, registry) instead of the pure
-// window function: the old bug handed cycle the whole tail, so this test sees
-// the difference as extra HTTP requests.
+// cycle must fetch at most max_sites_per_cycle sources even when called
+// directly with a longer list. This exercises the real fetch path (worker
+// semaphore, per-site goroutines, registry): the old bug handed cycle the
+// whole tail, so this test sees the difference as extra HTTP requests.
 func TestCycleFetchesConfiguredWindow(t *testing.T) {
-	// 7 sites, window 3: the second window starts at offset 3, exactly the
-	// case where the old code returned the 4-site tail instead of 3.
+	// 7 sites, cap 3: only the first 3 may be requested.
 	const total, n = 7, 3
 	var mu sync.Mutex
 	hits := make(map[string]int)
@@ -105,39 +53,17 @@ func TestCycleFetchesConfiguredWindow(t *testing.T) {
 
 	ctx := context.Background()
 	out := make(chan Candidate, total*n)
-	seen := make(map[string]bool, total)
-	cycles := (total + n - 1) / n
-	for c := 0; c < cycles; c++ {
-		mu.Lock()
-		before := make(map[string]int, len(hits))
-		for path, count := range hits {
-			before[path] = count
-		}
-		mu.Unlock()
+	col.cycle(ctx, urls, out)
 
-		col.cycle(ctx, urls, out)
-
-		mu.Lock()
-		fetched := make(map[string]int)
-		for path, count := range hits {
-			if delta := count - before[path]; delta > 0 {
-				fetched[path] = delta
-			}
-		}
-		mu.Unlock()
-
-		if len(fetched) != n {
-			t.Fatalf("cycle %d fetched %d sites, want %d: %v", c, len(fetched), n, fetched)
-		}
-		for path, count := range fetched {
-			if count != 1 {
-				t.Fatalf("cycle %d fetched %s %d times, want 1", c, path, count)
-			}
-			seen[path] = true
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hits) != n {
+		t.Fatalf("cycle fetched %d sites, want %d: %v", len(hits), n, hits)
 	}
-	if len(seen) != total {
-		t.Fatalf("covered %d of %d sites in %d cycles", len(seen), total, cycles)
+	for path, count := range hits {
+		if count != 1 {
+			t.Fatalf("fetched %s %d times, want 1", path, count)
+		}
 	}
 }
 

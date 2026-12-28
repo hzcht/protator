@@ -30,6 +30,12 @@ func TestDecodeJSWritesExamples(t *testing.T) {
 		{`document.write([58,48,51,54,56,48,52,50,50,48].map((code) => String.fromCharCode(code-2)).join("").concat("553".substring(2-1, 3+0)))`, "8.146.200.53"},
 		{`document.write(String.fromCharCode(49,46,50,46,51,46,52))`, "1.2.3.4"},
 		{`document.write("1.2.3.4")`, "1.2.3.4"},
+		// substr(start, length) — second argument is a length, not an end index
+		{`document.write("1.2.3.4".substr(2, 3))`, "2.3"},
+		{`document.write("1.2.3.4".substr(-3))`, "3.4"},
+		// slice supports negative indices counted from the end
+		{`document.write("1.2.3.4".slice(-3))`, "3.4"},
+		{`document.write("1.2.3.4".slice(0, -2))`, "1.2.3"},
 	}
 	for _, c := range cases {
 		if got := decodeJSWrites(c.in); got != c.want {

@@ -55,8 +55,16 @@ func NewSocks5Server(cfg *Config, dialer *ForwardDialer) *Socks5Server {
 	}
 }
 
-// ListenAndServe runs the accept loop until ctx is cancelled.
-func (s *Socks5Server) ListenAndServe(ctx context.Context) error {
+// Listen binds the listening socket synchronously. Callers that want a bind
+// failure to be fatal before the rest of the service comes up call this first
+// and then Serve; ListenAndServe does both and is kept for tests.
+func (s *Socks5Server) Listen() error {
+	s.mu.Lock()
+	if s.ln != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
 	ln, err := net.Listen("tcp", s.listenAddr)
 	if err != nil {
 		return err
@@ -64,6 +72,26 @@ func (s *Socks5Server) ListenAndServe(ctx context.Context) error {
 	s.mu.Lock()
 	s.ln = ln
 	s.mu.Unlock()
+	return nil
+}
+
+// ListenAndServe runs the accept loop until ctx is cancelled.
+func (s *Socks5Server) ListenAndServe(ctx context.Context) error {
+	if err := s.Listen(); err != nil {
+		return err
+	}
+	return s.Serve(ctx)
+}
+
+// Serve accepts connections on a listener bound by Listen until ctx is
+// cancelled or Close is called.
+func (s *Socks5Server) Serve(ctx context.Context) error {
+	s.mu.Lock()
+	ln := s.ln
+	s.mu.Unlock()
+	if ln == nil {
+		return errors.New("socks5: Serve called before Listen")
+	}
 	defer func() {
 		_ = ln.Close()
 		s.mu.Lock()

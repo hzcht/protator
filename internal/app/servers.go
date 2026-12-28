@@ -27,14 +27,17 @@ func startServers(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, 
 	var socks *proxy.Socks5Server
 	if cfg.Socks5.Enabled {
 		socks = proxy.NewSocks5Server(cfg, fwd)
-		// Same rule as the HTTP fronts: ListenAndServe logs its own error and
-		// returns. Calling log.Fatalf from a goroutine here would exit without
-		// running main's defers, so a transient accept failure (fd exhaustion)
-		// would cost the unsaved queue — exactly what the HTTP change avoids.
+		// Bind synchronously so a bind failure is fatal before the "all
+		// listeners ready" line, exactly like the HTTP fronts.
+		if err := socks.Listen(); err != nil {
+			log.Fatalf("socks5: cannot listen on %s: %v", cfg.Socks5.Listen, err)
+		}
+		// Accept errors inside Serve are logged and retried; a panic here
+		// must not exit without running main's deferred saves.
 		go func() {
 			defer proxy.RecoverPanic("socks5: listener")
 			log.Printf("socks5: proxy listening on %s", cfg.Socks5.Listen)
-			if err := socks.ListenAndServe(ctx); err != nil {
+			if err := socks.Serve(ctx); err != nil {
 				log.Printf("socks5: serve stopped on %s: %v", cfg.Socks5.Listen, err)
 			}
 		}()
