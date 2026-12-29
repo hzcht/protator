@@ -48,37 +48,40 @@ func (c *peekConn) Read(p []byte) (int, error) {
 type mixedListener struct {
 	net.Listener
 	tlsConfig *tls.Config
-	// mu guards closed and sniffing: connections parked in Accept's first-byte
+	// mu guards closed and sniffing: connections parked in the first-byte
 	// sniff are tracked so Close can wake them instead of waiting out
 	// sniffTimeout during shutdown.
-	mu       sync.Mutex
-	closed   bool
-	sniffing map[net.Conn]struct{}
+	mu        sync.Mutex
+	closed    bool
+	sniffing  map[net.Conn]struct{}
+	acceptOne sync.Once
+	closeOne  sync.Once
+	ready     chan net.Conn
+	acceptErr chan error
+	done      chan struct{}
 }
 
 // sniffTimeout bounds how long a connection may sit without sending its first
-// byte. Without it one silent client would stall the whole accept loop.
+// byte before it is dropped.
 const sniffTimeout = 5 * time.Second
 
 // Close stops the listener and aborts any Accept calls waiting for a first
 // byte, so server shutdown is not delayed by a silent client.
 func (l *mixedListener) Close() error {
-	l.mu.Lock()
-	if l.closed {
+	l.closeOne.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		pending := make([]net.Conn, 0, len(l.sniffing))
+		for c := range l.sniffing {
+			pending = append(pending, c)
+		}
 		l.mu.Unlock()
-		return nil
-	}
-	l.closed = true
-	pending := make([]net.Conn, 0, len(l.sniffing))
-	for c := range l.sniffing {
-		pending = append(pending, c)
-	}
-	l.mu.Unlock()
-	err := l.Listener.Close()
-	for _, c := range pending {
-		_ = c.Close()
-	}
-	return err
+		close(l.done)
+		for _, c := range pending {
+			_ = c.Close()
+		}
+	})
+	return l.Listener.Close()
 }
 
 func (l *mixedListener) register(c net.Conn) bool {
@@ -100,43 +103,74 @@ func (l *mixedListener) unregister(c net.Conn) {
 	l.mu.Unlock()
 }
 
-func (l *mixedListener) isClosed() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.closed
+// startPump launches one accept pump that sniffs connections concurrently, so
+// a single silent client cannot stall the accept loop for sniffTimeout.
+func (l *mixedListener) startPump() {
+	l.acceptOne.Do(func() {
+		go l.pump()
+	})
 }
 
-// Accept sniffs the first byte of each connection to decide which listener
-// handles it, and hands the already-read byte back through peekConn.
-func (l *mixedListener) Accept() (net.Conn, error) {
+func (l *mixedListener) pump() {
+	defer proxy.RecoverPanic("admin: mixed accept pump")
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
-			return nil, err
+			select {
+			case l.acceptErr <- err:
+			case <-l.done:
+			}
+			return
 		}
 		if !l.register(c) {
 			_ = c.Close()
-			return nil, net.ErrClosed
-		}
-		pc := &peekConn{Conn: c}
-		_ = c.SetReadDeadline(time.Now().Add(sniffTimeout))
-		var b [1]byte
-		_, err = io.ReadFull(pc, b[:])
-		l.unregister(c)
-		if err != nil {
-			_ = c.Close()
-			if l.isClosed() {
-				return nil, net.ErrClosed
+			select {
+			case l.acceptErr <- net.ErrClosed:
+			case <-l.done:
 			}
-			continue // vanished or stalled before saying hello: try the next
+			return
 		}
-		_ = c.SetReadDeadline(time.Time{})
-		pc.buf = b[:]
-		pc.off = 0
-		if b[0] == 0x16 { // TLS handshake record
-			return tls.Server(pc, l.tlsConfig), nil
-		}
-		return pc, nil
+		go l.sniff(c)
+	}
+}
+
+// sniff reads the first byte to decide plain HTTP vs TLS and hands the
+// wrapped connection to Accept. A failed or stalled sniff drops the conn
+// without blocking any other.
+func (l *mixedListener) sniff(c net.Conn) {
+	defer l.unregister(c)
+	pc := &peekConn{Conn: c}
+	_ = c.SetReadDeadline(time.Now().Add(sniffTimeout))
+	var b [1]byte
+	if _, err := io.ReadFull(pc, b[:]); err != nil {
+		_ = c.Close()
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	pc.buf = b[:]
+	pc.off = 0
+	var out net.Conn = pc
+	if b[0] == 0x16 { // TLS handshake record
+		out = tls.Server(pc, l.tlsConfig)
+	}
+	select {
+	case l.ready <- out:
+	case <-l.done:
+		_ = c.Close()
+	}
+}
+
+// Accept returns the next sniffed connection. Sniffing runs off the accept
+// loop so one silent client cannot stall other connections.
+func (l *mixedListener) Accept() (net.Conn, error) {
+	l.startPump()
+	select {
+	case c := <-l.ready:
+		return c, nil
+	case err := <-l.acceptErr:
+		return nil, err
+	case <-l.done:
+		return nil, net.ErrClosed
 	}
 }
 
@@ -150,7 +184,13 @@ func listenMixed(addr string, tlsConfig *tls.Config) (net.Listener, error) {
 	if tlsConfig == nil {
 		return ln, nil
 	}
-	return &mixedListener{Listener: ln, tlsConfig: tlsConfig}, nil
+	return &mixedListener{
+		Listener:  ln,
+		tlsConfig: tlsConfig,
+		ready:     make(chan net.Conn),
+		acceptErr: make(chan error, 1),
+		done:      make(chan struct{}),
+	}, nil
 }
 
 // newAdminServer builds the admin listener. ErrorLog goes through the shared

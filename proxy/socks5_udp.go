@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -118,7 +119,7 @@ func (s *Socks5Server) pickUDPUpstream() (*Proxy, bool) {
 	snap := s.dialer.bucket.Snapshot()
 	cands := make([]*Proxy, 0, 32)
 	for _, p := range snap {
-		if p.Schema == "socks5" {
+		if p.Schema == "socks5" && s.dialer.bucket.CountryAllowed(p) {
 			cands = append(cands, p)
 		}
 	}
@@ -131,8 +132,18 @@ func (s *Socks5Server) pickUDPUpstream() (*Proxy, bool) {
 // openUDPTunnel dials p, authenticates if needed, sends UDP ASSOCIATE and
 // returns the relay endpoint as a UDP socket.
 func (s *Socks5Server) openUDPTunnel(p *Proxy) (*udpTunnel, error) {
-	d := net.Dialer{Timeout: s.dialTO}
-	tcp, err := d.Dial("tcp", p.Addr())
+	var (
+		tcp net.Conn
+		err error
+	)
+	if s.dialer != nil && s.dialer.chain != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), s.dialTO)
+		tcp, err = s.dialer.chain.dial(ctx, s.dialTO, "tcp", p.Addr())
+		cancel()
+	} else {
+		d := net.Dialer{Timeout: s.dialTO}
+		tcp, err = d.Dial("tcp", p.Addr())
+	}
 	if err != nil {
 		return nil, err
 	}
