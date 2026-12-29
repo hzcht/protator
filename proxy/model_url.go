@@ -109,7 +109,7 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 		return appendHy2URL(buf, p)
 	}
 	if isTUICSchema(s) {
-		return append(buf, tuicURL(p)...)
+		return appendTUICURL(buf, p)
 	}
 	buf = append(buf, s...)
 	buf = append(buf, "://"...)

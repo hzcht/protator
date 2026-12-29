@@ -286,28 +286,42 @@ func parseTUICDuration(value string) (time.Duration, bool) {
 	return d, true
 }
 
-func tuicURL(p *Proxy) string {
+func appendTUICURL(buf []byte, p *Proxy) []byte {
 	m := tuicNormalizeMeta(p.GetTUIC())
 	host := strings.Trim(strings.TrimSpace(p.Host), "[]")
-	u := &url.URL{Scheme: tuicSchema, Host: net.JoinHostPort(host, strconv.Itoa(p.Port))}
-	u.User = url.UserPassword(m.UUID, m.Password)
-	q := url.Values{}
-	q.Set("alpn", m.ALPN)
-	q.Set("congestion_control", m.Congestion)
-	q.Set("udp_relay_mode", m.UDPRelay)
-	q.Set("version", "5")
-	if m.SNI != "" && !strings.EqualFold(m.SNI, host) {
-		q.Set("sni", m.SNI)
+	buf = append(buf, tuicSchema...)
+	buf = append(buf, "://"...)
+	buf = append(buf, url.UserPassword(m.UUID, m.Password).String()...)
+	buf = append(buf, '@')
+	buf = append(buf, net.JoinHostPort(host, strconv.Itoa(p.Port))...)
+	// Keys in url.Values.Encode order (sorted) so output matches the old URL form.
+	add := func(k, v string, first bool) bool {
+		if first {
+			buf = append(buf, '?')
+		} else {
+			buf = append(buf, '&')
+		}
+		buf = append(buf, k...)
+		buf = append(buf, '=')
+		buf = append(buf, url.QueryEscape(v)...)
+		return false
 	}
+	first := true
+	first = add("alpn", m.ALPN, first)
+	first = add("congestion_control", m.Congestion, first)
+	first = add("heartbeat", m.Heartbeat.String(), first)
 	if m.Insecure {
-		q.Set("insecure", "1")
+		first = add("insecure", "1", first)
 	}
+	if m.SNI != "" && !strings.EqualFold(m.SNI, host) {
+		first = add("sni", m.SNI, first)
+	}
+	first = add("udp_relay_mode", m.UDPRelay, first)
+	first = add("version", "5", first)
 	if m.ZeroRTT {
-		q.Set("zero_rtt", "1")
+		add("zero_rtt", "1", first)
 	}
-	q.Set("heartbeat", m.Heartbeat.String())
-	u.RawQuery = q.Encode()
-	return u.String()
+	return buf
 }
 
 func tuicIdentity(m TUICMeta, base string) string {
