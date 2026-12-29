@@ -268,284 +268,308 @@ func mergeCandidates(dst, src []Candidate) []Candidate {
 // page; when truncated, Extract's returned candidate set (and therefore its
 // candidate-set fingerprint) covers the kept prefix, while BodyHash covers the
 // full body.
-func (e *Extractor) extract(text string) []Candidate {
-	index := make(map[string]int) // candidate key -> position in result
-	out := make([]Candidate, 0, 64)
+// extractRun carries the mutable state shared by the extraction passes.
+type extractRun struct {
+	e     *Extractor
+	text  string
+	out   []Candidate
+	index map[string]int // candidate key -> position in out
+	buf   []byte         // lazily the blanked copy; nil when nothing was blanked
+	dirty bool           // buf holds blanks not yet copied back into text
+	stop  bool           // candidate cap reached; remaining passes are skipped
+}
 
-	emit := func(c Candidate) bool {
-		if len(out) >= maxExtractCandidates {
-			return false
-		}
-		key := c.key()
-		if i, ok := index[key]; ok {
-			if out[i].Schema == "" && c.Schema != "" {
-				out[i].Schema = c.Schema
-			}
-			return true
-		}
-		index[key] = len(out)
-		out = append(out, c)
-		return len(out) < maxExtractCandidates
-	}
+func newExtractRun(e *Extractor, text string) *extractRun {
+	return &extractRun{e: e, text: text, index: make(map[string]int), out: make([]Candidate, 0, 64)}
+}
 
-	// 0) Share links (trojan://, vless://, ss://, hy2://, hysteria2://, tuic://),
-	// before everything else. The tokens are blanked out of the text the remaining passes see (same
-	// length, so all indices stay valid): a bare 1.2.3.4:443 inside a share
-	// link is the same socket, and emitting it as an unknown-schema
-	// candidate burns a full multi-protocol check for an entry that can
-	// never validate without its credential. The credentialed entry already
-	// covers it.
-	var buf []byte // lazily the blanked copy; nil when no share links found
-	dirty := false // buf holds blanks not yet copied back into text
-	blank := func(from, to int) {
-		if buf == nil {
-			buf = []byte(text)
-		}
-		for i := from; i < to; i++ {
-			buf[i] = ' '
-		}
-		dirty = true
+// emit appends a candidate unless its key is already present; a schemeless
+// duplicate is upgraded by a later schema. Reaching the cap sets stop.
+func (r *extractRun) emit(c Candidate) {
+	if len(r.out) >= maxExtractCandidates {
+		r.stop = true
+		return
 	}
+	key := c.key()
+	if i, ok := r.index[key]; ok {
+		if r.out[i].Schema == "" && c.Schema != "" {
+			r.out[i].Schema = c.Schema
+		}
+		return
+	}
+	r.index[key] = len(r.out)
+	r.out = append(r.out, c)
+	if len(r.out) >= maxExtractCandidates {
+		r.stop = true
+	}
+}
+
+// blank overwrites [from,to) with spaces in the lazy blanked copy so later
+// passes do not re-extract tokens already consumed by an earlier pass. Byte
+// offsets stay valid because the length never changes.
+func (r *extractRun) blank(from, to int) {
+	if r.buf == nil {
+		r.buf = []byte(r.text)
+	}
+	for i := from; i < to; i++ {
+		r.buf[i] = ' '
+	}
+	r.dirty = true
+}
+
+// flush copies pending blanks back into text.
+func (r *extractRun) flush() {
+	if r.dirty {
+		r.text = string(r.buf)
+		r.dirty = false
+	}
+}
+
+// sharePass runs stage 0: share links (trojan://, vless://, ss://, hy2://,
+// hysteria2://, tuic://), before everything else. The matched tokens are
+// blanked out of the text the remaining passes see: a bare 1.2.3.4:443 inside
+// a share link is the same socket, and emitting it as an unknown-schema
+// candidate burns a full multi-protocol check for an entry that can never
+// validate without its credential. The credentialed entry already covers it.
+func (r *extractRun) sharePass() {
 	// Gate 0: every share-link pattern requires a literal "://" plus its own
 	// ASCII-case-insensitive scheme, so the matching ASCII-folded literals
 	// decide whether a pass can match at all. This runs before blanking —
 	// blanking is what removes them from the text the later passes see.
-	if strings.Contains(text, "://") {
-		for _, sp := range shareLinkPasses {
-			if !containsFoldASCII(text, sp.scheme) {
-				continue
-			}
-			for _, loc := range sp.re.FindAllStringIndex(text, maxExtractCandidates) {
-				if c, ok := sp.parse(text[loc[0]:loc[1]]); ok {
-					if !emit(c) {
-						return out
-					}
+	if !strings.Contains(r.text, "://") {
+		return
+	}
+	for _, sp := range shareLinkPasses {
+		if !containsFoldASCII(r.text, sp.scheme) {
+			continue
+		}
+		for _, loc := range sp.re.FindAllStringIndex(r.text, maxExtractCandidates) {
+			if c, ok := sp.parse(r.text[loc[0]:loc[1]]); ok {
+				r.emit(c)
+				if r.stop {
+					return
 				}
-				blank(loc[0], loc[1])
 			}
+			r.blank(loc[0], loc[1])
 		}
 	}
-	if dirty {
-		text = string(buf)
-		dirty = false
+	r.flush()
+}
+
+// credPass runs stage 0b: credentialed forms scheme://user:pass@ip:port (URL
+// form) and user:pass@ip:port (bare export form). The credential is part of
+// the proxy's identity and the bare host:port inside the token is the same
+// socket — emit the credentialed candidate, then blank the token so the
+// anonymous passes below do not spend a validation on an unauthenticated view
+// of it. socks4 has no auth in the protocol: its userinfo is dropped
+// (matching ParseProxyLine) and the token still blanked.
+//
+// Gated on ipv4 like every pass whose canonical group is required: the
+// userinfo runs before the quad in both patterns, so "@", a scheme token,
+// and a dotted quad are all necessary conditions. The "@" condition is
+// tightened to '@'-followed-by-a-digit (hasAtDigit): the quad starts right
+// after the '@' and its first octet is a digit, so a page of email addresses
+// never starts the engine (extract_gate.go). It reports whether blanking
+// changed the text, so the caller re-runs the quad pre-scan.
+func (r *extractRun) credPass(ipv4 bool) bool {
+	if !ipv4 || !hasAtDigit(r.text) {
+		return false
 	}
-
-	// Pre-scan before the credentialed pass: userinfo precedes the quad in
-	// both cred patterns, so a dotted quad is a necessary condition there.
-	// Blanking below may consume the page's last quad, so the passes that
-	// follow re-run the scan on their own text (the cheap half of the gate is
-	// one linear pass; see extract_gate.go).
-	ipv4 := hasIPv4Token(text)
-
-	// 0b) Credentialed forms: scheme://user:pass@ip:port (URL form) and
-	// user:pass@ip:port (bare export form). The credential is part of the
-	// proxy's identity and the bare host:port inside the token is the same
-	// socket — emit the credentialed candidate, then blank the token so the
-	// anonymous passes below do not spend a validation on an unauthenticated
-	// view of it. socks4 has no auth in the protocol: its userinfo is
-	// dropped (matching ParseProxyLine) and the token still blanked.
-	//
-	// Gated on ipv4 like every pass whose canonical group is required: the
-	// userinfo runs before the quad in both patterns, so "@", a scheme
-	// token, and a dotted quad are all necessary conditions. The "@"
-	// condition is tightened to '@'-followed-by-a-digit (hasAtDigit): the
-	// quad starts right after the '@' and its first octet is a digit, so a
-	// page of email addresses never starts the engine (extract_gate.go).
-	recheck := false // the 0b passes blanked text after the pre-scan
-	if ipv4 && hasAtDigit(text) {
-		if hasAnySchemeToken(text) {
-			for _, m := range reSchemeCredV4.FindAllStringSubmatchIndex(text, maxExtractCandidates) {
-				if len(m) != 10 {
-					continue
-				}
-				port, ok := parsePort(text[m[8]:m[9]])
-				if !ok {
-					continue
-				}
-				schema := normScheme(text[m[2]:m[3]])
-				userinfo := text[m[4]:m[5]]
-				// Symmetric with the bare pass below: a userinfo without ':'
-				// ("https://user@1.2.3.4:8080") is far more often a mention
-				// than a Basic credential with an empty password. Keep the
-				// socket with the scheme as evidence and drop the guess.
-				var auth string
-				if strings.Contains(userinfo, ":") && (schema == "http" || schema == "https" || schema == "socks5") {
-					auth = userinfo
-				}
-				if !emit(Candidate{Host: text[m[6]:m[7]], Port: port, Schema: schema, ProxyAuth: auth}) {
-					return out
-				}
-				blank(m[0], m[1])
-			}
-			if dirty {
-				text = string(buf)
-				dirty = false
-				recheck = true
-			}
-		}
-		for _, m := range reBareCredV4.FindAllStringSubmatchIndex(text, maxExtractCandidates) {
-			if len(m) != 8 {
+	recheck := false
+	if hasAnySchemeToken(r.text) {
+		for _, m := range reSchemeCredV4.FindAllStringSubmatchIndex(r.text, maxExtractCandidates) {
+			if len(m) != 10 {
 				continue
 			}
-			userinfo := text[m[2]:m[3]]
-			// Require the user:pass shape: "name@ip:port" in page text is far
-			// more often an email or a mention than a proxy credential.
-			if !strings.Contains(userinfo, ":") {
-				continue
-			}
-			// The tail of an unsupported scheme (ftp://…) is guesswork, not a
-			// proxied list entry.
-			if m[0] >= 3 && text[m[0]-3:m[0]] == "://" {
-				continue
-			}
-			port, ok := parsePort(text[m[6]:m[7]])
+			port, ok := parsePort(r.text[m[8]:m[9]])
 			if !ok {
 				continue
 			}
-			if !emit(Candidate{Host: text[m[4]:m[5]], Port: port, ProxyAuth: userinfo}) {
-				return out
+			schema := normScheme(r.text[m[2]:m[3]])
+			userinfo := r.text[m[4]:m[5]]
+			// Symmetric with the bare pass below: a userinfo without ':'
+			// ("https://user@1.2.3.4:8080") is far more often a mention
+			// than a Basic credential with an empty password. Keep the
+			// socket with the scheme as evidence and drop the guess.
+			var auth string
+			if strings.Contains(userinfo, ":") && (schema == "http" || schema == "https" || schema == "socks5") {
+				auth = userinfo
 			}
-			blank(m[0], m[1])
+			r.emit(Candidate{Host: r.text[m[6]:m[7]], Port: port, Schema: schema, ProxyAuth: auth})
+			if r.stop {
+				return false
+			}
+			r.blank(m[0], m[1])
 		}
-		if dirty {
-			text = string(buf)
-			dirty = false
+		if r.dirty {
+			r.flush()
 			recheck = true
 		}
 	}
-
-	// One pre-scan decides for everything below that needs a dotted quad
-	// (reBareV4, reSchemeV4, the spys pass and every pattern whose parse
-	// requires the canonical IPv4 group). Computed after blanking: blanking
-	// only ever removes text, so a quad seen before it might already be gone.
-	// When 0b blanked nothing the text is unchanged and the pre-0b scan still
-	// holds — no second linear walk over the body.
-	if recheck {
-		ipv4 = hasIPv4Token(text)
-	}
-
-	// Token offsets for the anchored fast path. They serve every pass whose
-	// pattern can start on a quad: reBareV4 and the site hints. A sparse
-	// enough page keeps them cheap; a degenerate digit page (a token at
-	// nearly every offset) throws them away, and each pass falls back to the
-	// legacy full-body match.
-	var tokens []int
-	if ipv4 {
-		tokens = appendIPv4Tokens(nil, text)
-		if len(tokens) == 0 || int64(len(tokens)) > int64(len(text))/ipTokenSparsity {
-			tokens = nil // degenerate digit page: the legacy pass is cheaper
-		}
-	}
-
-	// 1) scheme://ip:port (explicit protocol) — every match contains a
-	// scheme token and a quad, so both gates must hold. An empty "://"
-	// without a scheme token cannot match (extract_gate.go).
-	if ipv4 && hasAnySchemeToken(text) {
-		for _, m := range reSchemeV4.FindAllStringSubmatch(text, maxExtractCandidates) {
-			if len(m) != 4 {
-				continue
-			}
-			port, ok := parsePort(m[3])
-			if !ok {
-				continue
-			}
-			if !emit(Candidate{Host: m[2], Port: port, Schema: normScheme(m[1])}) {
-				return out
-			}
-		}
-	}
-	// 2) bare ip:port — use indices to reject partial IP matches (e.g. 29.30.31.3 from 29.30.31.32)
-	// Without a dotted quad in the body neither this pass nor the spys pass
-	// can produce anything, so both are skipped by the one pre-scan above.
-	// When the token list is available, the pass is anchored at the quad
-	// offsets instead of a full-body scan; the hint's wordGuard re-checks the
-	// leading \b the window slice cannot see by itself.
-	if ipv4 {
-		idxs := findAtQuadTokens(reBareV4, text, tokens, reBareV4Hint)
-		for _, m := range idxs {
-			if len(m) != 6 {
-				continue
-			}
-			host := text[m[2]:m[3]]
-			if !validHost(host) {
-				continue
-			}
-			// Reject partial IP matches: if the IP is followed by .digit in the original text,
-			// it's a prefix of a longer dotted quad (e.g. 29.30.31.3 from 29.30.31.32).
-			if m[3] < len(text) && text[m[3]] == '.' {
-				if m[3]+1 < len(text) && text[m[3]+1] >= '0' && text[m[3]+1] <= '9' {
-					continue
-				}
-			}
-			portStr := text[m[4]:m[5]]
-			port, ok := parsePort(portStr)
-			if !ok {
-				continue
-			}
-			if !emit(Candidate{Host: host, Port: port}) {
-				return out
-			}
-			// "…:8080:user:pass": keep the anonymous candidate (its creds may
-			// be stale/junk) and add the credentialed one; two keys, two
-			// checks, one of them can win.
-			if auth, ok := credentialColumnAfter(text, m[5]); ok {
-				if !emit(Candidate{Host: host, Port: port, ProxyAuth: auth}) {
-					return out
-				}
-			}
-		}
-	}
-	// 3) [ipv6]:port — every match starts with "["
-	if strings.Contains(text, "[") {
-		for _, m := range reBareV6.FindAllStringSubmatch(text, maxExtractCandidates) {
-			if len(m) != 3 {
-				continue
-			}
-			host := m[1]
-			if net.ParseIP(host) == nil {
-				continue
-			}
-			port, ok := parsePort(m[2])
-			if !ok {
-				continue
-			}
-			if !emit(Candidate{Host: host, Port: port}) {
-				return out
-			}
-		}
-	}
-	// 3b) spys.one-style JS-obfuscated ports (computed, no browser needed).
-	// reSpysWrite starts with the IPv4 group, so it needs the same quad.
-	if ipv4 {
-		extractSpys(text, emit)
-		if len(out) >= maxExtractCandidates {
-			return out
-		}
-	}
-
-	// 4) site-specific patterns from regexp.txt. Each one is a full pass over
-	// the body, so the ones whose own source proves them impossible to match
-	// are skipped. The gate is structural: a pattern whose parse *requires*
-	// the canonical IPv4 group (not only one that starts with it) is dead on
-	// a quad-less body (extract_gate.go). Patterns that merely start with a
-	// literal ("<td…") are NOT gated: Go's regexp already jumps from
-	// literal-prefix to literal-prefix internally, and measuring that gate
-	// said so.
-	//
-	// Patterns that open with the quad take the anchored fast path: match
-	// starts are probed at the token offsets (the one scan per body above)
-	// inside a window their bounded tail cannot escape. Tails that cannot be
-	// bounded (or quads that sit mid-pattern — see extract_anchor.go) keep
-	// the legacy full-body pass. The leftmost-scan policy and the
-	// "no match lost/none invented" contract are pinned match-by-match by
-	// TestSiteAnchoredPathMatchesFindAll.
-	for i := range e.passes {
-		p := &e.passes[i]
-		if e.skips(i, ipv4, text) {
+	for _, m := range reBareCredV4.FindAllStringSubmatchIndex(r.text, maxExtractCandidates) {
+		if len(m) != 8 {
 			continue
 		}
-		idxs := findAtQuadTokens(p.re, text, tokens, p.hint)
-		for _, m := range idxs {
+		userinfo := r.text[m[2]:m[3]]
+		// Require the user:pass shape: "name@ip:port" in page text is far
+		// more often an email or a mention than a proxy credential.
+		if !strings.Contains(userinfo, ":") {
+			continue
+		}
+		// The tail of an unsupported scheme (ftp://…) is guesswork, not a
+		// proxied list entry.
+		if m[0] >= 3 && r.text[m[0]-3:m[0]] == "://" {
+			continue
+		}
+		port, ok := parsePort(r.text[m[6]:m[7]])
+		if !ok {
+			continue
+		}
+		r.emit(Candidate{Host: r.text[m[4]:m[5]], Port: port, ProxyAuth: userinfo})
+		if r.stop {
+			return false
+		}
+		r.blank(m[0], m[1])
+	}
+	if r.dirty {
+		r.flush()
+		recheck = true
+	}
+	return recheck
+}
+
+// schemePass runs stage 1: scheme://ip:port (explicit protocol). Every match
+// contains a scheme token and a quad, so both gates must hold. An empty "://"
+// without a scheme token cannot match (extract_gate.go).
+func (r *extractRun) schemePass(ipv4 bool) {
+	if !ipv4 || !hasAnySchemeToken(r.text) {
+		return
+	}
+	for _, m := range reSchemeV4.FindAllStringSubmatch(r.text, maxExtractCandidates) {
+		if len(m) != 4 {
+			continue
+		}
+		port, ok := parsePort(m[3])
+		if !ok {
+			continue
+		}
+		r.emit(Candidate{Host: m[2], Port: port, Schema: normScheme(m[1])})
+		if r.stop {
+			return
+		}
+	}
+}
+
+// barePass runs stage 2: bare ip:port. Without a dotted quad in the body
+// neither this pass nor the spys pass can produce anything. When the token
+// list is available the pass is anchored at the quad offsets instead of a
+// full-body scan; the hint's wordGuard re-checks the leading \b the window
+// slice cannot see by itself.
+func (r *extractRun) barePass(ipv4 bool, tokens []int) {
+	if !ipv4 {
+		return
+	}
+	text := r.text
+	for _, m := range findAtQuadTokens(reBareV4, text, tokens, reBareV4Hint) {
+		if len(m) != 6 {
+			continue
+		}
+		host := text[m[2]:m[3]]
+		if !validHost(host) {
+			continue
+		}
+		// Reject partial IP matches: if the IP is followed by .digit in the original text,
+		// it's a prefix of a longer dotted quad (e.g. 29.30.31.3 from 29.30.31.32).
+		if m[3] < len(text) && text[m[3]] == '.' {
+			if m[3]+1 < len(text) && text[m[3]+1] >= '0' && text[m[3]+1] <= '9' {
+				continue
+			}
+		}
+		port, ok := parsePort(text[m[4]:m[5]])
+		if !ok {
+			continue
+		}
+		r.emit(Candidate{Host: host, Port: port})
+		if r.stop {
+			return
+		}
+		// "…:8080:user:pass": keep the anonymous candidate (its creds may
+		// be stale/junk) and add the credentialed one; two keys, two
+		// checks, one of them can win.
+		if auth, ok := credentialColumnAfter(text, m[5]); ok {
+			r.emit(Candidate{Host: host, Port: port, ProxyAuth: auth})
+			if r.stop {
+				return
+			}
+		}
+	}
+}
+
+// v6Pass runs stage 3: [ipv6]:port. Every match starts with "[".
+func (r *extractRun) v6Pass() {
+	if !strings.Contains(r.text, "[") {
+		return
+	}
+	for _, m := range reBareV6.FindAllStringSubmatch(r.text, maxExtractCandidates) {
+		if len(m) != 3 {
+			continue
+		}
+		host := m[1]
+		if net.ParseIP(host) == nil {
+			continue
+		}
+		port, ok := parsePort(m[2])
+		if !ok {
+			continue
+		}
+		r.emit(Candidate{Host: host, Port: port})
+		if r.stop {
+			return
+		}
+	}
+}
+
+// spysPass runs stage 3b: spys.one-style JS-obfuscated ports (computed, no
+// browser needed). reSpysWrite starts with the IPv4 group, so it needs a quad.
+func (r *extractRun) spysPass(ipv4 bool) {
+	if !ipv4 {
+		return
+	}
+	extractSpys(r.text, func(c Candidate) bool {
+		if r.stop {
+			return false
+		}
+		r.emit(c)
+		return !r.stop
+	})
+}
+
+// sitePass runs stage 4: site-specific patterns from regexp.txt. Each one is
+// a full pass over the body, so the ones whose own source proves them
+// impossible to match are skipped. The gate is structural: a pattern whose
+// parse *requires* the canonical IPv4 group (not only one that starts with
+// it) is dead on a quad-less body (extract_gate.go). Patterns that merely
+// start with a literal ("<td…") are NOT gated: Go's regexp already jumps from
+// literal-prefix to literal-prefix internally, and measuring that gate said
+// so.
+//
+// Patterns that open with the quad take the anchored fast path: match starts
+// are probed at the token offsets (the one scan per body) inside a window
+// their bounded tail cannot escape. Tails that cannot be bounded (or quads
+// that sit mid-pattern — see extract_anchor.go) keep the legacy full-body
+// pass. The leftmost-scan policy and the "no match lost/none invented"
+// contract are pinned match-by-match by TestSiteAnchoredPathMatchesFindAll.
+func (r *extractRun) sitePass(ipv4 bool, tokens []int) {
+	text := r.text
+	for i := range r.e.passes {
+		if r.stop {
+			return
+		}
+		p := &r.e.passes[i]
+		if r.e.skips(i, ipv4, text) {
+			continue
+		}
+		for _, m := range findAtQuadTokens(p.re, text, tokens, p.hint) {
 			switch {
 			case len(m) >= 6: // two groups: ip + port in either order
 				g1 := text[m[2]:m[3]]
@@ -565,8 +589,9 @@ func (e *Extractor) extract(text string) []Candidate {
 				if !ok {
 					continue
 				}
-				if !emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])}) {
-					return out
+				r.emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])})
+				if r.stop {
+					return
 				}
 			case len(m) == 4: // one group: an IP with the port in surrounding text
 				host := text[m[2]:m[3]]
@@ -577,13 +602,73 @@ func (e *Extractor) extract(text string) []Candidate {
 				if !ok {
 					continue
 				}
-				if !emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])}) {
-					return out
+				r.emit(Candidate{Host: host, Port: port, Schema: schemaNear(text, m[0], m[1])})
+				if r.stop {
+					return
 				}
 			}
 		}
 	}
-	return out
+}
+
+func (e *Extractor) extract(text string) []Candidate {
+	r := newExtractRun(e, text)
+	// 0) share links before everything else; they blank their tokens.
+	r.sharePass()
+	if r.stop {
+		return r.out
+	}
+
+	// Pre-scan before the credentialed pass: userinfo precedes the quad in
+	// both cred patterns, so a dotted quad is a necessary condition there.
+	// Blanking below may consume the page's last quad, so the passes that
+	// follow re-run the scan on their own text (the cheap half of the gate is
+	// one linear pass; see extract_gate.go).
+	ipv4 := hasIPv4Token(r.text)
+
+	// 0b) credentialed forms; it reports whether blanking changed the text.
+	recheck := r.credPass(ipv4)
+	if recheck {
+		// One pre-scan decides for everything below that needs a dotted quad
+		// (reBareV4, reSchemeV4, the spys pass and every pattern whose parse
+		// requires the canonical IPv4 group). Computed after blanking:
+		// blanking only ever removes text, so a quad seen before it might
+		// already be gone. When 0b blanked nothing the text is unchanged and
+		// the pre-0b scan still holds.
+		ipv4 = hasIPv4Token(r.text)
+	}
+
+	// Token offsets for the anchored fast path. They serve every pass whose
+	// pattern can start on a quad: reBareV4 and the site hints. A sparse
+	// enough page keeps them cheap; a degenerate digit page (a token at
+	// nearly every offset) throws them away, and each pass falls back to the
+	// legacy full-body match.
+	var tokens []int
+	if ipv4 {
+		tokens = appendIPv4Tokens(nil, r.text)
+		if len(tokens) == 0 || int64(len(tokens)) > int64(len(r.text))/ipTokenSparsity {
+			tokens = nil // degenerate digit page: the legacy pass is cheaper
+		}
+	}
+
+	r.schemePass(ipv4)
+	if r.stop {
+		return r.out
+	}
+	r.barePass(ipv4, tokens)
+	if r.stop {
+		return r.out
+	}
+	r.v6Pass()
+	if r.stop {
+		return r.out
+	}
+	r.spysPass(ipv4)
+	if r.stop {
+		return r.out
+	}
+	r.sitePass(ipv4, tokens)
+	return r.out
 }
 
 // credentialColumnAfter returns the "user:pass" token directly following a

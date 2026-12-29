@@ -43,6 +43,9 @@ const (
 	// Source registry state (sitestats.go Save): validators, fingerprints and
 	// poll due times across restarts.
 	tmpPatternSiteStats = ".site-stats-*.tmp"
+	// Debug proxy list (debugproxies.go writeLocked). Fixed prefix so the
+	// sweep finds it whatever filename the operator configured.
+	tmpPatternDebug = ".debug-*.tmp"
 )
 
 func writeFileAtomic(path string, data []byte) error {
@@ -89,16 +92,22 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 }
 
 // SweepOrphanTMP removes atomic-write temp files left behind by a crash
-// between CreateTemp and rename: `.sites-*.tmp` (writeFileAtomic — sites.txt
-// and candidates.lst), `.queue-*.tmp` (SaveBucketAtomic — proxy.lst) and the
-// debug-proxies temp (`<basename>.tmp` + random suffix). The defer os.Remove
-// in each writer never ran, so the files linger forever, eating disk and
-// confusing operators ("is this my queue?"). Only the patterns our own
-// writers create are swept — a generic *.tmp glob would eat unrelated user
-// files. Safe at startup: no writer has run yet, so every matching file is an
-// orphan by definition.
+// between CreateTemp and rename. The swept globs are the writer patterns:
+// `.sites-*.tmp` (writeFileAtomic — sites.txt and candidates.lst),
+// `.queue-*.tmp` (SaveBucketAtomic — proxy.lst), `.proven-*.tmp`,
+// `.good-*.tmp` (good-file rotation), `.site-stats-*.tmp` (source registry),
+// `.debug-*.tmp` (debug proxy list) and the legacy fixed debug-proxies temp
+// `debug_proxies.txt.tmp*` from older installs. The defer os.Remove in each
+// writer never ran, so the files linger forever, eating disk and confusing
+// operators ("is this my queue?"). Only the patterns our own writers create
+// are swept — a generic *.tmp glob would eat unrelated user files. Safe at
+// startup: no writer has run yet, so every matching file is an orphan by
+// definition.
 func SweepOrphanTMP(dirs ...string) {
-	patterns := []string{tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood, tmpPatternSiteStats, "debug_proxies.txt.tmp*"}
+	patterns := []string{
+		tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood,
+		tmpPatternSiteStats, tmpPatternDebug, "debug_proxies.txt.tmp*",
+	}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
 		if dir == "" || dir == "." {

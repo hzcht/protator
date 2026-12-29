@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"io"
-	"path/filepath"
 	"sync"
 )
 
@@ -55,7 +54,7 @@ func (d *DebugProxies) writeLocked() {
 	// Same atomic write as every other file in this package: temp + fsync +
 	// rename, so a crash mid-write can never leave a half-written list (the
 	// old fixed-name temp also let two processes clobber each other).
-	_ = writeFileAtomicTo(d.path, filepath.Base(d.path)+".tmp", func(w io.Writer) error {
+	_ = writeFileAtomicTo(d.path, tmpPatternDebug, func(w io.Writer) error {
 		for _, u := range d.ring {
 			if _, err := io.WriteString(w, u+"\n"); err != nil {
 				return err

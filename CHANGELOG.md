@@ -26,6 +26,8 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Timeout classification.** `isTimeoutErr` uses `errors.As`, so wrapped timeout errors are recognized; documentation corrected for front sharing, `Waste` body, `chain_proxy` redaction and TLS ALPN.
 - **Admin listener shutdown.** `mixedListener.Close` aborts connections parked in the first-byte sniff, so a silent client cannot delay admin server shutdown by the 5s sniff window.
 - **Collector response handling.** Direct and via-proxy fetches share one response-processing helper (validators, fingerprint, extraction, unchanged-content checks); stale comments and the `tests_file` default note were corrected.
+- **Extractor stages.** The monolithic `extract` walk is split into named passes (share links, credentialed forms, scheme, bare IPv4, IPv6, spys, site patterns) over a shared `extractRun` state with identical gates and candidate-cap semantics.
+- **Orphan temp sweep.** The debug proxy list writes through the shared `.debug-*.tmp` pattern, so the startup sweep finds its orphans regardless of the configured filename; the sweep doc now lists every pattern it covers.
 
 ### Changed
 
