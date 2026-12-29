@@ -131,26 +131,9 @@ func Run() {
 // procCancel is the cooperative shutdown hook: it cancels ctx / unregisters
 // signal handling; admin /api/shutdown calls it.
 func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
-	// Per-category file logs with rotation (main/logfiles.go). Every line is
-	// mirrored to stderr so console / instance_err.log workflows keep working.
-	prevLog := log.Writer()
-	sink := newFileLogSink(cfg.Logging)
-	defer func() {
-		log.SetOutput(prevLog)
-		_ = sink.Close()
-	}()
-	log.SetOutput(sink)
-
-	// A crash between CreateTemp and rename leaves atomic-write temp files
-	// forever (their cleanup defer never ran). Sweep them before any writer
-	// starts: at this point every matching file is an orphan by definition.
-	proxy.SweepOrphanTMP(
-		filepath.Dir(cfg.Storage.QueueFile),
-		filepath.Dir(cfg.Storage.CandidatesFile),
-		filepath.Dir(cfg.Collector.SitesFile),
-		filepath.Dir(cfg.Collector.StateFile),
-		filepath.Dir(cfg.Storage.DebugProxiesFile),
-	)
+	restoreLog, sink := setupLogging(cfg)
+	defer restoreLog()
+	sweepOrphanTemps(cfg)
 
 	// One dampener shared by all listeners and goproxy loggers (see
 	// logging.go): filters stdlib TLS-handshake noise and coalesces the
@@ -199,6 +182,37 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	startExportListServer(ctx, cfg, bucket, logNoise, &wg)
 	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats, &wg)
 
+	drainAndStop(ctx, cfg, procCancel, shutdown, workers, collector, bucket, pool, &wg)
+}
+
+// setupLogging redirects the standard logger to the rotating per-category
+// file sink (every line still mirrors to stderr) and returns the restore func.
+func setupLogging(cfg *proxy.Config) (func(), *fileLogSink) {
+	prevLog := log.Writer()
+	sink := newFileLogSink(cfg.Logging)
+	log.SetOutput(sink)
+	return func() {
+		log.SetOutput(prevLog)
+		_ = sink.Close()
+	}, sink
+}
+
+// sweepOrphanTemps removes atomic-write temp files left behind by a crash
+// between CreateTemp and rename. It must run before any writer starts.
+func sweepOrphanTemps(cfg *proxy.Config) {
+	proxy.SweepOrphanTMP(
+		filepath.Dir(cfg.Storage.QueueFile),
+		filepath.Dir(cfg.Storage.CandidatesFile),
+		filepath.Dir(cfg.Collector.SitesFile),
+		filepath.Dir(cfg.Collector.StateFile),
+		filepath.Dir(cfg.Storage.DebugProxiesFile),
+	)
+}
+
+// drainAndStop handles the shutdown sequence after ctx is cancelled: drain
+// in-flight requests, stop the validation workers, await background cycles,
+// then save the queue and flush the pools.
+func drainAndStop(ctx context.Context, cfg *proxy.Config, procCancel func(), shutdown func(context.Context), workers *checkerWorkers, collector *proxy.Collector, bucket *proxy.Bucket, pool *proxy.CandidatePool, wg *sync.WaitGroup) {
 	<-ctx.Done()
 	procCancel()
 	log.Println("shutting down")

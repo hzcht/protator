@@ -402,7 +402,7 @@ func (r *SiteRegistry) Record(url string, ok bool, found, emitted int, note stri
 // transition. It is the kind-less wrapper for callers that only have a note;
 // the collector uses recordFetchKind with the classified failure kind.
 func (r *SiteRegistry) RecordFetch(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string) bool {
-	return r.recordFetchKind(url, ok, found, emitted, changed, bodyHash, candHash, candCount, note, failKindOther, 0)
+	return r.recordFetchKind(url, fetchOutcome{ok: ok, found: found, emitted: emitted, changed: changed, bodyHash: bodyHash, candHash: candHash, candCount: candCount, note: note, kind: failKindOther, retryAfter: 0})
 }
 
 func (r *SiteRegistry) rollWindowLocked(s *SiteStat, now time.Time) {
@@ -418,7 +418,21 @@ func (r *SiteRegistry) rollWindowLocked(s *SiteStat, now time.Time) {
 	}
 }
 
-func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, changed bool, bodyHash string, candHash uint64, candCount int, note string, kind failKind, retryAfter time.Duration) bool {
+// fetchOutcome is the per-fetch telemetry passed to recordFetchKind.
+type fetchOutcome struct {
+	ok         bool
+	found      int
+	emitted    int
+	changed    bool
+	bodyHash   string
+	candHash   uint64
+	candCount  int
+	note       string
+	kind       failKind
+	retryAfter time.Duration
+}
+
+func (r *SiteRegistry) recordFetchKind(url string, o fetchOutcome) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.statLocked(url)
@@ -427,12 +441,12 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 	}
 	now := r.now()
 	s.Cycles++
-	s.Found = found
-	s.Emitted = emitted
-	s.Total += int64(emitted)
+	s.Found = o.found
+	s.Emitted = o.emitted
+	s.Total += int64(o.emitted)
 	s.LastFetch = now
-	s.LastNote = note
-	if ok {
+	s.LastNote = o.note
+	if o.ok {
 		s.OK = true
 		s.Fails = 0
 		s.CoolUntil = time.Time{}
@@ -441,13 +455,13 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 		s.LastOK = now
 		r.rollWindowLocked(s, now)
 		s.WinCycles++
-		if bodyHash != "" {
-			s.BodyHash = bodyHash
-			s.CandHash = candHash
-			s.CandCount = candCount
+		if o.bodyHash != "" {
+			s.BodyHash = o.bodyHash
+			s.CandHash = o.candHash
+			s.CandCount = o.candCount
 		}
-		if emitted > 0 {
-			s.WinEmitted += emitted
+		if o.emitted > 0 {
+			s.WinEmitted += o.emitted
 			// The first emission opens a trial; once that trial expires the
 			// source stays low-yield (emitting again must not refresh the
 			// clock every cycle) until a live pass clears EmitSince.
@@ -455,7 +469,7 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 				s.EmitSince = now
 			}
 		}
-		if changed {
+		if o.changed {
 			s.Unchanged = 0
 			s.LastChange = now
 		} else if s.Unchanged < maxUnchangedStreak {
@@ -473,6 +487,7 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 	}
 	s.OK = false
 	s.Fails++
+	kind := o.kind
 	if kind == "" {
 		kind = failKindOther
 	}
@@ -517,7 +532,7 @@ func (r *SiteRegistry) recordFetchKind(url string, ok bool, found, emitted int, 
 		// Honor Retry-After when the server sent one; otherwise back off for
 		// site_cooldown. Bounded by the park duration so a huge header cannot
 		// freeze a source forever.
-		wait := retryAfter
+		wait := o.retryAfter
 		if wait <= 0 {
 			wait = r.cooldown
 		}

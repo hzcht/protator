@@ -520,7 +520,7 @@ func (c *Collector) recordUnchanged(site string, r fetchResult) {
 // transition into failure cooldown.
 func (c *Collector) recordFetch(site string, ok bool, found, emitted int, r fetchResult) {
 	changed := ok && !r.unchanged && !r.notModified
-	if c.stats.recordFetchKind(site, ok, found, emitted, changed, r.bodyHash, r.candHash, r.candCount, r.note, r.kind, r.retryAfter) {
+	if c.stats.recordFetchKind(site, fetchOutcome{ok: ok, found: found, emitted: emitted, changed: changed, bodyHash: r.bodyHash, candHash: r.candHash, candCount: r.candCount, note: r.note, kind: r.kind, retryAfter: r.retryAfter}) {
 		if s := c.stats.Site(site); s != nil {
 			if !s.ExcludedUntil.IsZero() && s.ExcludedUntil.Equal(s.CoolUntil) {
 				log.Printf("collector: %s excluded until %s after %d failures (%s)",

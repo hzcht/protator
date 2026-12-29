@@ -411,7 +411,7 @@ func TestEmitPausedTrickleAdmitsFraction(t *testing.T) {
 func TestEmitLowYieldCandidateCap(t *testing.T) {
 	const site = "http://low-yield.example/"
 	r := NewSiteRegistry(3, time.Minute)
-	r.recordFetchKind(site, true, 0, 0, true, "", 0, 0, "200 0 cands", "", 0)
+	r.recordFetchKind(site, fetchOutcome{ok: true, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "200 0 cands", kind: "", retryAfter: 0})
 	cfg := &Config{}
 	cfg.Collector.MaxCandidatesPerSite = 10
 	cfg.Collector.LowYieldCandidatesPerSite = 2
@@ -466,7 +466,7 @@ func TestFetchSkipsExcludedSource(t *testing.T) {
 	r := NewSiteRegistry(3, time.Minute)
 	r.SetFailurePolicy(time.Hour, time.Hour, 1)
 	const site = "http://dead.example/"
-	r.recordFetchKind(site, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+	r.recordFetchKind(site, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "status 404", kind: failKindNotFound, retryAfter: 0})
 	if !r.Excluded(site) {
 		t.Fatal("test setup: source must be excluded")
 	}

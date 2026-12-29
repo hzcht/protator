@@ -30,6 +30,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Orphan temp sweep.** The debug proxy list writes through the shared `.debug-*.tmp` pattern, so the startup sweep finds its orphans regardless of the configured filename; the sweep doc now lists every pattern it covers.
 - **Stats loop watchdogs.** `statsLoop` is split into a `statsState` with per-watchdog methods (queue shrink, zero-yield sources, dial failures, revalidation doubt, probe outage, empty queue) over the same minute baseline; `evalAtob` accepts base64url; self-signed certificate serial errors are returned; stale doc comments were corrected.
 - **Admin sites editor.** `handleSites` is split into GET/POST/DELETE handlers sharing one JSON body decoder and target list; DELETE now combines `url` and `urls[]` the same way POST does. Backup write failures for `sites.txt` are logged instead of ignored.
+- **Fetch telemetry and service wiring.** `recordFetchKind` takes a named `fetchOutcome` struct instead of eleven positional arguments; `runService` is split into logging setup, orphan sweep, drain/stop and start phases.
 
 ### Changed
 

@@ -365,7 +365,7 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	// configured consecutive threshold.
 	notFound := "http://404.example/"
 	r := newReg()
-	if armed := r.recordFetchKind(notFound, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0); !armed {
+	if armed := r.recordFetchKind(notFound, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "status 404", kind: failKindNotFound, retryAfter: 0}); !armed {
 		t.Fatal("404 must arm the park immediately")
 	}
 	s := r.Site(notFound)
@@ -377,7 +377,7 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 		t.Fatal("park must lapse after 24h")
 	}
 	for i := 2; i <= 5; i++ {
-		r.recordFetchKind(notFound, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+		r.recordFetchKind(notFound, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "status 404", kind: failKindNotFound, retryAfter: 0})
 		if i < 5 {
 			if r.Excluded(notFound) {
 				t.Fatalf("404 excluded too early at streak %d", i)
@@ -410,12 +410,12 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	captcha := "http://captcha.example/"
 	r = newReg()
 	for i := 1; i <= 2; i++ {
-		r.recordFetchKind(captcha, false, 0, 0, true, "", 0, 0, "captcha", failKindCaptcha, 0)
+		r.recordFetchKind(captcha, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "captcha", kind: failKindCaptcha, retryAfter: 0})
 	}
 	if s = r.Site(captcha); r.Failed(captcha) || !s.NextDue.Equal(now.Add(25*time.Minute)) {
 		t.Fatalf("captcha must cool normally before site_max_fails: %+v", s)
 	}
-	r.recordFetchKind(captcha, false, 0, 0, true, "", 0, 0, "captcha", failKindCaptcha, 0)
+	r.recordFetchKind(captcha, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "captcha", kind: failKindCaptcha, retryAfter: 0})
 	if s = r.Site(captcha); !s.Cooling(now) || !s.CoolUntil.Equal(now.Add(24*time.Hour)) {
 		t.Fatalf("third captcha must park 24h: %+v", s)
 	}
@@ -425,11 +425,11 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	r = newReg()
 	r.SetFailurePolicy(24*time.Hour, 7*24*time.Hour, 10)
 	for i := 1; i <= 2; i++ {
-		if armed := r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0); armed {
+		if armed := r.recordFetchKind(net, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "get: EOF", kind: failKindNetwork, retryAfter: 0}); armed {
 			t.Fatalf("network fail %d below fail limit must not cool", i)
 		}
 	}
-	if armed := r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0); !armed {
+	if armed := r.recordFetchKind(net, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "get: EOF", kind: failKindNetwork, retryAfter: 0}); !armed {
 		t.Fatal("third network failure must arm backoff")
 	}
 	if s = r.Site(net); !s.CoolUntil.Equal(now.Add(30 * time.Minute)) {
@@ -438,7 +438,7 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	for _, want := range []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour} {
 		now = s.CoolUntil.Add(time.Second)
 		r.Failed(net)
-		r.recordFetchKind(net, false, 0, 0, true, "", 0, 0, "get: EOF", failKindNetwork, 0)
+		r.recordFetchKind(net, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "get: EOF", kind: failKindNetwork, retryAfter: 0})
 		s = r.Site(net)
 		if got := s.CoolUntil.Sub(now); got != want {
 			t.Fatalf("backoff = %v, want %v", got, want)
@@ -448,7 +448,7 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	// Rate limit honors Retry-After and does not wait for site_max_fails.
 	rl := "http://429.example/"
 	r = newReg()
-	if armed := r.recordFetchKind(rl, false, 0, 0, true, "", 0, 0, "status 429", failKindRateLimited, 2*time.Minute); !armed {
+	if armed := r.recordFetchKind(rl, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "status 429", kind: failKindRateLimited, retryAfter: 2 * time.Minute}); !armed {
 		t.Fatal("429 with Retry-After must arm a cooldown")
 	}
 	if s = r.Site(rl); !s.CoolUntil.Equal(now.Add(2 * time.Minute)) {
@@ -456,7 +456,7 @@ func TestSiteRegistryFailureKindsAndExclusion(t *testing.T) {
 	}
 
 	// A success clears the whole failure state.
-	r.recordFetchKind(net, true, 1, 1, true, "h", 1, 1, "200", "", 0)
+	r.recordFetchKind(net, fetchOutcome{ok: true, found: 1, emitted: 1, changed: true, bodyHash: "h", candHash: 1, candCount: 1, note: "200", kind: "", retryAfter: 0})
 	if s = r.Site(net); s.Fails != 0 || s.FailKind != "" || !s.CoolUntil.IsZero() || !s.ExcludedUntil.IsZero() {
 		t.Fatalf("success did not clear failure state: %+v", s)
 	}
@@ -474,7 +474,7 @@ func TestSiteRegistryNotFoundShortExclude(t *testing.T) {
 	r.SetSourceHygiene(3, 0)
 	const url = "http://dead404.example/"
 	for i := 1; i <= 3; i++ {
-		r.recordFetchKind(url, false, 0, 0, true, "", 0, 0, "status 404", failKindNotFound, 0)
+		r.recordFetchKind(url, fetchOutcome{ok: false, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "status 404", kind: failKindNotFound, retryAfter: 0})
 		if i < 3 {
 			if r.Excluded(url) {
 				t.Fatalf("404 excluded too early at streak %d", i)
@@ -503,7 +503,7 @@ func TestSiteRegistryZeroYieldPark(t *testing.T) {
 	r.SetSourceHygiene(0, 3)
 	const zero = "http://zero.example/"
 	for i := 1; i <= 3; i++ {
-		r.recordFetchKind(zero, true, 0, 0, true, "", 0, 0, "200 0 cands", "", 0)
+		r.recordFetchKind(zero, fetchOutcome{ok: true, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "200 0 cands", kind: "", retryAfter: 0})
 		s := r.Site(zero)
 		if i < 3 {
 			if !s.NextDue.Equal(now.Add(100 * time.Minute)) {
@@ -516,7 +516,7 @@ func TestSiteRegistryZeroYieldPark(t *testing.T) {
 		}
 	}
 	// Once a source has emitted, the zero-yield park no longer applies.
-	r.recordFetchKind(zero, true, 1, 1, true, "h", 1, 1, "200 1 cand", "", 0)
+	r.recordFetchKind(zero, fetchOutcome{ok: true, found: 1, emitted: 1, changed: true, bodyHash: "h", candHash: 1, candCount: 1, note: "200 1 cand", kind: "", retryAfter: 0})
 	if s := r.Site(zero); s.NextDue.Sub(now) >= 24*time.Hour {
 		t.Fatalf("productive source stayed zero-yield parked: NextDue=+%s", s.NextDue.Sub(now))
 	}
@@ -533,7 +533,7 @@ func TestSiteRegistryCandidateCap(t *testing.T) {
 		t.Fatalf("unknown CandidateCap = %d, want base 1000", got)
 	}
 	const low = "http://low.example/"
-	r.recordFetchKind(low, true, 0, 0, true, "", 0, 0, "200", "", 0)
+	r.recordFetchKind(low, fetchOutcome{ok: true, found: 0, emitted: 0, changed: true, bodyHash: "", candHash: 0, candCount: 0, note: "200", kind: "", retryAfter: 0})
 	if got := r.CandidateCap(low, 1000, 100); got != 100 {
 		t.Fatalf("low-yield CandidateCap = %d, want 100", got)
 	}
@@ -544,7 +544,7 @@ func TestSiteRegistryCandidateCap(t *testing.T) {
 		t.Fatalf("disabled low-yield cap CandidateCap = %d, want base 1000", got)
 	}
 	const prod = "http://prod.example/"
-	r.recordFetchKind(prod, true, 5, 5, true, "h", 1, 5, "200", "", 0)
+	r.recordFetchKind(prod, fetchOutcome{ok: true, found: 5, emitted: 5, changed: true, bodyHash: "h", candHash: 1, candCount: 5, note: "200", kind: "", retryAfter: 0})
 	r.SetAlive(map[string]int{prod: 2})
 	if got := r.CandidateCap(prod, 1000, 100); got != 1000 {
 		t.Fatalf("productive CandidateCap = %d, want base 1000", got)
