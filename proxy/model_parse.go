@@ -88,42 +88,35 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			rest = rest[:h]
 		}
 		// Parse query parameters
-		if q := strings.Index(rest, "?"); q >= 0 {
-			query := rest[q+1:]
-			rest = rest[:q]
-			for _, kv := range strings.Split(query, "&") {
-				if eq := strings.Index(kv, "="); eq >= 0 {
-					k, v := kv[:eq], kv[eq+1:]
-					if decoded, err := url.QueryUnescape(v); err == nil {
-						v = decoded
-					}
-					switch k {
-					case "flow":
-						vlessFlow = v
-					case "sni":
-						vlessSNI = v
-					case "pbk":
-						vlessPbk = v
-					case "sid":
-						vlessSid = v
-					case "spider", "spiderX":
-						vlessSpider = v
-					case "fp":
-						vlessFP = v
-					case "type":
-						if v != "" && v != "tcp" && v != "raw" {
-							return nil, fmt.Errorf("unsupported VLESS transport %q", v)
-						}
-					case "security":
-						switch v {
-						case "", "tls", "reality":
-							vlessSecurity, vlessNoTLS = v, false
-						case "none":
-							vlessSecurity, vlessNoTLS = v, true
-						default:
-							return nil, fmt.Errorf("unsupported VLESS security %q", v)
-						}
-					}
+		var qp []queryParam
+		rest, qp = splitQueryParams(rest)
+		for _, p := range qp {
+			k, v := p.key, p.val
+			switch k {
+			case "flow":
+				vlessFlow = v
+			case "sni":
+				vlessSNI = v
+			case "pbk":
+				vlessPbk = v
+			case "sid":
+				vlessSid = v
+			case "spider", "spiderX":
+				vlessSpider = v
+			case "fp":
+				vlessFP = v
+			case "type":
+				if v != "" && v != "tcp" && v != "raw" {
+					return nil, fmt.Errorf("unsupported VLESS transport %q", v)
+				}
+			case "security":
+				switch v {
+				case "", "tls", "reality":
+					vlessSecurity, vlessNoTLS = v, false
+				case "none":
+					vlessSecurity, vlessNoTLS = v, true
+				default:
+					return nil, fmt.Errorf("unsupported VLESS security %q", v)
 				}
 			}
 		}
@@ -147,22 +140,14 @@ func ParseProxyLine(line string) (*Proxy, error) {
 		if h := strings.IndexByte(rest, '#'); h >= 0 {
 			rest = rest[:h]
 		}
-		if q := strings.Index(rest, "?"); q >= 0 {
-			query := rest[q+1:]
-			rest = rest[:q]
-			for _, kv := range strings.Split(query, "&") {
-				if eq := strings.Index(kv, "="); eq >= 0 {
-					k, v := kv[:eq], kv[eq+1:]
-					if decoded, err := url.QueryUnescape(v); err == nil {
-						v = decoded
-					}
-					switch k {
-					case "sni":
-						trojanSNI = v
-					case "security":
-						trojanNoTLS = v == "none"
-					}
-				}
+		var qp []queryParam
+		rest, qp = splitQueryParams(rest)
+		for _, p := range qp {
+			switch p.key {
+			case "sni":
+				trojanSNI = p.val
+			case "security":
+				trojanNoTLS = p.val == "none"
 			}
 		}
 	}
@@ -238,6 +223,36 @@ func ParseProxyLine(line string) (*Proxy, error) {
 // candidate loses its trojan password / vless UUID / http userinfo, and the
 // checker can then never validate it — the entry was dropped as dead on every
 // restart despite being alive.
+// queryParam is one decoded query key/value pair, kept in source order so a
+// repeated key overrides the earlier value exactly as the manual loops did.
+type queryParam struct {
+	key string
+	val string
+}
+
+// splitQueryParams strips and returns the ?query of rest as decoded pairs.
+func splitQueryParams(rest string) (string, []queryParam) {
+	q := strings.Index(rest, "?")
+	if q < 0 {
+		return rest, nil
+	}
+	query := rest[q+1:]
+	parts := strings.Split(query, "&")
+	out := make([]queryParam, 0, len(parts))
+	for _, kv := range parts {
+		eq := strings.Index(kv, "=")
+		if eq < 0 {
+			continue
+		}
+		k, v := kv[:eq], kv[eq+1:]
+		if decoded, err := url.QueryUnescape(v); err == nil {
+			v = decoded
+		}
+		out = append(out, queryParam{key: k, val: v})
+	}
+	return rest[:q], out
+}
+
 func candidateFromProxy(p *Proxy, source string) Candidate {
 	return Candidate{
 		Host:           p.Host,
