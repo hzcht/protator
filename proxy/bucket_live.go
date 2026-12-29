@@ -45,6 +45,25 @@ func (b *Bucket) LiveList(scope string, window time.Duration, limit int) []*Prox
 // may be included — but the delta recomputes every second, so the view
 // self-heals faster than an operator can read it.
 func (b *Bucket) LiveListUnranked(scope string, window time.Duration) []*Proxy {
+	cp := b.liveSnapshot(scope)
+	// Nano compares, same as LiveListPage: time.Unix + Time.Sub per queue
+	// entry was the dominant cost of the one-second delta scan once the
+	// copy moved out of the lock.
+	nowNS := time.Now().UnixNano()
+	windowNS := int64(window)
+	var out []*Proxy
+	for _, p := range cp {
+		if _, _, ok := liveRank(scope, p, nowNS, windowNS); !ok {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// liveSnapshot copies the proxy slice for scope under the read lock, so the
+// expensive filter and rank run outside it. Shared by both list paths.
+func (b *Bucket) liveSnapshot(scope string) []*Proxy {
 	b.mu.RLock()
 	src := b.proxies
 	if scope == AliveHot {
@@ -53,29 +72,29 @@ func (b *Bucket) LiveListUnranked(scope string, window time.Duration) []*Proxy {
 	cp := make([]*Proxy, len(src))
 	copy(cp, src)
 	b.mu.RUnlock()
-	// Nano compares, same as LiveListPage: time.Unix + Time.Sub per queue
-	// entry was the dominant cost of the one-second delta scan once the
-	// copy moved out of the lock.
-	nowNS := time.Now().UnixNano()
-	windowNS := int64(window)
-	var out []*Proxy
-	for _, p := range cp {
-		served := p.lastOKNanos()
-		checked := p.lastCheckNanos()
-		switch {
-		case served != 0 && nowNS-served <= windowNS:
-		case checked != 0 && nowNS-checked <= windowNS:
-		default:
-			if scope != AliveAll {
-				continue
-			}
+	return cp
+}
+
+// liveRank returns the proof rank (2 served, 1 checked, 0 unproven) and its
+// stamp for p, and whether p qualifies for scope inside windowNS. The one
+// definition of scope/window qualification both list paths use.
+func liveRank(scope string, p *Proxy, nowNS, windowNS int64) (rank int32, stamp int64, ok bool) {
+	served := p.lastOKNanos()
+	checked := p.lastCheckNanos()
+	switch {
+	case served != 0 && nowNS-served <= windowNS:
+		rank, stamp = 2, served
+	case checked != 0 && nowNS-checked <= windowNS:
+		rank, stamp = 1, checked
+	default:
+		if scope != AliveAll {
+			return 0, 0, false
 		}
-		if scope == AliveServed && (served == 0 || nowNS-served > windowNS) {
-			continue
-		}
-		out = append(out, p)
 	}
-	return out
+	if scope == AliveServed && rank < 2 {
+		return 0, 0, false
+	}
+	return rank, stamp, true
 }
 
 // liveRankRow carries the ranking evidence for one qualifying queue entry.
@@ -180,17 +199,10 @@ func (b *Bucket) LiveListPage(scope string, window time.Duration, limit int) (ro
 	// LiveListUnranked, P49): the scan used to run with b.mu.RLock held, so
 	// one default admin page blocked checker commits and serving evictions
 	// for the duration of a full-queue walk. The lock now covers a copy.
-	b.mu.RLock()
-	src := b.proxies
-	if scope == AliveHot {
-		// The hot tail is the smallest set with the best evidence, so only the
-		// window still has to be applied. Same rank scale as the queue scan
-		// below: serving proof first, then a validation stamp.
-		src = b.hot
-	}
-	cp := make([]*Proxy, len(src))
-	copy(cp, src)
-	b.mu.RUnlock()
+	// The hot tail is the smallest set with the best evidence, so only the
+	// window still has to be applied. Same rank scale as the queue scan
+	// below: serving proof first, then a validation stamp.
+	cp := b.liveSnapshot(scope)
 
 	// Ranking itself (row type, comparators, sift) is package-level above:
 	// liveRankRow, liveRankBetter, liveRankSiftDown.
@@ -213,23 +225,8 @@ func (b *Bucket) LiveListPage(scope string, window time.Duration, limit int) (ro
 	windowNS := int64(window)
 	var heap []liveRankRow
 	for i, p := range cp {
-		served := p.lastOKNanos()
-		checked := p.lastCheckNanos()
-		var rank int32
-		var stamp int64
-		switch {
-		case served != 0 && nowNS-served <= windowNS:
-			rank, stamp = 2, served
-		case checked != 0 && nowNS-checked <= windowNS:
-			rank, stamp = 1, checked
-		default:
-			if scope == AliveAll {
-				rank, stamp = 0, 0
-			} else {
-				continue
-			}
-		}
-		if scope == AliveServed && rank < 2 {
+		rank, stamp, ok := liveRank(scope, p, nowNS, windowNS)
+		if !ok {
 			continue
 		}
 		total++

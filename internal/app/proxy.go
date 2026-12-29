@@ -121,7 +121,9 @@ func Run() {
 	// Keep a plain cancel for the cooperative admin shutdown: stop() from
 	// NotifyContext unregisters the signal handlers as a side effect, which
 	// a repeated /api/shutdown POST must not do.
-	runService(ctx, func() { stop() }, cfg)
+	if err := runService(ctx, func() { stop() }, cfg); err != nil {
+		log.Fatalf("%v", err)
+	}
 }
 
 // runService wires and runs the daemon until ctx is cancelled. Split from Run
@@ -130,7 +132,7 @@ func Run() {
 // files and local test addresses without touching the process signal handlers.
 // procCancel is the cooperative shutdown hook: it cancels ctx / unregisters
 // signal handling; admin /api/shutdown calls it.
-func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
+func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) error {
 	restoreLog, sink := setupLogging(cfg)
 	defer restoreLog()
 	sweepOrphanTemps(cfg)
@@ -141,7 +143,10 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	// per-category files below (system.log) via the same sink.
 	logNoise := log.New(newNoiseWriter(sink, 30*time.Second), "", log.LstdFlags)
 
-	bucket, checker, pool, debug, candidates := buildPipeline(cfg)
+	bucket, checker, pool, debug, candidates, err := buildPipeline(cfg)
+	if err != nil {
+		return err
+	}
 
 	// wg tracks every long-running background cycle so runService can wait for
 	// them to exit before saving the queue and closing the pool on shutdown.
@@ -168,10 +173,12 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	// live queue with per-attempt retries and eviction (proxy/upstream.go).
 	fwd := proxy.NewForwardDialer(bucket, cfg)
 
-	// Construct the collector before any listener binds: its constructor is the
-	// last startup step that may call log.Fatalf, so a bad regexp/sites config
-	// still exits cleanly at boot instead of after serving sockets are up.
-	collector, wakeCollector := startCollector(ctx, cfg, bucket, pool, candidates, seedDone, &wg)
+	// Construct the collector before any listener binds: a bad regexp/sites
+	// config returns an error here, before serving sockets are up.
+	collector, wakeCollector, err := startCollector(ctx, cfg, bucket, pool, candidates, seedDone, &wg)
+	if err != nil {
+		return err
+	}
 	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
 
 	// Subsystem heartbeats: the last time each long-running loop made
@@ -186,6 +193,7 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats, &wg)
 
 	drainAndStop(ctx, cfg, procCancel, shutdown, workers, collector, bucket, pool, &wg)
+	return nil
 }
 
 // setupLogging redirects the standard logger to the rotating per-category
@@ -338,7 +346,7 @@ func checkConfig(cfg *proxy.Config) error {
 // worker exited at startup, nothing consumed the candidate channel, the
 // collector's blocking emit filled it and wedged, and the queue was never
 // replenished again.
-func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.CandidatePool, *proxy.DebugProxies, chan proxy.Candidate) {
+func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.CandidatePool, *proxy.DebugProxies, chan proxy.Candidate, error) {
 	// Seed from the queue file plus the append-only audit of every good
 	// proxy (capped tail: the audit grows without bound). Seed dedups, so
 	// overlap is free and completeness is maximal.
@@ -385,7 +393,7 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 
 	checker, err := proxy.NewChecker(cfg)
 	if err != nil {
-		log.Fatalf("checker: %v", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("checker: %w", err)
 	}
 	log.Printf("checker: self IP %s", checker.SelfIP())
 
@@ -400,7 +408,7 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	debug := proxy.NewDebugProxies(cfg.Storage.DebugProxiesFile, cfg.Storage.DebugProxiesMax)
 
 	candidates := make(chan proxy.Candidate, cfg.Checker.ChannelSize)
-	return bucket, checker, pool, debug, candidates
+	return bucket, checker, pool, debug, candidates, nil
 }
 
 // warnRevalCapacity reports a warm tier that one freshness window of
@@ -431,10 +439,10 @@ func warnRevalCapacity(cfg *proxy.Config, bucket *proxy.Bucket) {
 // validation pipeline (see main/sites.txt). It returns the collector (so the
 // admin page can report per-source telemetry) and the wake channel that
 // background loops use to kick an emergency cycle when the queue is empty.
-func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}, wg *sync.WaitGroup) (*proxy.Collector, chan<- struct{}) {
+func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}, wg *sync.WaitGroup) (*proxy.Collector, chan<- struct{}, error) {
 	collector, err := proxy.NewCollector(cfg, bucket)
 	if err != nil {
-		log.Fatalf("collector: %v", err)
+		return nil, nil, fmt.Errorf("collector: %w", err)
 	}
 	collector.SetPool(pool)
 	wake := make(chan struct{}, 1)
@@ -449,7 +457,7 @@ func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket
 		}
 		collector.Run(ctx, candidates, wake)
 	}()
-	return collector, wake
+	return collector, wake, nil
 }
 
 // startupSeedBarrierTimeout bounds how long the first collection cycle waits

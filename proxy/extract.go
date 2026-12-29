@@ -251,16 +251,24 @@ func mergeCandidates(dst, src []Candidate) []Candidate {
 		index[c.key()] = i
 	}
 	for _, c := range src {
-		if i, ok := index[c.key()]; ok {
-			if dst[i].Schema == "" && c.Schema != "" {
-				dst[i].Schema = c.Schema
-			}
-			continue
-		}
-		index[c.key()] = len(dst)
-		dst = append(dst, c)
+		dst = addCandidate(dst, index, c)
 	}
 	return dst
+}
+
+// addCandidate appends c unless its key is already present, upgrading a
+// schema-less existing entry from c. Shared by mergeCandidates and emit so the
+// dedup/upgrade contract lives in one place.
+func addCandidate(dst []Candidate, index map[string]int, c Candidate) []Candidate {
+	key := c.key()
+	if i, ok := index[key]; ok {
+		if dst[i].Schema == "" && c.Schema != "" {
+			dst[i].Schema = c.Schema
+		}
+		return dst
+	}
+	index[key] = len(dst)
+	return append(dst, c)
 }
 
 // extract runs the universal and per-site patterns over one text body and
@@ -292,15 +300,7 @@ func (r *extractRun) emit(c Candidate) {
 		r.stop = true
 		return
 	}
-	key := c.key()
-	if i, ok := r.index[key]; ok {
-		if r.out[i].Schema == "" && c.Schema != "" {
-			r.out[i].Schema = c.Schema
-		}
-		return
-	}
-	r.index[key] = len(r.out)
-	r.out = append(r.out, c)
+	r.out = addCandidate(r.out, r.index, c)
 	if len(r.out) >= maxExtractCandidates {
 		r.stop = true
 	}
@@ -804,13 +804,13 @@ func schemaNear(text string, start, end int) string {
 	if hi > len(text) {
 		hi = len(text)
 	}
-	ctx := strings.ToLower(text[lo:hi])
+	ctx := text[lo:hi]
 	switch {
-	case strings.Contains(ctx, "socks5"), strings.Contains(ctx, "socks 5"):
+	case containsFoldASCII(ctx, "socks5"), containsFoldASCII(ctx, "socks 5"):
 		return "socks5"
-	case strings.Contains(ctx, "socks4"), strings.Contains(ctx, "socks 4"):
+	case containsFoldASCII(ctx, "socks4"), containsFoldASCII(ctx, "socks 4"):
 		return "socks4"
-	case strings.Contains(ctx, "https"):
+	case containsFoldASCII(ctx, "https"):
 		return "https"
 	}
 	return ""

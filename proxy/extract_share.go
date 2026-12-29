@@ -28,7 +28,7 @@ import (
 // trip for passwords containing #/@/?.
 func parseTrojanURL(token string) (Candidate, bool) {
 	rest := token
-	if len(rest) < len("trojan://") || !strings.EqualFold(rest[:9], "trojan://") {
+	if !hasPrefixFoldASCII(rest, "trojan://") {
 		return Candidate{}, false
 	}
 	rest = rest[9:]
@@ -92,7 +92,7 @@ func parseTrojanURL(token string) (Candidate, bool) {
 // optional trailing "/" before the query is accepted.
 func parseVLESSURL(token string) (Candidate, bool) {
 	rest := token
-	if len(rest) < len("vless://") || !strings.EqualFold(rest[:8], "vless://") {
+	if !hasPrefixFoldASCII(rest, "vless://") {
 		return Candidate{}, false
 	}
 	rest = rest[8:]

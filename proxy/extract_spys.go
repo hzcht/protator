@@ -35,6 +35,7 @@ func extractSpys(text string, emit func(Candidate) bool) {
 			continue
 		}
 		var digits strings.Builder
+		digits.Grow(len(terms))
 		memo := make(map[string]int, 32)
 		ok := true
 		for _, t := range terms {

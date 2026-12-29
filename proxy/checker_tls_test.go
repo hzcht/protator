@@ -223,7 +223,8 @@ func TestBetterPickHonestyOrder(t *testing.T) {
 		{"full tie falls through", freshGreen, int64(tlsUnknown), freshGreen, int64(tlsUnknown), false},
 	}
 	for _, tc := range cases {
-		if got := betterPick(tc.fresh, tc.honest, 0, 0, 0, tc.bestF, tc.bestH, 0, 0, 0); got != tc.wantBetterPickA {
+		got := betterPick(pickScore{fresh: tc.fresh, honest: tc.honest}, pickScore{fresh: tc.bestF, honest: tc.bestH})
+		if got != tc.wantBetterPickA {
 			t.Errorf("%s: betterPick = %v, want %v", tc.name, got, tc.wantBetterPickA)
 		}
 	}

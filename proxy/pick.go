@@ -229,7 +229,7 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 		probes = scaled
 	}
 	var best *Proxy
-	var bestFresh, bestHonest, bestFails, bestLat, bestLoad int64
+	var bestScore pickScore
 	for i := 0; i < probes; i++ {
 		p := pool[rand.IntN(n)] // #nosec G404 -- selection jitter, not cryptographic
 		if !b.countryAllowedLocked(p) {
@@ -250,14 +250,16 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 				continue
 			}
 		}
-		f := p.ConsecFails()
-		l := p.latencyEMAValue()
-		load := p.InFlight()
-		fresh := b.freshnessRank(nowNanos, p)
-		h := int64(p.TLSHonestyRank())
-		if best == nil || betterPick(fresh, h, f, l, load, bestFresh, bestHonest, bestFails, bestLat, bestLoad) {
-			best, bestFresh, bestHonest, bestFails, bestLat, bestLoad = p, fresh, h, f, l, load
-			if fresh == freshGreen && h == int64(tlsHonest) && f == 0 && l == 0 && load == 0 {
+		score := pickScore{
+			fresh:  b.freshnessRank(nowNanos, p),
+			honest: int64(p.TLSHonestyRank()),
+			fails:  p.ConsecFails(),
+			lat:    p.latencyEMAValue(),
+			load:   p.InFlight(),
+		}
+		if best == nil || betterPick(score, bestScore) {
+			best, bestScore = p, score
+			if score.fresh == freshGreen && score.honest == int64(tlsHonest) && score.fails == 0 && score.lat == 0 && score.load == 0 {
 				break // unmeasured, freshly proven, honest proxy: good enough
 			}
 		}
@@ -279,27 +281,33 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 // unmeasured entry must lose to any measured one. Comparing the raw values
 // with a plain `<` gets that backwards for the very first candidate, which is
 // how an unproven entry with no samples at all could win a whole pick.
-func betterPick(fresh, honest, fails, lat, load, bestFresh, bestHonest, bestFails, bestLat, bestLoad int64) bool {
-	if fresh != bestFresh {
-		return fresh > bestFresh
+// pickScore holds the evidence betterPick compares. Freshness/honesty are
+// higher-is-better; fails, measured latency and in-flight load lower-is-better.
+type pickScore struct {
+	fresh, honest, fails, lat, load int64
+}
+
+func betterPick(c, best pickScore) bool {
+	if c.fresh != best.fresh {
+		return c.fresh > best.fresh
 	}
-	if honest != bestHonest {
-		return honest > bestHonest
+	if c.honest != best.honest {
+		return c.honest > best.honest
 	}
-	if fails != bestFails {
-		return fails < bestFails
+	if c.fails != best.fails {
+		return c.fails < best.fails
 	}
 	switch {
-	case lat == 0 && bestLat == 0:
+	case c.lat == 0 && best.lat == 0:
 		// both unmeasured: nothing to compare but load
-	case lat == 0:
+	case c.lat == 0:
 		return false // challenger unmeasured, incumbent measured
-	case bestLat == 0:
+	case best.lat == 0:
 		return true // challenger measured, incumbent unmeasured
-	case lat != bestLat:
-		return lat < bestLat
+	case c.lat != best.lat:
+		return c.lat < best.lat
 	}
-	return load < bestLoad
+	return c.load < best.load
 }
 
 func nowNanos() int64 { return time.Now().UnixNano() }

@@ -222,6 +222,20 @@ func asciiUpperByte(c byte) byte {
 	return c
 }
 
+// hasPrefixFoldASCII is an ASCII-case-insensitive strings.HasPrefix, matching
+// the byte grammar the scheme gates and regex classes use.
+func hasPrefixFoldASCII(s, pat string) bool {
+	if len(s) < len(pat) {
+		return false
+	}
+	for i := 0; i < len(pat); i++ {
+		if asciiLowerByte(s[i]) != asciiLowerByte(pat[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // containsFoldASCII is bytes.Contains with ASCII case folding. URI schemes
 // are ASCII by grammar, and their regexes use explicit [aA] byte classes for
 // the same reason: Go's (?i) would also admit Unicode LONG S and KELVIN SIGN,

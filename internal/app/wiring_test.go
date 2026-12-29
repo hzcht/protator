@@ -528,7 +528,9 @@ func TestRunServiceWiring(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runService(ctx, cancel, cfg)
+		if err := runService(ctx, cancel, cfg); err != nil {
+			t.Errorf("runService: %v", err)
+		}
 	}()
 	stopped := false
 	t.Cleanup(func() {
