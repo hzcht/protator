@@ -5,6 +5,7 @@ import (
 	"log"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"protator/proxy"
@@ -18,21 +19,37 @@ import (
 //
 // beats, when non-nil, is stamped by the save path so the admin page can say
 // when the queue was last persisted.
-func startBackgroundLoops(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, checker *proxy.Checker, debug *proxy.DebugProxies, candidates chan<- proxy.Candidate, wakeCollector chan<- struct{}, beats *beats) {
-	go saveLoop(ctx, cfg, bucket, beats)
-	go statsLoop(ctx, cfg, bucket, pool, collector, candidates, wakeCollector)
+func startBackgroundLoops(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, checker *proxy.Checker, debug *proxy.DebugProxies, candidates chan<- proxy.Candidate, wakeCollector chan<- struct{}, beats *beats, wg *sync.WaitGroup) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		saveLoop(ctx, cfg, bucket, beats)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		statsLoop(ctx, cfg, bucket, pool, collector, candidates, wakeCollector)
+	}()
 	// Both policy loops are bare goroutines started here; a panic in either
 	// without RecoverPanic would take the whole process down (through main's
 	// deferred saves) — same contract as every other spawned goroutine.
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		defer proxy.RecoverPanic("pool reprobe loop")
 		proxy.PoolReprobeLoop(ctx, cfg, pool, bucket, candidates)
 	}()
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		defer proxy.RecoverPanic("revalidate loop")
 		proxy.RevalidateLoop(ctx, cfg, checker, bucket, debug)
 	}()
-	go smokeLoop(ctx, cfg)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		smokeLoop(ctx, cfg)
+	}()
 }
 
 // saveLoop periodically persists the live queue.

@@ -22,6 +22,9 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Config defaults warnings.** `pick_fresh_window` compares effective values so an omitted `revalidate_interval` still warns, and an invalid `logging.format` logs the value it rejected.
 - **Probe cleanup.** GeoIP readers are closed when the content-test file fails to load, and the collector drops the dead rotation window and keeps the cycle cap only as a safety net.
 - **Hot reload without data races.** Config reload builds a new snapshot and publishes it atomically to the checker, collector and admin; workers read an immutable snapshot instead of sharing fields mutated in place.
+- **Shutdown joins background cycles.** The collector, seed revalidation, save/stats/reprobe/revalidate/smoke loops, admin and export goroutines are tracked by a WaitGroup and awaited after the drain and worker stop, before the final queue save, pool close and protocol-client shutdown.
+- **Timeout classification.** `isTimeoutErr` uses `errors.As`, so wrapped timeout errors are recognized; documentation corrected for front sharing, `Waste` body, `chain_proxy` redaction and TLS ALPN.
+- **Admin listener shutdown.** `mixedListener.Close` aborts connections parked in the first-byte sniff, so a silent client cannot delay admin server shutdown by the 5s sniff window.
 
 ### Changed
 

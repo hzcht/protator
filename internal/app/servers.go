@@ -118,10 +118,9 @@ func requireProxyAuth(users map[string]string, next http.Handler) http.Handler {
 // queue change lost from disk.
 func bindForwardProxy(srv *http.Server, ln net.Listener, name, addr string, tlsConfig *tls.Config) {
 	if tlsConfig != nil {
-		// NextProtos explicitly: ListenAndServeTLS used to configure HTTP/2 +
-		// ALPN for us, and Serve does not - with TLSConfig.NextProtos empty the
-		// shouldConfigureHTTP2_Serve check fails, so the front would stop
-		// advertising ALPN and never negotiate h2.
+		// NextProtos explicitly: goproxy handles proxy requests itself, and
+		// advertising only http/1.1 keeps ALPN deterministic for TLS clients
+		// instead of offering HTTP/2 the handler does not support.
 		srv.TLSConfig.NextProtos = []string{"http/1.1"}
 		ln = tls.NewListener(ln, srv.TLSConfig)
 	}

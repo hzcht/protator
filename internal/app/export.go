@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -54,7 +55,7 @@ type exportService struct {
 // startExportListServer binds and serves the list endpoint when enabled. The
 // first rebuild runs synchronously before the bind: the service starts fully
 // ready and the 503 path stays unreachable in practice (kept for defense).
-func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, logNoise *log.Logger) {
+func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, logNoise *log.Logger, wg *sync.WaitGroup) {
 	if !cfg.Export.Enabled {
 		return
 	}
@@ -72,7 +73,9 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 		ErrorLog:          logNoise,
 		ReadHeaderTimeout: 30 * time.Second,
 	}
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		defer proxy.RecoverPanic("export: listener")
 		log.Printf("export: list service on %s (proven sample %d, stable %d, refresh every %dm)",
 			ln.Addr(), svc.listSize, svc.stableSize, cfg.Export.RefreshMinutes)
@@ -82,15 +85,20 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 			log.Printf("export: serve stopped on %s: %v", ln.Addr(), err)
 		}
 	}()
+	wg.Add(1)
 	go func() { // #nosec G118 -- shutdown must outlive the request-scoped context.
+		defer wg.Done()
 		defer proxy.RecoverPanic("export: shutdown")
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
 	}()
-
-	go svc.refreshLoop(ctx, time.Duration(cfg.Export.RefreshMinutes)*time.Minute)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		svc.refreshLoop(ctx, time.Duration(cfg.Export.RefreshMinutes)*time.Minute)
+	}()
 }
 
 // refreshLoop rebuilds the served list every n minutes. The first rebuild ran

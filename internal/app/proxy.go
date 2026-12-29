@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -159,48 +160,44 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 
 	bucket, checker, pool, debug, candidates := buildPipeline(cfg)
 
+	// wg tracks every long-running background cycle so runService can wait for
+	// them to exit before saving the queue and closing the pool on shutdown.
+	var wg sync.WaitGroup
+
 	// The validation worker pool is owned by its supervisor, which restarts any
 	// worker that exits. Started before the first candidate is produced so
 	// nothing is emitted into an empty pipeline.
 	workers := startCheckerWorkers(cfg, checker, pool, bucket, debug, candidates)
 
 	// Startup: revalidate the previous queue first (spec stage 5), while the
-	// first collection runs in parallel.
+	// first collection runs in parallel. Waited on before the final save so no
+	// candidate is written after the queue file is closed.
 	snap := bucket.Snapshot()
 	log.Printf("queue: revalidating %d seeded proxies while collecting (rate-limited)", len(snap))
 	seedDone := make(chan struct{})
-	go proxy.RevalidateSeeded(ctx, candidates, snap, cfg.Storage.RevalidateSeedRate, cfg.Storage.RevalidateSeedMax, seedDone)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		proxy.RevalidateSeeded(ctx, candidates, snap, cfg.Storage.RevalidateSeedRate, cfg.Storage.RevalidateSeedMax, seedDone)
+	}()
 
 	// Shared dialer: every CONNECT/tunnel/direct dial is routed through the
 	// live queue with per-attempt retries and eviction (proxy/upstream.go).
 	fwd := proxy.NewForwardDialer(bucket, cfg)
-	defer func() { saveQueue(cfg, bucket) }()
-	// Flush the pool's buffered appends on the way out: without this the
-	// last few KB of candidates never reach disk.
-	defer pool.Close()
-	// Same for the good-proxy audit: its buffer only reaches disk past 4 KB,
-	// so the tail — exactly the newly-found set — was lost on every exit.
-	defer proxy.CloseGoodWriters()
-	// Cached QUIC clients for Hysteria2/TUIC must not outlive the process
-	// (their idle timers would otherwise keep reconnecting during shutdown).
-	defer proxy.CloseProtocolClients()
 
 	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
-	collector, wakeCollector := startCollector(ctx, cfg, bucket, pool, candidates, seedDone)
-	// Cached via-proxy fetcher transports hold idle sockets open to dead
-	// upstreams; drop them on the way out.
-	defer collector.CloseTransportCache()
+	collector, wakeCollector := startCollector(ctx, cfg, bucket, pool, candidates, seedDone, &wg)
 
 	// Subsystem heartbeats: the last time each long-running loop made
 	// progress, derived from its counters. The health endpoint and the
 	// shutdown log both report them.
 	beats := newBeats()
 	startBeatTracker(ctx, beats)
-	startAdminServer(ctx, cfg, bucket, pool, collector, checker, debug, sink, beats, workers, wakeCollector, candidates, logNoise, procCancel)
+	startAdminServer(ctx, cfg, bucket, pool, collector, checker, debug, sink, beats, workers, wakeCollector, candidates, logNoise, procCancel, &wg)
 	// The list distribution channel: a third kind of listener, read-only and
 	// tokenless — see export.go.
-	startExportListServer(ctx, cfg, bucket, logNoise)
-	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats)
+	startExportListServer(ctx, cfg, bucket, logNoise, &wg)
+	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats, &wg)
 
 	<-ctx.Done()
 	procCancel()
@@ -212,18 +209,34 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	defer cancel()
 	shutdown(drainCtx)
 
-	// Stop the validation workers here, between the drain and the deferred
-	// saveQueue/pool.Close/CloseGoodWriters: they are the last writer of the
-	// queue, the pool file and the good-proxy audit. The candidate channel is
-	// never closed for the process's life, so stopping the pool is the only way
-	// they learn to stop, and without it they keep appending through the
-	// per-line fallback to files those deferred calls have just closed. It has
-	// to happen after the drain so the last request's dial result is still
-	// accounted for, and before the saves so they see every write. The wait is
-	// bounded by the same shutdown budget: a worker inside a 230s check must
-	// not turn SIGTERM into a SIGKILL that skips the saves.
+	// Stop the validation workers here, between the drain and the final save:
+	// they are the last writer of the queue, the pool file and the good-proxy
+	// audit. The candidate channel is never closed for the process's life, so
+	// stopping the pool is the only way they learn to stop, and without it they
+	// keep appending through the per-line fallback to files those saves have
+	// just closed. It has to happen after the drain so the last request's dial
+	// result is still accounted for, and before the saves so they see every
+	// write. The wait is bounded by the same shutdown budget: a worker inside
+	// a 230s check must not turn SIGTERM into a SIGKILL that skips the saves.
 	workers.stopAndWait(cfg.Server.ShutdownTimeout.Duration)
 	log.Printf("checker: worker pool stopped (%d restarts total)", workers.Restarts())
+
+	// All background cycles (collector, save/stats/revalidate/reprobe/smoke
+	// loops, admin and export goroutines, seed revalidation) have observed
+	// ctx cancellation; wait for them to exit so none of them touches the
+	// bucket or pool after the final save.
+	wg.Wait()
+	log.Println("background cycles stopped")
+
+	// Final save and flush, now that no writer remains.
+	collector.CloseTransportCache()
+	saved := saveQueue(cfg, bucket)
+	if !saved {
+		log.Println("queue: final save failed")
+	}
+	pool.Close()
+	proxy.CloseGoodWriters()
+	proxy.CloseProtocolClients()
 
 	log.Println("stopped")
 }
@@ -401,14 +414,16 @@ func warnRevalCapacity(cfg *proxy.Config, bucket *proxy.Bucket) {
 // validation pipeline (see main/sites.txt). It returns the collector (so the
 // admin page can report per-source telemetry) and the wake channel that
 // background loops use to kick an emergency cycle when the queue is empty.
-func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}) (*proxy.Collector, chan<- struct{}) {
+func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}, wg *sync.WaitGroup) (*proxy.Collector, chan<- struct{}) {
 	collector, err := proxy.NewCollector(cfg, bucket)
 	if err != nil {
 		log.Fatalf("collector: %v", err)
 	}
 	collector.SetPool(pool)
 	wake := make(chan struct{}, 1)
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		if !waitStartupSeeds(ctx, seedDone, startupSeedBarrierTimeout) && ctx.Err() == nil {
 			log.Printf("collector: startup seed barrier timed out after %s; starting cycle", startupSeedBarrierTimeout)
 		}

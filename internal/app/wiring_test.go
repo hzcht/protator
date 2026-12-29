@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -319,7 +320,7 @@ func TestExportListServerWiring(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logNoise := log.New(io.Discard, "", 0)
-	startExportListServer(ctx, cfg, bucket, logNoise)
+	startExportListServer(ctx, cfg, bucket, logNoise, &sync.WaitGroup{})
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	var status int

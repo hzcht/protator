@@ -345,10 +345,8 @@ func isSelfClosedErr(err error) bool {
 }
 
 func isTimeoutErr(err error) bool {
-	if ne, ok := err.(net.Error); ok {
-		return ne.Timeout()
-	}
-	return false
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // dialHTTP marks the dial as a plain-HTTP upstream selection so the first-byte

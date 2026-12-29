@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -47,11 +48,63 @@ func (c *peekConn) Read(p []byte) (int, error) {
 type mixedListener struct {
 	net.Listener
 	tlsConfig *tls.Config
+	// mu guards closed and sniffing: connections parked in Accept's first-byte
+	// sniff are tracked so Close can wake them instead of waiting out
+	// sniffTimeout during shutdown.
+	mu       sync.Mutex
+	closed   bool
+	sniffing map[net.Conn]struct{}
 }
 
 // sniffTimeout bounds how long a connection may sit without sending its first
 // byte. Without it one silent client would stall the whole accept loop.
 const sniffTimeout = 5 * time.Second
+
+// Close stops the listener and aborts any Accept calls waiting for a first
+// byte, so server shutdown is not delayed by a silent client.
+func (l *mixedListener) Close() error {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	l.closed = true
+	pending := make([]net.Conn, 0, len(l.sniffing))
+	for c := range l.sniffing {
+		pending = append(pending, c)
+	}
+	l.mu.Unlock()
+	err := l.Listener.Close()
+	for _, c := range pending {
+		_ = c.Close()
+	}
+	return err
+}
+
+func (l *mixedListener) register(c net.Conn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	if l.sniffing == nil {
+		l.sniffing = make(map[net.Conn]struct{})
+	}
+	l.sniffing[c] = struct{}{}
+	return true
+}
+
+func (l *mixedListener) unregister(c net.Conn) {
+	l.mu.Lock()
+	delete(l.sniffing, c)
+	l.mu.Unlock()
+}
+
+func (l *mixedListener) isClosed() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed
+}
 
 // Accept sniffs the first byte of each connection to decide which listener
 // handles it, and hands the already-read byte back through peekConn.
@@ -61,11 +114,20 @@ func (l *mixedListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !l.register(c) {
+			_ = c.Close()
+			return nil, net.ErrClosed
+		}
 		pc := &peekConn{Conn: c}
 		_ = c.SetReadDeadline(time.Now().Add(sniffTimeout))
 		var b [1]byte
-		if _, err := io.ReadFull(pc, b[:]); err != nil {
+		_, err = io.ReadFull(pc, b[:])
+		l.unregister(c)
+		if err != nil {
 			_ = c.Close()
+			if l.isClosed() {
+				return nil, net.ErrClosed
+			}
 			continue // vanished or stalled before saying hello: try the next
 		}
 		_ = c.SetReadDeadline(time.Time{})
@@ -240,7 +302,7 @@ func splitHostDefault(hostport, scheme string) (string, string) {
 // Everything but /health and /ready requires server.admin_token when that is
 // set. It carries no proxy traffic; bind it to 127.0.0.1 unless the machine is
 // firewalled.
-func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, checker *proxy.Checker, debug *proxy.DebugProxies, sink *fileLogSink, beats *beats, workers *checkerWorkers, wake chan<- struct{}, candidates <-chan proxy.Candidate, logNoise *log.Logger, procCancel func()) {
+func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, checker *proxy.Checker, debug *proxy.DebugProxies, sink *fileLogSink, beats *beats, workers *checkerWorkers, wake chan<- struct{}, candidates <-chan proxy.Candidate, logNoise *log.Logger, procCancel func(), wg *sync.WaitGroup) {
 	if cfg.Server.AdminListen == "" {
 		return
 	}
@@ -284,9 +346,15 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 	// the flags into at most one broadcast per tick, choosing between an
 	// incremental apply and a full heal (P3).
 	a.subscribeBucket(bucket)
-	go a.startWSNotifier(ctx)
-	a.startStatsRecorder(ctx) // start 24h stats history recorder
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
+		a.startWSNotifier(ctx)
+	}()
+	a.startStatsRecorder(ctx) // start 24h stats history recorder
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		defer proxy.RecoverPanic("admin: listener")
 		log.Printf("admin: ui + health on %s (http and https)", ln.Addr())
 		// Runtime accept failure must not exit: log.Fatalf would skip main's
@@ -295,7 +363,9 @@ func startAdminServer(ctx context.Context, cfg *proxy.Config, bucket *proxy.Buck
 			log.Printf("admin: serve stopped on %s: %v", ln.Addr(), err)
 		}
 	}()
+	wg.Add(1)
 	go func() { // #nosec G118 -- shutdown must outlive the request-scoped context.
+		defer wg.Done()
 		defer proxy.RecoverPanic("admin: shutdown")
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

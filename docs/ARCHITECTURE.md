@@ -37,7 +37,7 @@ The collector tags candidates with their source URL. `SiteRegistry` (`proxy/site
 
 ## 2. Serving path
 
-All three fronts share `ForwardDialer` and `ProxyTransport`.
+All three fronts route through the shared `ForwardDialer`. The plain-HTTP and HTTPS fronts wrap it in goproxy and the failover `ProxyTransport`; SOCKS5 dials `ForwardDialer` directly.
 
 ```mermaid
 flowchart TB
@@ -325,7 +325,7 @@ The defaults below are the shipped `config/config.toml` values. Keys commented o
 | `require_proxy_auth` | true | Refuses a non-loopback open forward listener |
 | `deny_destinations` | private/bogon CIDRs | Literal-IP/`localhost` target ACL; an explicit `[]` disables it |
 | `block_connect` | host regex list | CONNECT host:port regexes rejected outright |
-| `waste_hosts` | 4 hosts | Hosts answered locally with an empty `Waste` body |
+| `waste_hosts` | 4 hosts | Hosts answered locally with a `200 text/plain` body reading `Waste` |
 | `block_url_suffixes` | `.gif`, `.jpg`, `.svg`, `.woff`, `.ttf` | URL path suffixes answered with the same empty body |
 | `max_proxies` | 2,000,000 | Live queue cap |
 | `dial_timeout` | `5s` | Upstream TCP dial timeout |
@@ -345,10 +345,10 @@ The defaults below are the shipped `config/config.toml` values. Keys commented o
 | `serve_sniff_timeout` | 3s | Block-page body sniff budget |
 | `serve_require_proven` | false | Fail-closed serving using proven tiers |
 | `serve_countries` | `[]` | Geo-aware routing: serves only proxies whose GeoIP exit country is in this ISO alpha-2 allowlist; proxies without a country are skipped while the list is set (`ErrNoAllowedProxy` when none match). Hot-reloadable. |
-| `chain_proxy` | `""` | Proxy chaining: tunnels serving connections to the pool proxy through this fixed http/https/socks5 proxy (`client -> protator -> chain_proxy -> pool proxy -> target`); UDP upstreams (hy2/tuic) and socks4 pool proxies are not chained |
+| `chain_proxy` | `""` | Proxy chaining: tunnels serving connections to the pool proxy through this fixed http/https/socks5 proxy (`client -> protator -> chain_proxy -> pool proxy -> target`). May embed credentials, so it is redacted in `/api/config`; UDP upstreams (hy2/tuic) and socks4 pool proxies are not chained |
 | `serve_pin_by` | `conn` | Stickiness key: `conn` or `client` |
 | `serve_pin_ttl` / `serve_pin_max` | `10m` / 100000 | Pin TTL and table cap |
-| `shutdown_timeout` | `10s` | Graceful-shutdown drain budget (in-flight requests and checker workers; queue saved after drain) |
+| `shutdown_timeout` | `10s` | Graceful-shutdown drain budget (in-flight requests and checker workers). Background loops are awaited before the queue save and pool flush run |
 | `admin_listen` | `127.0.0.1:9090` | Admin listener (empty disables) |
 | `admin_token` | `""` | Bearer/query token for admin routes except `/`, `/static/*`, `/health`, `/ready` |
 | `admin_rate_per_minute` | 60 | Mutating-request budget per client IP |
