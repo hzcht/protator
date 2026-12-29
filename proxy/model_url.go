@@ -137,7 +137,8 @@ func (p *Proxy) appendAddr(buf []byte) []byte {
 }
 
 // Key returns a stable identity for deduplication.
-// Uses a cached string to avoid fmt.Sprintf on the hot path.
+// Uses the cached URL string filled before publication, so hot-path callers
+// do not rebuild the identity.
 //
 // The cache is filled before the proxy is published to other goroutines (the
 // checker sets it, then hands the object to the bucket), so reads never race a

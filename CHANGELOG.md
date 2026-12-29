@@ -28,6 +28,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Collector response handling.** Direct and via-proxy fetches share one response-processing helper (validators, fingerprint, extraction, unchanged-content checks); stale comments and the `tests_file` default note were corrected.
 - **Extractor stages.** The monolithic `extract` walk is split into named passes (share links, credentialed forms, scheme, bare IPv4, IPv6, spys, site patterns) over a shared `extractRun` state with identical gates and candidate-cap semantics.
 - **Orphan temp sweep.** The debug proxy list writes through the shared `.debug-*.tmp` pattern, so the startup sweep finds its orphans regardless of the configured filename; the sweep doc now lists every pattern it covers.
+- **Stats loop watchdogs.** `statsLoop` is split into a `statsState` with per-watchdog methods (queue shrink, zero-yield sources, dial failures, revalidation doubt, probe outage, empty queue) over the same minute baseline; `evalAtob` accepts base64url; self-signed certificate serial errors are returned; stale doc comments were corrected.
 
 ### Changed
 

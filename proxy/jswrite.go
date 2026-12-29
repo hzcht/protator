@@ -314,7 +314,7 @@ func (v jsVal) str() (string, bool) {
 
 // Array returns the value as a JS array: its parts when it is one, otherwise
 // the scalar as a single-element slice.
-func (v jsVal) Array() []string {
+func (v jsVal) array() []string {
 	if v.isArr {
 		return v.parts
 	}
@@ -441,7 +441,7 @@ func applyJSMethod(name string, v jsVal, args []string) (jsVal, bool) {
 	}
 	// join/reverse are the only operations a split() result ever sees.
 	if name == "reverse" {
-		parts := v.Array()
+		parts := v.array()
 		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
 			parts[i], parts[j] = parts[j], parts[i]
 		}
@@ -644,11 +644,13 @@ func evalAtob(arg string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if b, err := base64.StdEncoding.DecodeString(s); err == nil {
-		return string(b), true
-	}
-	if b, err := base64.RawStdEncoding.DecodeString(s); err == nil {
-		return string(b), true
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding,
+		base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(s); err == nil {
+			return string(b), true
+		}
 	}
 	return "", false
 }

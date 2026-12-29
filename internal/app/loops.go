@@ -90,170 +90,226 @@ func saveLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, beat
 // The rates matter: "live proxies = 41234" cannot tell an operator whether
 // the pool is improving. A pool whose dial-failure rate is climbing while its
 // served rate is flat is dying, and that is visible only in the rates.
+// statsState holds the minute-to-minute baselines and streak counters of the
+// stats loop watchdogs.
+type statsState struct {
+	prev             map[string]int64
+	empty            bool
+	badMinutes       int
+	doubtMinutes     int
+	lastZeroYieldLog time.Time
+	trend            *queueTrend
+	lastShrinkLog    time.Time
+	probe            probeGuard
+	certWatch        certGuard
+}
+
+func newStatsState() *statsState {
+	return &statsState{
+		prev:  proxy.Stats.Snapshot(),
+		trend: newQueueTrend(queueTrendMinutes),
+	}
+}
+
+// logTick prints the per-minute queue/serving/checking log line and returns
+// the live count and the request and dial-failure rates.
+func (s *statsState) logTick(bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, cur map[string]int64) (live int, req, fail float64) {
+	live = bucket.Len()
+	req = perSec(cur["requests_total"], s.prev["requests_total"])
+	fail = perSec(cur["dial_failures_total"], s.prev["dial_failures_total"])
+	log.Printf("queue: live=%d hot=%d proven=%d pool=%d cands=%d/%d | serve req/s=%.2f dialfail/s=%.2f evict/s=%.2f ok/s=%.2f block/s=%.2f | checks/s=%.2f pass/s=%.2f fresh/s=%.2f reprobe/s=%.2f | goroutines=%d",
+		live, bucket.HotLen(), bucket.ProvenCount(), pool.Len(),
+		len(candidates), cap(candidates),
+		req,
+		fail,
+		perSec(cur["evictions_total"], s.prev["evictions_total"]),
+		perSec(cur["served_ok_total"], s.prev["served_ok_total"]),
+		perSec(cur["block_pages_total"], s.prev["block_pages_total"]),
+		perSec(cur["checks_total"], s.prev["checks_total"]),
+		perSec(cur["checks_passed_total"], s.prev["checks_passed_total"]),
+		perSec(cur["fresh_checks_total"], s.prev["fresh_checks_total"]),
+		perSec(cur["reprobe_checks_total"], s.prev["reprobe_checks_total"]),
+		runtime.NumGoroutine(),
+	)
+	return live, req, fail
+}
+
+// observeShrink feeds the queue trend and shouts at most once an hour when a
+// quarter of the queue disappeared in that hour. The message carries the
+// intake numbers that explain the loss: checks_passed climbing while live
+// falls means the queue is leaking entries between validation and admission;
+// reval_dropped climbing means revalidation is simply eating faster than the
+// collector feeds it.
+func (s *statsState) observeShrink(live int, cur map[string]int64, bucket *proxy.Bucket, notifier *webhookNotifier, now time.Time) {
+	sample := queueSample{
+		live:         live,
+		checksPassed: cur["checks_passed_total"],
+		revalDropped: cur["reval_dropped_total"],
+	}
+	s.trend.add(sample)
+	before, ok := s.trend.hourAgo()
+	if !ok || !queueShrinking(before, sample) || now.Sub(s.lastShrinkLog) < time.Hour {
+		return
+	}
+	alertf(notifier, "queue_shrink", "warning", "queue: shrunk %.0f%% in the last hour (live %d -> %d; checks_passed +%d, reval_dropped +%d, hot=%d, proven=%d) - intake is not keeping up",
+		float64(before.live-sample.live)*100/float64(before.live),
+		before.live, sample.live,
+		sample.checksPassed-before.checksPassed,
+		sample.revalDropped-before.revalDropped,
+		bucket.HotLen(), bucket.ProvenCount())
+	proxy.Stats.QueueShrinkWarnings.Add(1)
+	s.lastShrinkLog = now
+}
+
+// observeZeroYield publishes the zero-yield gauge every minute and logs the
+// sample at most every ten minutes so a list of dead sources cannot flood the
+// log. A source fetched N times with nothing to show is burning a fetch slot
+// and a worker, but scoring only deprioritises it — nothing else says so.
+func (s *statsState) observeZeroYield(cfg *proxy.Config, collector *proxy.Collector, notifier *webhookNotifier, now time.Time) {
+	if collector == nil {
+		proxy.Stats.CollectorZeroYield.Store(0)
+		return
+	}
+	cycles := cfg.Collector.SiteZeroYieldCycles
+	if cycles < 1 {
+		cycles = 3
+	}
+	n, sample := collector.Stats().ZeroYield(cycles, 5)
+	proxy.Stats.CollectorZeroYield.Store(int64(n))
+	if n == 0 || now.Sub(s.lastZeroYieldLog) < 10*time.Minute {
+		return
+	}
+	more := ""
+	if n > len(sample) {
+		more = " (+more)"
+	}
+	alertf(notifier, "zero_yield", "warning", "collector: %d sources with %d+ cycles and zero candidates (due now): %s%s",
+		n, cycles, strings.Join(sample, " "), more)
+	s.lastZeroYieldLog = now
+}
+
+// observeDialFailures watches for a pool dying faster than revalidation
+// replaces it: most dials fail while requests keep coming. Two bad minutes in
+// a row shout and kick an emergency collector cycle, same as the empty-queue
+// watchdog. The request floor keeps a quiet proxy from alerting on a handful
+// of failed dials.
+func (s *statsState) observeDialFailures(req, fail float64, notifier *webhookNotifier, wakeCollector chan<- struct{}) {
+	if req >= alertMinReqPerSec && fail/req > alertFailRatio {
+		s.badMinutes++
+	} else {
+		s.badMinutes = 0
+	}
+	if s.badMinutes < 2 {
+		return
+	}
+	alertf(notifier, "dial_failures", "critical", "queue: CRITICAL dial failures %.0f%% of requests for 2+ minutes - pool is dying; waking collector",
+		100*fail/req)
+	select {
+	case wakeCollector <- struct{}{}:
+		proxy.Stats.CollectorWakes.Add(1)
+	default:
+	}
+	s.badMinutes = 0 // re-arm: shout at most every 2 minutes
+}
+
+// observeRevalDoubt watches for revalidation doubt with no drops: checks are
+// failing enough to mark entries suspect, but none are being removed, so the
+// proven tier quietly starves while every visible drop counter stays flat.
+// Two consecutive minutes with doubt rising and zero drops is the signal; the
+// webhook cooldown bounds repeats.
+func (s *statsState) observeRevalDoubt(cur map[string]int64, notifier *webhookNotifier) {
+	doubt := cur["reval_doubt_total"]
+	dropped := cur["reval_dropped_total"]
+	if doubt-s.prev["reval_doubt_total"] >= revalDoubtMinPerMin && dropped == s.prev["reval_dropped_total"] {
+		s.doubtMinutes++
+	} else {
+		s.doubtMinutes = 0
+	}
+	if s.doubtMinutes < 2 {
+		return
+	}
+	alertf(notifier, "reval_doubt", "warning",
+		"revalidate: %d checks failed without a drop over 2+ minutes (reval_doubt_total=%d, reval_dropped_total=%d) - proven tier may be starving",
+		doubt-s.prev["reval_doubt_total"], doubt, dropped)
+	s.doubtMinutes = 0
+}
+
+// observeProbe runs the probe-outage guard over the per-minute deltas.
+func (s *statsState) observeProbe(cur map[string]int64, collector *proxy.Collector, notifier *webhookNotifier) {
+	checksDelta := cur["checks_total"] - s.prev["checks_total"]
+	passDelta := cur["checks_passed_total"] - s.prev["checks_passed_total"]
+	switch verdict, silent, silentChecks := s.probe.observe(checksDelta, passDelta); verdict {
+	case probeOutage:
+		proxy.Stats.ProbeOutages.Add(1)
+		if collector != nil {
+			collector.Stats().SetProbeOutage(true)
+		}
+		alertf(notifier, "probe_outage", "critical",
+			"checker: CRITICAL no check passed in %d+ minutes (%d checks started) - the probe path (DNS, egress, check_url) is more likely broken than every candidate",
+			silent, silentChecks)
+	case probeRecovered:
+		if collector != nil {
+			collector.Stats().SetProbeOutage(false)
+		}
+		alertf(notifier, "probe_recovered", "info",
+			"checker: first pass after %d minutes of silence (%d checks) - probe path is answering again",
+			silent, silentChecks)
+	}
+}
+
+// observeEmpty watches for a completely empty queue: after two consecutive
+// empty minutes it emits a critical marker and kicks an emergency collector
+// cycle, then re-arms.
+func (s *statsState) observeEmpty(live int, notifier *webhookNotifier, wakeCollector chan<- struct{}) {
+	if live != 0 {
+		s.empty = false
+		return
+	}
+	if !s.empty {
+		s.empty = true
+		return
+	}
+	alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
+	select {
+	case wakeCollector <- struct{}{}:
+		proxy.Stats.CollectorWakes.Add(1)
+	default:
+	}
+	s.empty = false // re-arm: alert at most every two minutes
+}
+
+// statsLoop logs the live counts and the per-second rates once a minute and
+// runs the queue watchdogs (empty queue, shrinking queue, zero-yield sources,
+// dial failures, revalidation doubt, probe outage, certificate expiry).
+//
+// The rates matter: "live proxies = 41234" cannot tell an operator whether
+// the pool is improving. A pool whose dial-failure rate is climbing while its
+// served rate is flat is dying, and that is visible only in the rates.
 func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, collector *proxy.Collector, candidates chan<- proxy.Candidate, wakeCollector chan<- struct{}) {
 	defer proxy.RecoverPanic("stats loop")
 	notifier := newWebhookNotifier(cfg)
 	certNotAfter, certKnown := certExpiryFromConfig(cfg)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
-	empty := false
-	badMinutes := 0
-	doubtMinutes := 0
-	prev := proxy.Stats.Snapshot()
-	lastZeroYieldLog := time.Time{}
-	trend := newQueueTrend(queueTrendMinutes)
-	lastShrinkLog := time.Time{}
-	probe := probeGuard{}
-	certWatch := certGuard{}
+	s := newStatsState()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			live := bucket.Len()
+			now := time.Now()
 			cur := proxy.Stats.Snapshot()
-			req := perSec(cur["requests_total"], prev["requests_total"])
-			fail := perSec(cur["dial_failures_total"], prev["dial_failures_total"])
-			log.Printf("queue: live=%d hot=%d proven=%d pool=%d cands=%d/%d | serve req/s=%.2f dialfail/s=%.2f evict/s=%.2f ok/s=%.2f block/s=%.2f | checks/s=%.2f pass/s=%.2f fresh/s=%.2f reprobe/s=%.2f | goroutines=%d",
-				live, bucket.HotLen(), bucket.ProvenCount(), pool.Len(),
-				len(candidates), cap(candidates),
-				req,
-				fail,
-				perSec(cur["evictions_total"], prev["evictions_total"]),
-				perSec(cur["served_ok_total"], prev["served_ok_total"]),
-				perSec(cur["block_pages_total"], prev["block_pages_total"]),
-				perSec(cur["checks_total"], prev["checks_total"]),
-				perSec(cur["checks_passed_total"], prev["checks_passed_total"]),
-				perSec(cur["fresh_checks_total"], prev["fresh_checks_total"]),
-				perSec(cur["reprobe_checks_total"], prev["reprobe_checks_total"]),
-				runtime.NumGoroutine(),
-			)
-			sample := queueSample{
-				live:         live,
-				checksPassed: cur["checks_passed_total"],
-				revalDropped: cur["reval_dropped_total"],
-			}
-			trend.add(sample)
-			if before, ok := trend.hourAgo(); ok && queueShrinking(before, sample) && time.Since(lastShrinkLog) >= time.Hour {
-				// One line an hour, with the intake numbers that explain the
-				// loss: checks_passed climbing while live falls means the queue
-				// is leaking entries between validation and admission;
-				// reval_dropped climbing means revalidation is simply eating
-				// faster than the collector feeds it.
-				alertf(notifier, "queue_shrink", "warning", "queue: shrunk %.0f%% in the last hour (live %d -> %d; checks_passed +%d, reval_dropped +%d, hot=%d, proven=%d) - intake is not keeping up",
-					float64(before.live-sample.live)*100/float64(before.live),
-					before.live, sample.live,
-					sample.checksPassed-before.checksPassed,
-					sample.revalDropped-before.revalDropped,
-					bucket.HotLen(), bucket.ProvenCount())
-				proxy.Stats.QueueShrinkWarnings.Add(1)
-				lastShrinkLog = time.Now()
-			}
-			checksDelta := cur["checks_total"] - prev["checks_total"]
-			passDelta := cur["checks_passed_total"] - prev["checks_passed_total"]
-			// Zero-yield visibility: a source fetched N times with nothing to
-			// show is burning a fetch slot and a worker, but scoring only
-			// deprioritises it — nothing said so out loud. Count it every
-			// minute (the gauge is cheap) and log the sample at most every
-			// ten minutes so a list of dead sources cannot flood the log.
-			if collector != nil {
-				cycles := cfg.Collector.SiteZeroYieldCycles
-				if cycles < 1 {
-					cycles = 3
-				}
-				n, sample := collector.Stats().ZeroYield(cycles, 5)
-				proxy.Stats.CollectorZeroYield.Store(int64(n))
-				if n > 0 && time.Since(lastZeroYieldLog) >= 10*time.Minute {
-					more := ""
-					if n > len(sample) {
-						more = " (+more)"
-					}
-					alertf(notifier, "zero_yield", "warning", "collector: %d sources with %d+ cycles and zero candidates (due now): %s%s",
-						n, cycles, strings.Join(sample, " "), more)
-					lastZeroYieldLog = time.Now()
-				}
-			} else {
-				proxy.Stats.CollectorZeroYield.Store(0)
-			}
-			// The pool is dying faster than revalidation replaces it: most
-			// dials fail while requests keep coming. Two bad minutes in a row
-			// shout and kick an emergency collector cycle, same as the empty
-			// watchdog below. The request floor keeps a quiet proxy from
-			// alerting on a handful of failed dials.
-			if req >= alertMinReqPerSec && fail/req > alertFailRatio {
-				badMinutes++
-			} else {
-				badMinutes = 0
-			}
-			if badMinutes >= 2 {
-				alertf(notifier, "dial_failures", "critical", "queue: CRITICAL dial failures %.0f%% of requests for 2+ minutes - pool is dying; waking collector",
-					100*fail/req)
-				select {
-				case wakeCollector <- struct{}{}:
-					proxy.Stats.CollectorWakes.Add(1)
-				default:
-				}
-				badMinutes = 0 // re-arm: shout at most every 2 minutes
-			}
-			// Revalidation doubt with no drops: checks are failing enough to
-			// mark entries suspect, but none are being removed, so the proven
-			// tier quietly starves while every visible drop counter stays flat
-			// (problems.md §29). Two consecutive minutes with doubt rising and
-			// zero drops is the signal; the webhook cooldown bounds repeats.
-			doubt := cur["reval_doubt_total"]
-			dropped := cur["reval_dropped_total"]
-			if doubt-prev["reval_doubt_total"] >= revalDoubtMinPerMin && dropped == prev["reval_dropped_total"] {
-				doubtMinutes++
-			} else {
-				doubtMinutes = 0
-			}
-			if doubtMinutes >= 2 {
-				alertf(notifier, "reval_doubt", "warning",
-					"revalidate: %d checks failed without a drop over 2+ minutes (reval_doubt_total=%d, reval_dropped_total=%d) - proven tier may be starving",
-					doubt-prev["reval_doubt_total"], doubt, dropped)
-				doubtMinutes = 0
-			}
-			switch verdict, silent, silentChecks := probe.observe(checksDelta, passDelta); verdict {
-			case probeOutage:
-				proxy.Stats.ProbeOutages.Add(1)
-				if collector != nil {
-					collector.Stats().SetProbeOutage(true)
-				}
-				alertf(notifier, "probe_outage", "critical",
-					"checker: CRITICAL no check passed in %d+ minutes (%d checks started) - the probe path (DNS, egress, check_url) is more likely broken than every candidate",
-					silent, silentChecks)
-			case probeRecovered:
-				if collector != nil {
-					collector.Stats().SetProbeOutage(false)
-				}
-				alertf(notifier, "probe_recovered", "info",
-					"checker: first pass after %d minutes of silence (%d checks) - probe path is answering again",
-					silent, silentChecks)
-			}
-			// Certificate expiry: the startup warning fires once and /health
-			// shows days_left, but a long-running box has nobody polling
-			// /health. Warn once on entering the cert_warn_days window and
-			// once more when the certificate actually expires. Runs before the
-			// empty-queue continue below so a dead queue cannot mask it.
-			certAlert(&certWatch, notifier, time.Now(), certNotAfter, certKnown)
+			live, req, fail := s.logTick(bucket, pool, candidates, cur)
+			s.observeShrink(live, cur, bucket, notifier, now)
+			s.observeZeroYield(cfg, collector, notifier, now)
+			s.observeDialFailures(req, fail, notifier, wakeCollector)
+			s.observeRevalDoubt(cur, notifier)
+			s.observeProbe(cur, collector, notifier)
+			certAlert(&s.certWatch, notifier, now, certNotAfter, certKnown)
 			// All deltas are consumed above: advance the baseline here, after
 			// every watchdog that compares cur against prev.
-			prev = cur
-			if live == 0 {
-				if empty {
-					alertf(notifier, "empty_queue", "critical", "queue: CRITICAL empty for 2+ minutes - proxy is unusable; waking collector")
-					select {
-					case wakeCollector <- struct{}{}:
-						proxy.Stats.CollectorWakes.Add(1)
-					default:
-					}
-					empty = false // re-arm: alert at most every two minutes
-				} else {
-					empty = true
-				}
-				continue
-			}
-			empty = false
+			s.prev = cur
+			s.observeEmpty(live, notifier, wakeCollector)
 		}
 	}
 }

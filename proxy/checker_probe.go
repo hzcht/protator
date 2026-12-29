@@ -25,9 +25,10 @@ import (
 // this proxy do", never "is it good".
 
 // ipThrough races the self-IP services via p and returns the seen IP and the
-// URL that produced it (used by the stability re-probe). A transparent verdict
-// requires unanimity: any single non-self IP wins, because services disagree
-// on X-Forwarded-For handling.
+// URL that produced it (used by the stability re-probe). The first non-self
+// answer wins, because services disagree on X-Forwarded-For handling; the
+// transparent verdict is reported only when every service that answered
+// returned our own IP and none returned a different one.
 func (c *Checker) ipThrough(client *http.Client, p *Proxy) (net.IP, bool, string, error) {
 	urls := c.config().Checker.SelfIPURLs
 	if c.selfIPHealth != nil {

@@ -225,17 +225,14 @@ func (c *Checker) resolveSelfIP() (net.IP, error) {
 	return nil, lastErr
 }
 
-// Check validates a candidate and returns the working Proxy.
 // proxyForCandidate materializes the Proxy for one validation attempt with
 // the schema already resolved (the candidate's explicit schema, or one
 // element of the probe order). Both branches of Check must go through it:
 // the credentials are part of the identity, so they are stamped before
 // keyCache freezes the key — a late stamp would put one password's transport
 // into another's cache slot and let dedup collapse entries that differ only
-// by credential. The probe branch used to build the Proxy without the
-// credential at all, silently validating bare `user:pass@host:port`
-// candidates anonymously. socks4 has no protocol auth, so a credential is
-// dropped here, at the single construction site, not per call site.
+// by credential. socks4 has no protocol auth, so a credential is dropped
+// here, at the single construction site, not per call site.
 func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	// meta is allocated here, before publication: SetGeoIP/SetVLESS run
 	// after the proxy is queued (revalidation) while admin live rows read

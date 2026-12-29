@@ -11,17 +11,8 @@ import (
 // is a pointer, allocated only when a proxy actually carries that data).
 //
 // The query builders live here too because they render exactly these fields
-// back into a URL; AppendURL/URL/Key in model.go call them.
+// back into a URL; AppendURL/URL/Key in model_url.go call them.
 
-// ProxyMeta holds cold fields (admin/debug only) — not accessed on the hot
-// serving path. Keeping these separate reduces Proxy size from ~200B to ~120B,
-// reducing GC pressure.
-//
-// Every field is an atomic pointer because Proxy cannot carry a mutex: it is
-// written by a checker goroutine (SetGeoIP / SetVLESS) and read by the admin
-// page, the dialer and revalidation from any other. Plain fields there are a
-// data race that -race would flag immediately and that can also hand a reader
-// a torn UTF-8 string.
 type vlessMeta struct {
 	UUID, Flow, SNI, Pbk, Sid, Spider, FP string
 	NoTLS                                 bool

@@ -409,9 +409,9 @@ func isWordByte(c byte) bool {
 		(c >= 'A' && c <= 'Z')
 }
 
-// reBareV4ProbeSrc substitutes the canonical quad for the bare pass's own
-// octet-class quad: the canonical quad is longer (15 vs 13 bytes), so the
-// plan's window stays a sound bound. The tail (":port\b") is the real one.
+// reBareV4ProbeSrc substitutes the canonical quad (octets 0-255, up to 15
+// bytes) for the bare pass's octet-class quad (0-999, also up to 15 bytes),
+// so the plan's window stays a sound bound. The tail (":port\b") is the real one.
 // The equivalence test runs reBareV4 itself through findAtQuadTokens with
 // this hint over every fixture body, so a constant drifting from the real
 // tail fails a test instead of losing a match.
