@@ -424,7 +424,7 @@ func (b *Bucket) IsDirty() bool {
 }
 
 // MarkClean clears the dirty flag after a successful save. Callers that
-// snapshot-then-write clear it *before* the snapshot (see main/loops.go
+// snapshot-then-write clear it *before* the snapshot (see internal/app/loops.go
 // saveQueue): mutations that land during a slow write then re-dirty the flag
 // instead of being silently skipped until the next mutation.
 func (b *Bucket) MarkClean() {

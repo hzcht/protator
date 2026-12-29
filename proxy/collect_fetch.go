@@ -297,18 +297,26 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
 		}
 	}
+	return c.processResponse(site, resp, "", false)
+}
+
+// processResponse classifies a healthy response body, updates validators and
+// fingerprints, and extracts candidates. prefix labels notes ("", or
+// "via <addr>: " for via-proxy fetches); viaProxy marks transport failures on
+// the read as proxy faults and suppresses the direct-path JS hint.
+func (c *Collector) processResponse(site string, resp *http.Response, prefix string, viaProxy bool) fetchResult {
 	ct := resp.Header.Get("Content-Type")
 	if skipContentType(ct) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fetchResult{note: "content-type " + ct, kind: failKindOther}
+		return fetchResult{note: prefix + "content-type " + ct, kind: failKindOther}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return fetchResult{note: "read: " + shortErr(err), kind: failKindNetwork}
+		return fetchResult{note: prefix + "read: " + shortErr(err), kind: failKindNetwork, proxyFault: viaProxy}
 	}
 	lower := lowerBody(body)
 	if isHTMLResponse(ct, body) && isCaptchaLower(lower) {
-		return fetchResult{note: fmt.Sprintf("captcha (%d bytes)", len(body)), kind: failKindCaptcha}
+		return fetchResult{note: fmt.Sprintf("%scaptcha (%d bytes)", prefix, len(body)), kind: failKindCaptcha}
 	}
 
 	// Update cached validators on successful fetch (200)
@@ -322,7 +330,7 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	bodyHash := bodyHashBytes(body)
 	if candHash, candCount, ok := c.unchangedBody(site, bodyHash); ok {
 		return fetchResult{
-			note:     fmt.Sprintf("200 %d bytes %d cands (unchanged)", len(body), candCount),
+			note:     fmt.Sprintf("%s200 %d bytes %d cands (unchanged)", prefix, len(body), candCount),
 			bodyHash: bodyHash, candHash: candHash, candCount: candCount,
 			unchanged: true,
 		}
@@ -331,8 +339,8 @@ func (c *Collector) extractHTTP(ctx context.Context, site string) fetchResult {
 	candHash := candidateSetHash(cands)
 	candCount := len(cands)
 
-	note := fmt.Sprintf("200 %d bytes %d cands", len(body), candCount)
-	if candCount == 0 {
+	note := fmt.Sprintf("%s200 %d bytes %d cands", prefix, len(body), candCount)
+	if candCount == 0 && !viaProxy {
 		if h := jsHint(lower, len(body)); h != "" {
 			note += " " + h
 		}
@@ -438,50 +446,7 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 			retryAfter: c.retryAfterHint(resp.Header.Get("Retry-After")),
 		}
 	}
-	ct := resp.Header.Get("Content-Type")
-	if skipContentType(ct) {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return fetchResult{note: "content-type " + ct, kind: failKindOther}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return fetchResult{note: "read: " + shortErr(err), proxyFault: true, kind: failKindNetwork}
-	}
-	if isHTMLResponse(ct, body) && isCaptchaLower(lowerBody(body)) {
-		return fetchResult{note: fmt.Sprintf("via %s: captcha", p.Addr()), kind: failKindCaptcha}
-	}
-
-	// Update cached validators on successful fetch (200)
-	newETag := resp.Header.Get("ETag")
-	newLastMod := resp.Header.Get("Last-Modified")
-	if newETag != "" || newLastMod != "" {
-		c.stats.UpdateValidators(site, newETag, newLastMod)
-	}
-
-	// Same body as last time: skip extraction and candidate cloning entirely.
-	bodyHash := bodyHashBytes(body)
-	if candHash, candCount, ok := c.unchangedBody(site, bodyHash); ok {
-		return fetchResult{
-			note:     fmt.Sprintf("via %s: 200 %d bytes %d cands (unchanged)", p.Addr(), len(body), candCount),
-			bodyHash: bodyHash, candHash: candHash, candCount: candCount,
-			unchanged: true,
-		}
-	}
-	cands := c.ext.Extract(body)
-	candHash := candidateSetHash(cands)
-	candCount := len(cands)
-
-	note := fmt.Sprintf("via %s: 200 %d bytes %d cands", p.Addr(), len(body), candCount)
-	if c.unchangedContent(site, bodyHash, candHash, candCount) {
-		return fetchResult{
-			cands: cands, note: note + " (unchanged)", bodyHash: bodyHash,
-			candHash: candHash, candCount: candCount, unchanged: true,
-		}
-	}
-	return fetchResult{
-		cands: cands, note: note, bodyHash: bodyHash,
-		candHash: candHash, candCount: candCount,
-	}
+	return c.processResponse(site, resp, "via "+p.Addr()+": ", true)
 }
 
 // getTransport returns a cached http.Transport for the given proxy.

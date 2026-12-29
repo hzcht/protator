@@ -637,6 +637,8 @@ func hasASCIICredentialLetter(s string) bool {
 	return false
 }
 
+// portBefore returns the last valid port number in the text preceding a match
+// group (used by single-group patterns like "port-8080 ... 1.2.3.4").
 func portBefore(s string) (int, bool) {
 	end := len(s)
 	for end > 0 {

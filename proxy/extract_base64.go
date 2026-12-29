@@ -88,6 +88,3 @@ func looksLikeProxyText(b []byte) bool {
 	}
 	return newlines >= 2 && digits >= 8 || colons >= 16 && digits >= 16
 }
-
-// portBefore returns the last valid port number in the text preceding a match
-// group (used by single-group patterns like "port-8080 ... 1.2.3.4").

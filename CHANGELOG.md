@@ -25,6 +25,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Shutdown joins background cycles.** The collector, seed revalidation, save/stats/reprobe/revalidate/smoke loops, admin and export goroutines are tracked by a WaitGroup and awaited after the drain and worker stop, before the final queue save, pool close and protocol-client shutdown.
 - **Timeout classification.** `isTimeoutErr` uses `errors.As`, so wrapped timeout errors are recognized; documentation corrected for front sharing, `Waste` body, `chain_proxy` redaction and TLS ALPN.
 - **Admin listener shutdown.** `mixedListener.Close` aborts connections parked in the first-byte sniff, so a silent client cannot delay admin server shutdown by the 5s sniff window.
+- **Collector response handling.** Direct and via-proxy fetches share one response-processing helper (validators, fingerprint, extraction, unchanged-content checks); stale comments and the `tests_file` default note were corrected.
 
 ### Changed
 

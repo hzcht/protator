@@ -375,7 +375,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 | `workers` | 600 | Parallel validation workers |
 | `channel_size` | 10,000 | Candidate channel buffer |
 | `self_ip_urls` | 2 HTTP + 1 HTTPS | Exit-IP probes: two HTTP services (`checkip.amazonaws.com`, `icanhazip.com`) race for the anonymity verdict; the HTTPS service proves CONNECT tunnelling. A URL failing 3 races in a row is cooled down for 2 minutes |
-| `tests_file` | `config/checkers.toml` | Content test templates |
+| `tests_file` | `""` (shipped config: `config/checkers.toml`) | Content test templates; empty disables content tests |
 | `tcp_timeout` | 8s | TCP pre-dial timeout (one per candidate; skipped for hy2/tuic) |
 | `connect_timeout` | 30s | Proxy/TLS connect timeout |
 | `tls_handshake_timeout` | 30s | TLS handshake timeout for checker probe transports |
