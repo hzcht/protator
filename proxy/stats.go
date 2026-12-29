@@ -501,6 +501,21 @@ func (r *Registry) Reset() {
 	r.RecoverPanics.Store(0)
 }
 
+// evictProxy removes p from the bucket and counts the eviction only when the
+// entry was actually present: concurrent failures on the same proxy must not
+// overcount. dial selects the dial/serve breakdown counter.
+func evictProxy(bucket *Bucket, p *Proxy, dial bool) {
+	if bucket == nil || !bucket.Remove(p) {
+		return
+	}
+	Stats.Evictions.Add(1)
+	if dial {
+		Stats.EvictDial.Add(1)
+	} else {
+		Stats.EvictServe.Add(1)
+	}
+}
+
 // Snapshot copies every counter into a plain map, keyed by the metric name the
 // admin API and the log line use. Counters are cumulative; rates are derived
 // by the caller from two snapshots.

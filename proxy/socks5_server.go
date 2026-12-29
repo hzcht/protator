@@ -98,6 +98,18 @@ func (s *Socks5Server) Serve(ctx context.Context) error {
 		s.ln = nil
 		s.mu.Unlock()
 	}()
+	// Close the listener when ctx is cancelled so a blocking Accept returns
+	// promptly even when the caller does not call Close itself.
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		defer RecoverPanic("socks5: ctx watcher")
+		select {
+		case <-ctx.Done():
+			_ = s.Close()
+		case <-stopWatch:
+		}
+	}()
 	log.Printf("socks5: listening on %s", s.listenAddr)
 
 	var wg sync.WaitGroup
@@ -317,9 +329,7 @@ func (s *Socks5Server) settle(p *Proxy, toUp, toDown int64) {
 	case toUp > 0:
 		Stats.ServeFailures.Add(1)
 		if fails := p.MarkServeFail(); fails >= int64(s.dialer.serveMaxFails) {
-			s.dialer.bucket.Remove(p)
-			Stats.Evictions.Add(1)
-			Stats.EvictServe.Add(1)
+			evictProxy(s.dialer.bucket, p, false)
 		}
 	}
 }
@@ -455,6 +465,10 @@ func pipe(dst, src net.Conn, idle time.Duration) int64 {
 			// not cover the write half.
 			_ = dst.SetWriteDeadline(time.Now().Add(idle))
 			if _, werr := dst.Write(buf[:n]); werr != nil {
+				// Hard failure: close both sides so the other leg unblocks
+				// instead of waiting out the idle timeout.
+				_ = dst.Close()
+				_ = src.Close()
 				return total
 			}
 		}
@@ -469,6 +483,12 @@ func pipe(dst, src net.Conn, idle time.Duration) int64 {
 				if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 					_ = cw.CloseWrite()
 				}
+			} else {
+				// Reset/deadline on one leg ends the whole session: closing
+				// both sides wakes the peer leg immediately instead of
+				// letting it wait out the idle timeout.
+				_ = dst.Close()
+				_ = src.Close()
 			}
 			return total
 		}

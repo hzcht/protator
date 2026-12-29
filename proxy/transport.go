@@ -191,9 +191,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 						if ok {
 							Stats.ServeFailures.Add(1)
 							if fails := p.MarkServeFail(); fails >= int64(t.fwd.serveMaxFails) {
-								t.fwd.bucket.Remove(p)
-								Stats.Evictions.Add(1)
-								Stats.EvictServe.Add(1)
+								evictProxy(t.fwd.bucket, p, false)
 							}
 							dropPin()
 						}
@@ -241,9 +239,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 					st.mark(p)
 					dropPin()
 					if fails := p.MarkServeFail(); fails >= int64(t.fwd.serveMaxFails) {
-						t.fwd.bucket.Remove(p)
-						Stats.Evictions.Add(1)
-						Stats.EvictServe.Add(1)
+						evictProxy(t.fwd.bucket, p, false)
 					}
 				}
 				if attempt < t.retries && ctx.Err() == nil {
@@ -277,9 +273,7 @@ func (t *ProxyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				// from a dead dial: response-level health.
 				Stats.ServeFailures.Add(1)
 				if fails := p.MarkServeFail(); fails >= int64(t.fwd.serveMaxFails) {
-					t.fwd.bucket.Remove(p)
-					Stats.Evictions.Add(1)
-					Stats.EvictServe.Add(1)
+					evictProxy(t.fwd.bucket, p, false)
 				}
 				dropPin()
 			}

@@ -75,13 +75,7 @@ func (d *ForwardDialer) ServeConnect(ctx context.Context, client net.Conn, netwo
 		// this counter documents; without it the probe supervision fired with
 		// evictions but no failures in the metrics.
 		if fails := p.MarkServeFail(); fails >= int64(d.serveMaxFails) {
-			d.bucket.Remove(p)
-			Stats.Evictions.Add(1)
-			if dialFailed {
-				Stats.EvictDial.Add(1)
-			} else {
-				Stats.EvictServe.Add(1)
-			}
+			evictProxy(d.bucket, p, dialFailed)
 		}
 		if pinKey != "" {
 			d.pins.Del(pinKey) // remap the rest of the session to a fresh pick
@@ -391,9 +385,7 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 		// small request — and must not be mistaken for a device hang-up.
 		Stats.ServeFailures.Add(1)
 		if fails := p.MarkServeFail(); fails >= int64(d.serveMaxFails) {
-			d.bucket.Remove(p)
-			Stats.Evictions.Add(1)
-			Stats.EvictServe.Add(1)
+			evictProxy(d.bucket, p, false)
 		}
 	case vol > 0:
 		Stats.ServedOK.Add(1)

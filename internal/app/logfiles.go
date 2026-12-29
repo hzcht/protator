@@ -54,7 +54,10 @@ func (t *logTail) add(line string) {
 func (t *logTail) last(n int) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if n <= 0 || n > len(t.lines) {
+	if n <= 0 {
+		return []string{}
+	}
+	if n > len(t.lines) {
 		n = len(t.lines)
 	}
 	out := make([]string, n)
@@ -293,7 +296,7 @@ func (r *rotatingFile) Write(p []byte) (int, error) {
 	defer r.mu.Unlock()
 	if r.f == nil {
 		if err := r.open(); err != nil {
-			return len(p), nil // stderr mirror carries this line
+			return 0, err // caller counts the lost line; stderr mirror carries it
 		}
 	}
 	if r.maxBytes > 0 && r.size+int64(len(p)) > r.maxBytes {

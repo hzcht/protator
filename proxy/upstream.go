@@ -219,9 +219,7 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 			lastErr = err
 			countDialFailure(err)
 			if fails := p.MarkServeFail(); fails >= int64(d.serveMaxFails) {
-				d.bucket.Remove(p)
-				Stats.Evictions.Add(1)
-				Stats.EvictDial.Add(1)
+				evictProxy(d.bucket, p, true)
 			}
 			if pinKey != "" {
 				d.pins.Del(pinKey) // remap next request to a fresh pick

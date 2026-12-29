@@ -25,6 +25,9 @@ func validateVLESSParams(uuid, flow, pbk, sid, fp, security string, noTLS bool) 
 	if security == "none" && pbk != "" {
 		return errors.New("VLESS security=none conflicts with REALITY pbk")
 	}
+	if security == "tls" && pbk != "" {
+		return errors.New("VLESS security=tls conflicts with REALITY pbk")
+	}
 	if pbk != "" {
 		if _, err := decodeREALITYPublicKey(pbk); err != nil {
 			return err

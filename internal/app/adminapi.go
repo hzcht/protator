@@ -177,9 +177,11 @@ func (a *admin) startStatsRecorder(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			default:
-				a.recordStatsSample()
-				arm()
 			}
+			// Re-arm in a defer so a panic while sampling does not stop the
+			// history recorder for the rest of the process lifetime.
+			defer arm()
+			a.recordStatsSample()
 		})
 	}
 	arm()

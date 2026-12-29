@@ -31,6 +31,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 - **Stats loop watchdogs.** `statsLoop` is split into a `statsState` with per-watchdog methods (queue shrink, zero-yield sources, dial failures, revalidation doubt, probe outage, empty queue) over the same minute baseline; `evalAtob` accepts base64url; self-signed certificate serial errors are returned; stale doc comments were corrected.
 - **Admin sites editor.** `handleSites` is split into GET/POST/DELETE handlers sharing one JSON body decoder and target list; DELETE now combines `url` and `urls[]` the same way POST does. Backup write failures for `sites.txt` are logged instead of ignored.
 - **Fetch telemetry and service wiring.** `recordFetchKind` takes a named `fetchOutcome` struct instead of eleven positional arguments; `runService` is split into logging setup, orphan sweep, drain/stop and start phases.
+- **Serving and admin hardening.** Evictions go through one helper counting only an actual `Bucket.Remove`; a SOCKS5 relay error closes both legs so the peer unblocks; the SOCKS5 listener closes on context cancellation; `security=tls` with a REALITY `pbk` is rejected; `logTail.last(0)` returns an empty list and failed log-file opens are reported to the write-failure counter; the admin rate-limit map has a hard cap and the stats recorder re-arms after a panic.
 
 ### Changed
 

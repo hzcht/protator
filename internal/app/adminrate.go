@@ -53,6 +53,16 @@ func (l *ipRateLimiter) allow(key string) bool {
 				delete(l.entries, k)
 			}
 		}
+		// Hard cap: if rotating peers still fill the map, evict one entry so
+		// memory stays bounded.
+		if len(l.entries) >= 4096 {
+			if _, exists := l.entries[key]; !exists {
+				for k := range l.entries {
+					delete(l.entries, k)
+					break
+				}
+			}
+		}
 	}
 	e := l.entries[key]
 	if e == nil || now.Sub(e.start) >= adminRateWindow {
