@@ -625,6 +625,8 @@ func jsAtom(s string) (int, bool) {
 }
 
 func atoiOr(s string) int {
+	// NOERR: a non-integer expression yields 0; applyJSMethods treats 0 as a
+	// no-op end/start index where reached.
 	n, _ := jsAtom(s)
 	return n
 }

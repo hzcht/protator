@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -44,6 +45,10 @@ type ForwardDialer struct {
 	// chain is the optional fixed upstream proxy (server.chain_proxy) that all
 	// serving-path connections to pool proxies tunnel through. nil = direct.
 	chain *ChainDialer
+
+	// loopMu serializes loop-set mutations (change callbacks and the startup
+	// seed) so a removal racing the initial snapshot cannot be resurrected.
+	loopMu sync.Mutex
 }
 
 // networkSet tracks which host:port addresses are currently served by a proxy
@@ -141,6 +146,8 @@ func NewForwardDialer(bucket *Bucket, cfg *Config) *ForwardDialer {
 	if cfg.Server.ChainProxy != "" {
 		if c, err := NewChainDialer(cfg.Server.ChainProxy); err == nil {
 			d.chain = c
+		} else {
+			log.Printf("upstream: invalid chain_proxy (%v); dialing directly", err)
 		}
 	}
 	// Subscribe rather than assign: the admin page subscribes too, and a
@@ -149,15 +156,21 @@ func NewForwardDialer(bucket *Bucket, cfg *Config) *ForwardDialer {
 	// being notified in production).
 	bucket.Subscribe(d.onChange)
 	for _, p := range bucket.Snapshot() {
-		// Keyed add: a proxy that also arrived via a change event in the
-		// window between Subscribe and this snapshot is a no-op here, not a
-		// second count.
-		d.loop.add(p.Key(), p.Addr())
+		// Under loopMu with a membership re-check: a proxy removed after
+		// Subscribe but before this loop must not be resurrected in the loop
+		// set. Keyed add keeps the snapshot/event double-add a no-op.
+		d.loopMu.Lock()
+		if bucket.Get(p.Key()) != nil {
+			d.loop.add(p.Key(), p.Addr())
+		}
+		d.loopMu.Unlock()
 	}
 	return d
 }
 
 func (d *ForwardDialer) onChange(p *Proxy, added bool) {
+	d.loopMu.Lock()
+	defer d.loopMu.Unlock()
 	if added {
 		d.loop.add(p.Key(), p.Addr())
 	} else {
@@ -184,6 +197,9 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 		return nil, ErrDestinationDenied
 	}
 	if d.loop.contains(addr) {
+		if d.chain != nil {
+			return d.chain.dial(ctx, d.dialTimeout, network, addr)
+		}
 		var nd net.Dialer
 		return nd.DialContext(ctx, network, addr)
 	}
@@ -218,6 +234,7 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 		if err != nil {
 			lastErr = err
 			countDialFailure(err)
+			st.mark(p)
 			if fails := p.MarkServeFail(); fails >= int64(d.serveMaxFails) {
 				evictProxy(d.bucket, p, true)
 			}

@@ -298,13 +298,13 @@ func newSSConn(conn net.Conn, spec ssSpec, master []byte, target string) (*ssCon
 	var out []byte
 	if spec.is2022 {
 		// Fixed header: type 0, unix time, length of the variable header.
-		padding := make([]byte, 1+int(randomByte())%900)
+		padding := make([]byte, 1+int(randomByte())) // 1..256 bytes
 		if _, err := io.ReadFull(rand.Reader, padding); err != nil {
 			return nil, err
 		}
 		varHeader := make([]byte, 0, len(addr)+2+len(padding))
 		varHeader = append(varHeader, addr...)
-		varHeader = binary.BigEndian.AppendUint16(varHeader, uint16(len(padding))) // #nosec G115 -- padding is 1..900.
+		varHeader = binary.BigEndian.AppendUint16(varHeader, uint16(len(padding))) // #nosec G115 -- padding is 1..256.
 		varHeader = append(varHeader, padding...)
 
 		fixed := make([]byte, 11)
@@ -314,7 +314,7 @@ func newSSConn(conn net.Conn, spec ssSpec, master []byte, target string) (*ssCon
 			now = 0
 		}
 		binary.BigEndian.PutUint64(fixed[1:9], uint64(now))
-		binary.BigEndian.PutUint16(fixed[9:11], uint16(len(varHeader))) // #nosec G115 -- addr <= 4096, padding <= 900.
+		binary.BigEndian.PutUint16(fixed[9:11], uint16(len(varHeader))) // #nosec G115 -- addr <= 4096, padding <= 256.
 
 		sealedFixed := c.seal(&c.wnonce, fixed)
 		sealedVar := c.seal(&c.wnonce, varHeader)
@@ -429,7 +429,11 @@ func (c *ssConn) Write(p []byte) (int, error) {
 		}
 		var lenBuf [2]byte
 		binary.BigEndian.PutUint16(lenBuf[:], uint16(n))
-		chunk := append(c.seal(&c.wnonce, lenBuf[:]), c.seal(&c.wnonce, p[:n])...)
+		lenPart := c.seal(&c.wnonce, lenBuf[:])
+		payloadPart := c.seal(&c.wnonce, p[:n])
+		chunk := make([]byte, 0, len(lenPart)+len(payloadPart))
+		chunk = append(chunk, lenPart...)
+		chunk = append(chunk, payloadPart...)
 		if err := ssWriteFull(c.Conn, chunk); err != nil {
 			return total, err
 		}
@@ -556,9 +560,8 @@ func equalBytes(a, b []byte) bool {
 	return v == 0
 }
 
-// randomByte returns one random byte; crypto/rand failures are fatal enough
-// that a zero padding byte is acceptable (only SS2022 requires nonzero, and
-// the caller ORs in one).
+// randomByte returns one random byte. SS2022 padding length is 1+byte, so it
+// is always nonzero; a crypto/rand failure just yields the minimal padding.
 func randomByte() byte {
 	var b [1]byte
 	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {

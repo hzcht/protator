@@ -64,9 +64,9 @@ func (b *browserPool) text(ctx context.Context, url string) (string, error) {
 
 	page, err := bctx.NewPage()
 	if err != nil {
+		_ = bctx.Close()
 		return "", err
 	}
-	defer func() { _ = page.Close() }()
 
 	ctx2, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
@@ -101,20 +101,28 @@ func (b *browserPool) text(ctx context.Context, url string) (string, error) {
 		done <- r
 	}()
 
+	closePage := func() {
+		_ = page.Close()
+		_ = bctx.Close()
+	}
 	select {
 	case r := <-done:
+		closePage()
 		return r.content, r.err
 	case <-ctx2.Done():
 		// Playwright's own deadline is b.timeout, which is exactly ctx2's
-		// budget, so the goroutine is already returning. Reap it before
-		// unwinding so page.Close/bctx.Close cannot race it.
+		// budget, so the goroutine is usually already returning. Reap it
+		// before closing page/bctx so Close cannot race the fetch goroutine.
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
 		select {
 		case r := <-done:
+			closePage()
 			return r.content, r.err
-		case <-time.After(5 * time.Second):
-			// Never leave the browser wedged; give up on leaking this page
-			// rather than leaking the fetch itself.
+		case <-timer.C:
+			// The goroutine is wedged inside Playwright: leak this page and
+			// context instead of closing objects it may still be using.
+			return "", ctx2.Err()
 		}
-		return "", ctx2.Err()
 	}
 }

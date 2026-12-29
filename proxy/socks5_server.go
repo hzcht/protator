@@ -252,20 +252,23 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	// established. The reply write gets its own bounded deadline instead.
 	_ = conn.SetDeadline(time.Time{})
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.dialTO)
+	// Bound the whole handshake by the same total the HTTP front enforces:
+	// DialContext retries internally up to serve_retries, so the per-dial
+	// budget alone lets one client wait dial_timeout × retries. The per-dial
+	// timeout is applied by the dialer; nesting a second deadline here would
+	// cap the total at min(dialTO, totalTO) and make a larger total useless.
+	ctx := context.Background()
+	var cancel context.CancelFunc = func() {}
+	if s.totalTO > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.totalTO)
+	} else if s.dialTO > 0 {
+		ctx, cancel = context.WithTimeout(ctx, s.dialTO)
+	}
 	// One client TCP connection = one upstream, same contract as the HTTP
 	// front's ConnKey pin: without it every SOCKS session picked afresh and
 	// the config's stickiness promise did not cover this front.
 	if key := s.pinBy.PinKey(conn.RemoteAddr().String()); key != "" {
 		ctx = WithConnKey(ctx, key)
-	}
-	// Bound the whole handshake by the same total the HTTP front enforces:
-	// DialContext retries internally up to serve_retries, so the per-dial
-	// budget alone lets one client wait dial_timeout × retries.
-	if s.totalTO > 0 {
-		var totalCancel context.CancelFunc
-		ctx, totalCancel = context.WithTimeout(ctx, s.totalTO)
-		defer totalCancel()
 	}
 	up, err := s.dialer.DialContext(ctx, "tcp", target)
 	cancel()

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -29,6 +30,7 @@ import (
 // already burned. Only tried, triedN and the snapshot are per request, and a
 // fresh slice is one allocation instead of a 64-byte array copy.
 type attemptState struct {
+	mu     sync.Mutex
 	tried  []string
 	cur    atomic.Pointer[Proxy]
 	connOK atomic.Bool
@@ -66,7 +68,10 @@ func (s *attemptState) mark(p *Proxy) {
 	if s == nil || p == nil {
 		return
 	}
-	s.tried = append(s.tried, p.Key())
+	k := p.Key()
+	s.mu.Lock()
+	s.tried = append(s.tried, k)
+	s.mu.Unlock()
 }
 
 // snapshot returns the tried set as a lookup map, rebuilt per dial attempt.
@@ -77,7 +82,12 @@ func (s *attemptState) mark(p *Proxy) {
 // writes into it as it burns proxies for the current attempt, and an attempt
 // state must not accumulate those writes across attempts.
 func (s *attemptState) snapshot() map[string]struct{} {
-	if s == nil || len(s.tried) == 0 {
+	if s == nil {
+		return map[string]struct{}{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.tried) == 0 {
 		return map[string]struct{}{}
 	}
 	out := make(map[string]struct{}, len(s.tried))

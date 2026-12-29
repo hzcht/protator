@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -147,41 +148,12 @@ func dialTUIC(p *Proxy, timeout time.Duration, ctx context.Context, network, add
 
 func parseTUICUUIDBytes(value string, out *[16]byte) error {
 	compact := strings.ReplaceAll(value, "-", "")
-	raw, err := hexDecodeTUIC(compact)
+	raw, err := hex.DecodeString(compact)
 	if err != nil || len(raw) != 16 || out == nil {
 		return errors.New("invalid UUID")
 	}
 	copy(out[:], raw)
 	return nil
-}
-
-func hexDecodeTUIC(value string) ([]byte, error) {
-	if len(value)%2 != 0 {
-		return nil, errors.New("odd hex")
-	}
-	out := make([]byte, len(value)/2)
-	for i := range out {
-		hi, okHi := hexNibbleTUIC(value[2*i])
-		lo, okLo := hexNibbleTUIC(value[2*i+1])
-		if !okHi || !okLo {
-			return nil, errors.New("bad hex")
-		}
-		out[i] = hi<<4 | lo
-	}
-	return out, nil
-}
-
-func hexNibbleTUIC(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	default:
-		return 0, false
-	}
 }
 
 func tuicSocksaddr(addr string) (M.Socksaddr, error) {

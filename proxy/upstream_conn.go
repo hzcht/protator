@@ -108,5 +108,3 @@ func (c *proxyConn) CloseWrite() error {
 	}
 	return nil
 }
-
-// Dial implements goproxy's ConnectDial func(network, addr).

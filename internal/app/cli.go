@@ -108,14 +108,12 @@ func cliStatusCmd(do func(string, string) ([]byte, error)) int {
 	}
 	// /ready returns 503 when proven tier is empty: read its body either way.
 	readyCode := "ready"
-	if body, err := do(http.MethodGet, "/ready"); err != nil {
+	if _, err := do(http.MethodGet, "/ready"); err != nil {
 		if strings.Contains(err.Error(), "HTTP 503") {
 			readyCode = "not-ready (503)"
 		} else {
 			readyCode = "unknown (" + err.Error() + ")"
 		}
-	} else if len(body) >= 0 {
-		readyCode = "ready"
 	}
 	fmt.Printf("version:   %v\n", h["version"])
 	if c, ok := h["commit"]; ok {

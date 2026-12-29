@@ -601,7 +601,9 @@ func clashInt(m map[string]any, key string) int {
 	case float64:
 		return int(n)
 	case string:
-		i, _ := strconv.Atoi(strings.TrimSpace(n))
+		i, err := strconv.Atoi(strings.TrimSpace(n))
+		// NOERR: a malformed integer in a profile degrades to 0 (field absent).
+		_ = err
 		return i
 	}
 	return 0
@@ -616,7 +618,9 @@ func clashBool(m map[string]any, key string) bool {
 	case bool:
 		return b
 	case string:
-		parsed, _ := strconv.ParseBool(strings.TrimSpace(b))
+		parsed, err := strconv.ParseBool(strings.TrimSpace(b))
+		// NOERR: an unrecognised boolean spelling is treated as false.
+		_ = err
 		return parsed
 	}
 	return false

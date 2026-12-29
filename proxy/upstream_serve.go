@@ -398,6 +398,3 @@ func (d *ForwardDialer) serveConnectStream(client, conn net.Conn, p *Proxy, star
 	}
 	return false
 }
-
-// isSelfClosedErr reports whether err came from our own conn.Close(), i.e. the
-// tunnel ended because we tore it down — not because the far side gave up.

@@ -195,12 +195,13 @@ func NewBucket(max int) *Bucket {
 // Seed inserts pre-validated proxies (e.g. loaded from disk) without rechecking.
 func (b *Bucket) Seed(proxies []*Proxy) int {
 	b.mu.Lock()
-	var evicted []*Proxy
+	var evicted, inserted []*Proxy
 	added := 0
 	for _, p := range proxies {
 		ok, ev := b.addLocked(p)
 		if ok {
 			added++
+			inserted = append(inserted, p)
 		}
 		if ev != nil {
 			evicted = append(evicted, ev)
@@ -208,6 +209,9 @@ func (b *Bucket) Seed(proxies []*Proxy) int {
 	}
 	b.mu.Unlock()
 	b.poke()
+	for _, p := range inserted {
+		b.notify(p, true)
+	}
 	for _, ev := range evicted {
 		b.notify(ev, false)
 	}
@@ -796,7 +800,6 @@ func (b *Bucket) SnapshotWithHot() (all, hot []*Proxy) {
 	return all, hot
 }
 
-// Liveness scopes for LiveList.
 // poke wakes up goroutines waiting in Random (buffer 1 -> no multi-wake storms).
 func (b *Bucket) poke() {
 	select {
