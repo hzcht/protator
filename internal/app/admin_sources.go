@@ -155,154 +155,186 @@ func (a *admin) handleSourceResetCooldown(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// sitesBody is the request shape shared by POST (add) and DELETE: a single
+// url or a bulk urls[] list (the two may arrive together).
+type sitesBody struct {
+	URL  string   `json:"url"`
+	URLs []string `json:"urls"`
+}
+
+// targets returns the non-blank lines in request order, the single url first.
+func (b sitesBody) targets() []string {
+	out := make([]string, 0, len(b.URLs)+1)
+	if strings.TrimSpace(b.URL) != "" {
+		out = append(out, b.URL)
+	}
+	for _, u := range b.URLs {
+		if strings.TrimSpace(u) != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func decodeSitesBody(w http.ResponseWriter, r *http.Request) (sitesBody, bool) {
+	var body sitesBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return sitesBody{}, false
+	}
+	return body, true
+}
+
 func (a *admin) handleSites(w http.ResponseWriter, r *http.Request) {
-	path := a.config().Collector.SitesFile
 	switch r.Method {
 	case http.MethodGet:
-		list, err := proxy.LoadSiteList(path)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, map[string]interface{}{
-			"path":     path,
-			"comments": countComments(list),
-			"entries":  list.URLs(),
-		})
+		a.handleSitesGet(w)
 	case http.MethodPost:
-		// Single URL or a bulk paste from the multiline box: {url} or
-		// {urls: [...]}. Every line goes through SiteList.Add (validated,
-		// normalized, deduped); the file is rewritten once per request, not
-		// per line, so a 50-line paste is one atomic save with one .bak.
-		var body struct {
-			URL  string   `json:"url"`
-			URLs []string `json:"urls"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "bad json: "+err.Error())
-			return
-		}
-		a.sitesMu.Lock()
-		defer a.sitesMu.Unlock()
-		list, err := proxy.LoadSiteList(path)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if len(body.URLs) == 0 && body.URL == "" {
-			writeError(w, http.StatusBadRequest, "url or urls[] required")
-			return
-		}
-		if len(body.URLs) == 0 {
-			added, err := list.Add(body.URL)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if !added {
-				writeJSON(w, map[string]interface{}{
-					"ok": true, "changed": false, "added": false,
-					"entries": len(list.URLs()), "reason": "already in the list",
-				})
-				return
-			}
-			if err := proxy.SaveSiteList(list); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			writeJSON(w, map[string]interface{}{
-				"ok": true, "changed": true, "added": true,
-				"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
-			})
-			return
-		}
-		raws := body.URLs
-		if body.URL != "" {
-			raws = append([]string{body.URL}, raws...)
-		}
-		var added, dups int
-		invalid := []map[string]string{}
-		for _, raw := range raws {
-			if strings.TrimSpace(raw) == "" {
-				continue // pasted blank lines are not errors
-			}
-			ok, err := list.Add(raw)
-			if err != nil {
-				invalid = append(invalid, map[string]string{"line": raw, "reason": err.Error()})
-				continue
-			}
-			if !ok {
-				dups++
-				continue
-			}
-			added++
-		}
-		if added == 0 && dups == 0 && len(invalid) == 0 {
-			writeError(w, http.StatusBadRequest, "url or urls[] required")
-			return
-		}
-		if added > 0 {
-			if err := proxy.SaveSiteList(list); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-		}
-		writeJSON(w, map[string]interface{}{
-			"ok": true, "changed": added > 0,
-			"added": added, "duplicates": dups, "invalid": invalid,
-			"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
-		})
+		a.handleSitesPost(w, r)
 	case http.MethodDelete:
-		// Support both single URL and bulk delete (array of URLs).
-		var body struct {
-			URL  string   `json:"url"`
-			URLs []string `json:"urls"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "bad json: "+err.Error())
-			return
-		}
-		a.sitesMu.Lock()
-		defer a.sitesMu.Unlock()
-		list, err := proxy.LoadSiteList(path)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		var removed int
-		if len(body.URLs) > 0 {
-			for _, u := range body.URLs {
-				if list.Remove(u) {
-					removed++
-				}
-			}
-		} else if body.URL != "" {
-			if list.Remove(body.URL) {
-				removed = 1
-			}
-		} else {
-			writeError(w, http.StatusBadRequest, "url or urls[] required")
-			return
-		}
-		if removed == 0 {
-			writeJSON(w, map[string]interface{}{"ok": true, "changed": false, "reason": "not in the list"})
-			return
-		}
-		if len(list.URLs()) == 0 {
-			writeError(w, http.StatusBadRequest,
-				"refusing to empty "+path+"; the collector would have no sources")
-			return
-		}
-		if err := proxy.SaveSiteList(list); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, map[string]interface{}{
-			"ok": true, "changed": true, "removed": removed,
-			"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
-		})
+		a.handleSitesDelete(w, r)
 	default:
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		writeError(w, http.StatusMethodNotAllowed, "use GET, POST or DELETE")
 	}
+}
+
+func (a *admin) handleSitesGet(w http.ResponseWriter) {
+	path := a.config().Collector.SitesFile
+	list, err := proxy.LoadSiteList(path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"path":     path,
+		"comments": countComments(list),
+		"entries":  list.URLs(),
+	})
+}
+
+// handleSitesPost adds one url or a bulk list. Every line goes through
+// SiteList.Add (validated, normalized, deduped); the file is rewritten once
+// per request, not per line, so a 50-line paste is one atomic save with one
+// .bak.
+func (a *admin) handleSitesPost(w http.ResponseWriter, r *http.Request) {
+	path := a.config().Collector.SitesFile
+	body, ok := decodeSitesBody(w, r)
+	if !ok {
+		return
+	}
+	a.sitesMu.Lock()
+	defer a.sitesMu.Unlock()
+	list, err := proxy.LoadSiteList(path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if len(body.URLs) == 0 && strings.TrimSpace(body.URL) == "" {
+		writeError(w, http.StatusBadRequest, "url or urls[] required")
+		return
+	}
+	if len(body.URLs) == 0 {
+		a.addSingleSite(w, list, body.URL)
+		return
+	}
+	raws := body.targets()
+	var added, dups int
+	invalid := []map[string]string{}
+	for _, raw := range raws {
+		ok, err := list.Add(raw)
+		if err != nil {
+			invalid = append(invalid, map[string]string{"line": raw, "reason": err.Error()})
+			continue
+		}
+		if !ok {
+			dups++
+			continue
+		}
+		added++
+	}
+	if added == 0 && dups == 0 && len(invalid) == 0 {
+		writeError(w, http.StatusBadRequest, "url or urls[] required")
+		return
+	}
+	if added > 0 {
+		if err := proxy.SaveSiteList(list); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, map[string]interface{}{
+		"ok": true, "changed": added > 0,
+		"added": added, "duplicates": dups, "invalid": invalid,
+		"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
+	})
+}
+
+func (a *admin) addSingleSite(w http.ResponseWriter, list *proxy.SiteList, raw string) {
+	added, err := list.Add(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !added {
+		writeJSON(w, map[string]interface{}{
+			"ok": true, "changed": false, "added": false,
+			"entries": len(list.URLs()), "reason": "already in the list",
+		})
+		return
+	}
+	if err := proxy.SaveSiteList(list); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"ok": true, "changed": true, "added": true,
+		"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
+	})
+}
+
+// handleSitesDelete removes one url or a bulk list. The single url and urls[]
+// combine the same way as in handleSitesPost; refusing to empty the list stays
+// a hard error because the collector would be left without sources.
+func (a *admin) handleSitesDelete(w http.ResponseWriter, r *http.Request) {
+	path := a.config().Collector.SitesFile
+	body, ok := decodeSitesBody(w, r)
+	if !ok {
+		return
+	}
+	targets := body.targets()
+	if len(targets) == 0 {
+		writeError(w, http.StatusBadRequest, "url or urls[] required")
+		return
+	}
+	a.sitesMu.Lock()
+	defer a.sitesMu.Unlock()
+	list, err := proxy.LoadSiteList(path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	removed := 0
+	for _, u := range targets {
+		if list.Remove(u) {
+			removed++
+		}
+	}
+	if removed == 0 {
+		writeJSON(w, map[string]interface{}{"ok": true, "changed": false, "reason": "not in the list"})
+		return
+	}
+	if len(list.URLs()) == 0 {
+		writeError(w, http.StatusBadRequest,
+			"refusing to empty "+path+"; the collector would have no sources")
+		return
+	}
+	if err := proxy.SaveSiteList(list); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"ok": true, "changed": true, "removed": removed,
+		"entries": len(list.URLs()), "note": "picked up on the next collector cycle",
+	})
 }

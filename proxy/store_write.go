@@ -24,7 +24,9 @@ func SaveSiteList(l *SiteList) error {
 		}
 	}
 	if old, err := os.ReadFile(l.Path); err == nil {
-		_ = writeFileAtomic(l.Path+".bak", old)
+		if err := writeFileAtomic(l.Path+".bak", old); err != nil {
+			log.Printf("store: write backup %s.bak: %v", l.Path, err)
+		}
 	}
 	return writeFileAtomic(l.Path, l.Render())
 }

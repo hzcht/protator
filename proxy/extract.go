@@ -21,6 +21,8 @@ const extractorFingerprintVersion = 1
 // cleared so sources are re-fetched and re-extracted once.
 func extractorFingerprint(regexLines []string) string {
 	h := sha256.New()
+	// NOERR: hash.Hash writes never fail (Write satisfies io.Writer only for
+	// interface symmetry); fmt.Fprintf returns that same nil error.
 	_, _ = fmt.Fprintf(h, "protator-extractor-v%d\n", extractorFingerprintVersion)
 	for _, line := range regexLines {
 		_, _ = h.Write([]byte(line))
