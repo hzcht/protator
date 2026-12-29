@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -482,8 +481,8 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 	// string on every call, which is what the cache exists to avoid.
 	key := p.Key()
 
-	if tr, ok := c.transportCache.Load(key); ok {
-		return tr.(*http.Transport)
+	if tr, ok := c.transportCache.get(key); ok {
+		return tr
 	}
 
 	tr := &http.Transport{
@@ -506,34 +505,9 @@ func (c *Checker) transportFor(p *Proxy) *http.Transport {
 		}
 	}
 
-	// Store in cache with eviction when full. LoadOrStore, like the
-	// collector's twin: two workers checking the same proxy concurrently both
-	// miss Load, and a plain Store orphans the loser's transport mid-check
-	// (up to 8 idle conns) while double-counting transportCacheSize for one
-	// key — premature eviction of real entries under exactly the load spikes
-	// the cache exists to absorb.
-	actual, loaded := c.transportCache.LoadOrStore(key, tr)
-	if loaded {
-		tr.CloseIdleConnections() // lost the race; do not leak this handle
-		return actual.(*http.Transport)
-	}
-	if atomic.AddInt64(&c.transportCacheSize, 1) > c.transportCacheMax {
-		// Never evict the entry just inserted: Range order is undefined, so it
-		// can return `key` itself, leaving the new transport uncached.
-		c.transportCache.Range(func(k, v interface{}) bool {
-			if kk, _ := k.(string); kk == key {
-				return true // keep looking
-			}
-			if old, ok := v.(*http.Transport); ok {
-				old.CloseIdleConnections()
-			}
-			if _, ok := c.transportCache.LoadAndDelete(k); ok {
-				atomic.AddInt64(&c.transportCacheSize, -1)
-			}
-			return false
-		})
-	}
-	return tr
+	// put is atomic: two workers checking the same proxy concurrently both
+	// miss get, and the loser's transport is closed instead of orphaned.
+	return c.transportCache.put(key, tr, int(c.transportCacheMax))
 }
 
 // firstIP extracts the first IPv4 from a body.

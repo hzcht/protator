@@ -55,12 +55,7 @@ type Checker struct {
 	// transportCache caches http.Transport per proxy address to avoid
 	// creating a new transport (and its connection pool) for every check.
 	// Key: "schema://host:port", Value: *http.Transport
-	transportCache sync.Map
-	// transportCacheSize tracks the number of entries for eviction. It is
-	// bumped by every checker worker (hundreds of goroutines), so it is an
-	// atomic: a plain int race lets the counter drift, which either evicts
-	// nothing or evicts on every insert.
-	transportCacheSize int64
+	transportCache transportCache
 	// transportCacheMax bounds the cache size to prevent unbounded memory growth.
 	transportCacheMax int64
 

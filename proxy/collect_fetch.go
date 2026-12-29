@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -458,8 +457,8 @@ func (c *Collector) extractViaProxy(ctx context.Context, site string, p *Proxy) 
 // idle connections it drops.
 func (c *Collector) getTransport(p *Proxy, proxyURL *url.URL) *http.Transport {
 	key := p.Key()
-	if tr, ok := c.transportCache.Load(key); ok {
-		return tr.(*http.Transport)
+	if tr, ok := c.transportCache.get(key); ok {
+		return tr
 	}
 	tr := &http.Transport{
 		Proxy: http.ProxyURL(proxyURL),
@@ -472,42 +471,14 @@ func (c *Collector) getTransport(p *Proxy, proxyURL *url.URL) *http.Transport {
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 	}
-	actual, loaded := c.transportCache.LoadOrStore(key, tr)
-	if loaded {
-		tr.CloseIdleConnections() // lost the race; do not leak this handle
-		return actual.(*http.Transport)
-	}
-	if atomic.AddInt64(&c.transportCacheSize, 1) > collectorTransportCacheMax {
-		// Evict one entry, and never the one just inserted: sync.Map.Range
-		// order is undefined, so it can hand back `key` itself, and the
-		// transport would then be uncached despite having been stored.
-		c.transportCache.Range(func(k, v interface{}) bool {
-			if kk, _ := k.(string); kk == key {
-				return true // keep looking
-			}
-			if old, ok := v.(*http.Transport); ok {
-				old.CloseIdleConnections()
-			}
-			c.transportCache.Delete(k)
-			atomic.AddInt64(&c.transportCacheSize, -1)
-			return false
-		})
-	}
-	return tr
+	return c.transportCache.put(key, tr, collectorTransportCacheMax)
 }
 
 // CloseTransportCache drops every cached via-proxy transport and its idle
 // connections. Called on shutdown so the fetcher does not hold sockets open
 // past exit.
 func (c *Collector) CloseTransportCache() {
-	c.transportCache.Range(func(k, v interface{}) bool {
-		if tr, ok := v.(*http.Transport); ok {
-			tr.CloseIdleConnections()
-		}
-		c.transportCache.Delete(k)
-		atomic.AddInt64(&c.transportCacheSize, -1)
-		return true
-	})
+	c.transportCache.closeAll()
 }
 
 // shortErr trims verbose network errors for one-line logs.

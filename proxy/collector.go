@@ -48,14 +48,10 @@ type Collector struct {
 	seenSwept time.Time
 
 	// transportCache caches http.Transport per proxy address for via-proxy
-	// fetches. Key: "schema://host:port", Value: *http.Transport
-	transportCache sync.Map
-	// transportCacheSize tracks the entries above so the cache can be bounded.
-	// The via-proxy fallback tries a different upstream on every failure, so
-	// this grew with the number of distinct upstreams ever used — with no
-	// limit on idle connections per transport, each one pinned its sockets to
-	// a dead proxy for the life of the process.
-	transportCacheSize int64
+	// fetches. The via-proxy fallback tries a different upstream on every
+	// failure, so it is bounded: each entry pins idle connections until the
+	// LRU evicts and closes it.
+	transportCache transportCache
 }
 
 // collectorTransportCacheMax bounds the via-proxy transport cache. Matches the
