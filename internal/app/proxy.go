@@ -168,8 +168,11 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) {
 	// live queue with per-attempt retries and eviction (proxy/upstream.go).
 	fwd := proxy.NewForwardDialer(bucket, cfg)
 
-	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
+	// Construct the collector before any listener binds: its constructor is the
+	// last startup step that may call log.Fatalf, so a bad regexp/sites config
+	// still exits cleanly at boot instead of after serving sockets are up.
 	collector, wakeCollector := startCollector(ctx, cfg, bucket, pool, candidates, seedDone, &wg)
+	shutdown := startServers(ctx, cfg, bucket, fwd, logNoise)
 
 	// Subsystem heartbeats: the last time each long-running loop made
 	// progress, derived from its counters. The health endpoint and the
