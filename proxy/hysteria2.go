@@ -23,23 +23,26 @@ var hy2Clients = protocolClientCache[hy2client.Client]{
 
 func isHy2Schema(s string) bool { return s == "hy2" || s == "hysteria2" }
 
-func hy2URL(p *Proxy) string {
-	var params []string
+func appendHy2URL(buf []byte, p *Proxy) []byte {
+	buf = append(buf, hy2Schema...)
+	buf = append(buf, "://"...)
+	if a := p.GetHy2Auth(); a != "" {
+		buf = append(buf, hy2EscapeUserinfo(a)...)
+		buf = append(buf, '@')
+	}
+	buf = append(buf, p.Addr()...)
+	sep := byte('?')
 	if sni := p.GetHy2SNI(); sni != "" {
-		params = append(params, "sni="+url.QueryEscape(sni))
+		buf = append(buf, sep)
+		buf = append(buf, "sni="...)
+		buf = append(buf, url.QueryEscape(sni)...)
+		sep = '&'
 	}
 	if p.GetHy2Insecure() {
-		params = append(params, "insecure=1")
+		buf = append(buf, sep)
+		buf = append(buf, "insecure=1"...)
 	}
-	q := ""
-	if len(params) > 0 {
-		q = "?" + strings.Join(params, "&")
-	}
-	userinfo := ""
-	if p.GetHy2Auth() != "" {
-		userinfo = hy2EscapeUserinfo(p.GetHy2Auth()) + "@"
-	}
-	return hy2Schema + "://" + userinfo + p.Addr() + q
+	return buf
 }
 
 func hy2EscapeUserinfo(s string) string {

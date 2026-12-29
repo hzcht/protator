@@ -106,7 +106,7 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 		return p.appendAddr(buf)
 	}
 	if isHy2Schema(s) {
-		return append(buf, hy2URL(p)...)
+		return appendHy2URL(buf, p)
 	}
 	if isTUICSchema(s) {
 		return append(buf, tuicURL(p)...)
