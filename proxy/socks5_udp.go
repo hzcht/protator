@@ -238,6 +238,10 @@ func (s *Socks5Server) handleUDPAssociate(conn net.Conn, reqTarget string) {
 	}
 	tunnel, err := s.openUDPTunnel(p)
 	if err != nil {
+		Stats.ServeFailures.Add(1)
+		if fails := p.MarkServeFail(); fails >= int64(s.dialer.serveMaxFails) {
+			evictProxy(s.dialer.bucket, p, false)
+		}
 		s.reply(conn, 0x01)
 		return
 	}
