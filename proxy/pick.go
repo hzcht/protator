@@ -197,7 +197,8 @@ func (b *Bucket) freshHotLocked(now int64) []*Proxy {
 	return out
 }
 
-// rankPick samples pool up to probes times and returns the best entry by
+// rankPick samples pool at least probes times (scaled up with pool size, capped
+// at 256) and returns the best entry by
 // (proof freshness, consecutive failures, latency, in-flight load), or nil if
 // every sample was in skip or no longer in the queue. Callers hold at least a
 // read lock.
