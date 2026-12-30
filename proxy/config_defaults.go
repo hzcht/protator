@@ -18,6 +18,7 @@ func (c *Config) fillDefaults() error {
 	}
 	c.fillSocks5Defaults()
 	c.fillExportDefaults()
+	c.fillPublishDefaults()
 	if err := c.fillAlertsDefaults(); err != nil {
 		return err
 	}
@@ -258,6 +259,18 @@ func (c *Config) fillExportDefaults() {
 	}
 	if c.Export.StableSize <= 0 {
 		c.Export.StableSize = 12
+	}
+}
+
+func (c *Config) fillPublishDefaults() {
+	if c.Publish.Dir == "" {
+		c.Publish.Dir = "data/publish/validated_proxies"
+	}
+	if c.Publish.IntervalMinutes <= 0 {
+		c.Publish.IntervalMinutes = 60
+	}
+	if c.Publish.MaxPerSchema <= 0 {
+		c.Publish.MaxPerSchema = 200
 	}
 }
 

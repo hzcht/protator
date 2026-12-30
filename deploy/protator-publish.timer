@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly validated anonymous proxy publication
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

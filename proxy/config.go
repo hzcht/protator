@@ -215,6 +215,17 @@ type ExportConfig struct {
 }
 
 // CheckerConfig controls proxy validation.
+// PublishConfig controls the hourly local snapshot of quality anonymous
+// proxies (http/https/socks4/socks5, credential-free) that deploy scripts
+// publish to GitHub. It only writes files; pushing is an external script.
+type PublishConfig struct {
+	Enabled         bool     `toml:"enabled"`
+	Dir             string   `toml:"dir"`
+	IntervalMinutes int      `toml:"interval_minutes"`
+	MaxPerSchema    int      `toml:"max_per_schema"`
+	ExcludeSources  []string `toml:"exclude_sources"`
+}
+
 type CheckerConfig struct {
 	SelfIPURLs   []string `toml:"self_ip_urls"`
 	TestsFile    string   `toml:"tests_file"`
@@ -474,6 +485,7 @@ type Config struct {
 	Server    ServerConfig    `toml:"server"`
 	Socks5    Socks5Config    `toml:"socks5"`
 	Export    ExportConfig    `toml:"export"`
+	Publish   PublishConfig   `toml:"publish"`
 	Checker   CheckerConfig   `toml:"checker"`
 	Collector CollectorConfig `toml:"collector"`
 	Storage   StorageConfig   `toml:"storage"`

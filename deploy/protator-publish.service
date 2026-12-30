@@ -1,0 +1,10 @@
+[Unit]
+Description=Push validated anonymous proxy snapshot to GitHub
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/protator/publish.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/protator/publish.env
+ExecStart=/opt/proj/deploy/publish-proxies.sh
