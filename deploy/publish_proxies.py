@@ -38,6 +38,8 @@ MAX_HOLD_SECONDS = 6 * 3600
 MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "10000"))
 MIN_OK_TOTAL = int(os.environ.get("PUBLISH_MIN_OK", "1"))
 MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "500"))
+FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "2"))
+FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "2000"))
 LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
 LIST_BRANCH = os.environ.get("LIST_BRANCH", "master")
 REPO_FOLDER = os.environ.get("LIST_FOLDER", "protator-proxies")
@@ -150,7 +152,7 @@ def load_allowed_sources(sites_file: Path, extra_exclude: str = "") -> set[str]:
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("static://"):
             continue
-        if line in exclude:
+        if line in exclude or line.startswith("private://"):
             continue
         allowed.add(line)
     return allowed
@@ -244,7 +246,24 @@ def addr(row: dict) -> str:
     return f"{hp[0]}:{hp[1]}"
 
 
-def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
+def fast_rows(selected: dict[str, list[dict]]) -> list[dict]:
+    out: list[dict] = []
+    for schema in SCHEMAS:
+        for row in selected.get(schema, []):
+            try:
+                if (
+                    int(row.get("ok_total", 0)) >= FAST_MIN_OK
+                    and 0 < int(row.get("latency_ms", 0)) <= FAST_MAX_LATENCY_MS
+                ):
+                    out.append(row)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def render_readme(
+    now: datetime, counts: dict[str, int], stale: bool, fast_total: int = 0
+) -> str:
     total = sum(counts.values())
     raw = f"https://raw.githubusercontent.com/{LIST_REPO}/{LIST_BRANCH}/{REPO_FOLDER}/"
     lines = [
@@ -267,6 +286,13 @@ def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
         "",
     ]
     lines.append(f"- [all.txt]({raw}all.txt)")
+    lines.append(
+        f"- [fast.txt]({raw}fast.txt) — {fast_total} proxies (2+ successful checks, latency ≤ 2s)"
+    )
+    lines.append(
+        f"- [proxies.json]({raw}proxies.json) — schema/host/port/country/latency metadata"
+    )
+    lines.append(f"- [badge.json]({raw}badge.json) — shields.io endpoint badge")
     for s in SCHEMAS:
         lines.append(f"- [{s}.txt]({raw}{s}.txt) — {counts.get(s, 0)} proxies")
     lines += [
@@ -280,6 +306,7 @@ def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
         lines.append(f"| {s} | {counts.get(s, 0)} |")
     lines += [
         f"| **Total** | **{total}** |",
+        f"| fast (≤{FAST_MAX_LATENCY_MS} ms, ≥{FAST_MIN_OK} checks) | {fast_total} |",
         "",
         "## Validation",
         "",
@@ -298,14 +325,47 @@ def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
     return "\n".join(lines)
 
 
-def render_stats(now: datetime, counts: dict[str, int], stale: bool) -> str:
+def render_stats(
+    now: datetime, counts: dict[str, int], stale: bool, fast_total: int = 0
+) -> str:
     doc = {
         "updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "stale": stale,
         "total": sum(counts.values()),
+        "fast_total": fast_total,
         "protocols": {s: counts.get(s, 0) for s in SCHEMAS},
     }
     return json.dumps(doc, indent=2) + "\n"
+
+
+def render_badge(total: int, stale: bool) -> str:
+    doc = {
+        "schemaVersion": 1,
+        "label": "validated proxies",
+        "message": f"{total} stale" if stale else str(total),
+        "color": "orange" if stale else "brightgreen",
+    }
+    return json.dumps(doc, indent=2) + "\n"
+
+
+def render_proxies_json(selected: dict[str, list[dict]]) -> str:
+    entries: list[dict] = []
+    for schema in SCHEMAS:
+        for row in selected.get(schema, []):
+            hp = row_host_port(row)
+            if hp is None:
+                continue
+            entries.append(
+                {
+                    "schema": schema,
+                    "host": hp[0],
+                    "port": hp[1],
+                    "country": str(row.get("country", "") or ""),
+                    "latency_ms": int(row.get("latency_ms", 0) or 0),
+                    "proof_age_s": int(float(row.get("proof_age_s", 0) or 0)),
+                }
+            )
+    return json.dumps(entries, indent=2) + "\n"
 
 
 def read_previous_updated(out_dir: Path) -> datetime | None:
@@ -356,9 +416,18 @@ def write_snapshot(
         counts[schema] = len(lines)
         all_lines.extend(lines)
         atomic_write(out_dir / f"{schema}.txt", "".join(line + "\n" for line in lines))
+    fast = fast_rows(selected)
+    fast_lines = [addr(r) for r in fast if addr(r)]
     atomic_write(out_dir / "all.txt", "".join(line + "\n" for line in all_lines))
-    atomic_write(out_dir / "README.md", render_readme(now, counts, stale))
-    atomic_write(out_dir / "stats.json", render_stats(now, counts, stale))
+    atomic_write(out_dir / "fast.txt", "".join(line + "\n" for line in fast_lines))
+    atomic_write(out_dir / "proxies.json", render_proxies_json(selected))
+    atomic_write(
+        out_dir / "README.md", render_readme(now, counts, stale, len(fast_lines))
+    )
+    atomic_write(
+        out_dir / "stats.json", render_stats(now, counts, stale, len(fast_lines))
+    )
+    atomic_write(out_dir / "badge.json", render_badge(sum(counts.values()), stale))
     atomic_write(out_dir / "LICENSE", LICENSE_TEXT)
     return counts
 
@@ -539,9 +608,12 @@ def run() -> int:
             )
             return 0
         counts = read_previous_counts(PUBLISH_DIR)
-        # Keep protocol files, only mark README/stats stale.
+        # Keep protocol files, only mark README/stats/badge stale.
         atomic_write(PUBLISH_DIR / "README.md", render_readme(prev, counts, True))
         atomic_write(PUBLISH_DIR / "stats.json", render_stats(prev, counts, True))
+        atomic_write(
+            PUBLISH_DIR / "badge.json", render_badge(sum(counts.values()), True)
+        )
         if not ALERT_STATE.exists():
             ALERT_STATE.parent.mkdir(parents=True, exist_ok=True)
             ALERT_STATE.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"), encoding="utf-8")

@@ -41,6 +41,7 @@ class PublishScriptTest(unittest.TestCase):
             row(host="1.1.1.3", latency_ms=12000),
             row(host="1.1.1.4", proof_age_s=4000),
             row(host="1.1.1.5", source="static://local.txt"),
+            row(host="1.1.1.9", source="private://paid.txt"),
             row(host="1.1.1.6", source="https://other.example/list.txt"),
             row(host="1.1.1.7", url="http://user:pass@1.1.1.7:8080"),
             row(schema="vless", host="1.1.1.8", port=443),
@@ -68,9 +69,18 @@ class PublishScriptTest(unittest.TestCase):
             self.assertEqual(
                 (out / "all.txt").read_text(), "4.4.4.4:8080\n5.5.5.5:1080\n"
             )
+            self.assertEqual(
+                (out / "fast.txt").read_text(), "4.4.4.4:8080\n5.5.5.5:1080\n"
+            )
             stats = json.loads((out / "stats.json").read_text())
             self.assertFalse(stats["stale"])
             self.assertEqual(stats["total"], 2)
+            self.assertEqual(stats["fast_total"], 2)
+            badge = json.loads((out / "badge.json").read_text())
+            self.assertEqual(badge["message"], "2")
+            proxies = json.loads((out / "proxies.json").read_text())
+            self.assertEqual(len(proxies), 2)
+            self.assertNotIn("source", proxies[0])
             self.assertIn("no credentials", (out / "README.md").read_text())
             self.assertIn("CC0 1.0", (out / "LICENSE").read_text())
             self.assertEqual(mod.read_previous_updated(out), now)

@@ -7,6 +7,10 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Publication tiers and metadata.** `publish_proxies.py` now also writes `fast.txt` (at least 2 checks and latency ≤ 2 s), `proxies.json` (schema/host/port/country/latency/proof age, no sources), and a shields.io endpoint `badge.json`; `stats.json` carries `fast_total` and stale runs mark the badge stale too.
+
 ## [0.4.0] - 2026-12-31
 
 ### Highlights
