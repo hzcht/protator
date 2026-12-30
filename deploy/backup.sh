@@ -25,7 +25,7 @@ umask 077
 mkdir -p "$DEST" || { echo "backup: cannot create $DEST" >&2; exit 1; }
 
 members=()
-for f in proxy.lst good_proxies.last proven.idx sites.idx candidates.lst; do
+for f in proxy.lst good_proxies.last proven.idx sites.idx candidates.lst private.lst private_quota.json; do
     [ -f "$DATA_DIR/$f" ] && members+=("$f")
 done
 nfiles=${#members[@]}
