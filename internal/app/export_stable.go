@@ -112,7 +112,7 @@ func (s *exportService) stableSample() []*proxy.Proxy {
 	cands := s.bucket.LiveListUnranked(proxy.AliveChecked, stableWindow)
 	eligible := cands[:0]
 	for _, p := range cands {
-		if !stableEligible(p) {
+		if p.IsPrivate() || !stableEligible(p) {
 			continue
 		}
 		if _, ok := singBoxOutbound(p); !ok {

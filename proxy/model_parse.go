@@ -294,6 +294,7 @@ func splitQueryParams(rest string) (string, []queryParam) {
 func candidateFromProxy(p *Proxy, source string) Candidate {
 	tr, trPath, trHost := p.GetTransport()
 	return Candidate{
+		Private:        p.IsPrivate() || strings.HasPrefix(source, "private://"),
 		Host:           p.Host,
 		Port:           p.Port,
 		Schema:         p.Schema,

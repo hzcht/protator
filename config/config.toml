@@ -545,6 +545,19 @@ rate_limit_per_min = 0
 tls_cert_file = ""
 tls_key_file = ""
 
+[private]
+# Operator-owned (paid/private) proxies: same formats as collector.static_links_file
+# (share links, Xray/sing-box/Clash subscription document), source private://<file>.
+# Private entries are never exported or published; they persist in list_file.
+enabled = false
+file = "config/private.txt"
+list_file = "data/private.lst"
+# fallback: use private only while public proven is below min_public_proven and
+# switch back at resume_public_proven; priority: try private first.
+mode = "fallback"
+min_public_proven = 40
+resume_public_proven = 80
+
 [alerts]
 # Optional external notification for the watchdogs that already log locally:
 # dying-pool, empty queue, hour-long queue shrink, zero-yield sources,

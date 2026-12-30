@@ -475,6 +475,19 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `webhook_cooldown` | `15m` | Minimum interval per event kind |
 | `webhook_timeout` | `5s` | Single POST timeout |
 
+### `[private]`
+
+| Key | Default | Description |
+|---|---|---|
+| `enabled` | false | Load operator-owned (private/paid) proxies from `file` as source `private://<path>` |
+| `file` | `config/private.txt` | Share links / subscription document (same formats as `static_links_file`); missing file is ignored |
+| `list_file` | `data/private.lst` | Persisted URL list of private entries so the class survives restart without changing the queue format |
+| `mode` | `"fallback"` | `fallback` (private while public proven below `min_public_proven`, back at `resume_public_proven`) or `priority` |
+| `min_public_proven` | 40 | Fallback switch-on threshold (public proven count) |
+| `resume_public_proven` | 80 | Fallback switch-back threshold (hysteresis) |
+
+Private candidates bypass the SLO plain-intake pause, are protected from `max_proxies` capacity eviction, and the class is sticky by proxy key: the same URL from a public source keeps the private flag. `exportService.rebuild`/`stableSample` and the publication allowlist skip private entries; picker masks keep them out of public picks while fallback is inactive.
+
 ### Environment overrides
 
 For containers, `internal/app/envconfig.go` layers a narrow env set over the loaded TOML before `-check` and startup: `PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH` (comma-separated `user:pass`), `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB`, `PROTATOR_GEOIP_ASN_DB`. Everything else remains file-only.

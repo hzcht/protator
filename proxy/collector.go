@@ -157,6 +157,9 @@ func (c *Collector) Run(ctx context.Context, out chan<- Candidate, wake <-chan s
 			if n := c.collectStatic(ctx, out); n > 0 {
 				Stats.CandidatesEmitted.Add(int64(n))
 			}
+			if n := c.collectPrivate(ctx, out); n > 0 {
+				Stats.CandidatesEmitted.Add(int64(n))
+			}
 			sites, err := LoadSites(c.config().Collector.SitesFile)
 			if err != nil {
 				log.Printf("collector: %v", err)
@@ -257,6 +260,48 @@ func (c *Collector) collectStatic(ctx context.Context, out chan<- Candidate) int
 	n := c.emit(ctx, "static://"+path, cands, out)
 	if n > 0 {
 		log.Printf("collector: static %s -> %d candidates (%d new)", path, len(cands), n)
+	}
+	return n
+}
+
+// collectPrivate reads the operator-owned private/paid file (share links or a
+// subscription profile document) and emits its candidates as private entries
+// under source private://<path>. Private candidates bypass the SLO pause and
+// are never exported or published.
+func (c *Collector) collectPrivate(ctx context.Context, out chan<- Candidate) int {
+	pc := c.config().Private
+	if !pc.Enabled {
+		return 0
+	}
+	path := strings.TrimSpace(pc.File)
+	if path == "" {
+		return 0
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("collector: private %s: %v", path, err)
+		}
+		return 0
+	}
+	defer func() { _ = root.Close() }()
+	body, err := root.ReadFile(filepath.Base(path))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("collector: private %s: %v", path, err)
+		}
+		return 0
+	}
+	cands := c.ext.Extract(body)
+	if len(cands) == 0 {
+		return 0
+	}
+	for i := range cands {
+		cands[i].Private = true
+	}
+	n := c.emit(ctx, "private://"+path, cands, out)
+	if n > 0 {
+		log.Printf("collector: private %s -> %d candidates (%d new)", path, len(cands), n)
 	}
 	return n
 }
@@ -708,7 +753,7 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 		if c.seenRecently(cands[i]) {
 			continue
 		}
-		if !encryptedCandidateSchema(cands[i].Schema) {
+		if !cands[i].Private && !encryptedCandidateSchema(cands[i].Schema) {
 			// Re-check the SLO latch periodically inside one site's list: a
 			// resumed cycle can cross the high-water mark while other sites
 			// are still emitting, and a worker that latched open at the start

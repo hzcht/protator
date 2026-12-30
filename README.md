@@ -127,6 +127,20 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 3. **Queue.** Live proxies are kept in memory and in `data/proxy.lst` (atomic save once a minute when dirty; warm-tier proofs in `data/proven.idx`). Revalidation runs every 15 minutes: hot entries first, then the oldest `revalidate_cold_per_pass` cold entries. Candidates that fail are stored in `data/candidates.lst` with source attribution and re-probed periodically inside the SLO band and the bottom quarter of the channel.
 4. **Serve.** The picker prefers the `hot` tail, then the proven pool, then the whole queue; within a tier the order is set by proof freshness, consecutive failures, latency EMA and in-flight load. The transport opens a fresh chain per request, supervises the first response byte, and on CONNECT failure retries through another proxy while replaying bytes already received from the client.
 
+## Private and paid proxies
+
+`[private]` loads operator-owned proxies from `config/private.txt` (same share-link/subscription formats as `collector.static_links_file`) under source `private://<path>`. They are validated, revalidated and health-tracked like public entries, but are **never exported or published**: `rebuild()`, `stableSample()` and the publication allowlist skip them, and the private class is sticky by proxy key (a URL present in both public and private is treated as private). The class persists across restarts via `private.list_file` (`data/private.lst`) and is protected from `max_proxies` capacity eviction and from the SLO plain-intake pause. `private.mode = "fallback"` uses private proxies only while the public proven count is below `min_public_proven` and switches back at `resume_public_proven`; `"priority"` tries private first.
+
+```toml
+[private]
+enabled = true
+file = "config/private.txt"
+list_file = "data/private.lst"
+mode = "fallback"
+min_public_proven = 40
+resume_public_proven = 80
+```
+
 ## 🛡 Security
 
 [![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)

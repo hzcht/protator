@@ -231,6 +231,19 @@ type ExportConfig struct {
 	TLSKeyFile  string `toml:"tls_key_file"`
 }
 
+// PrivateConfig loads operator-owned (private/paid) proxies from a local file
+// using the same share-link/subscription formats as static_links_file. Private
+// entries are never exported/published and may take priority over or back up
+// the public pool according to Mode.
+type PrivateConfig struct {
+	Enabled            bool   `toml:"enabled"`
+	File               string `toml:"file"`
+	ListFile           string `toml:"list_file"`
+	Mode               string `toml:"mode"` // fallback | priority
+	MinPublicProven    int    `toml:"min_public_proven"`
+	ResumePublicProven int    `toml:"resume_public_proven"`
+}
+
 // CheckerConfig controls proxy validation.
 type CheckerConfig struct {
 	SelfIPURLs   []string `toml:"self_ip_urls"`
@@ -501,6 +514,7 @@ type Config struct {
 	Server    ServerConfig    `toml:"server"`
 	Socks5    Socks5Config    `toml:"socks5"`
 	Export    ExportConfig    `toml:"export"`
+	Private   PrivateConfig   `toml:"private"`
 	Checker   CheckerConfig   `toml:"checker"`
 	Collector CollectorConfig `toml:"collector"`
 	Storage   StorageConfig   `toml:"storage"`

@@ -45,6 +45,8 @@ const (
 	// Source registry state (sitestats.go Save): validators, fingerprints and
 	// poll due times across restarts.
 	tmpPatternSiteStats = ".site-stats-*.tmp"
+	// Private/paid proxy URL list (SavePrivateListAtomic).
+	tmpPatternPrivate = ".private-*.tmp"
 	// Debug proxy list (debugproxies.go writeLocked). Fixed prefix so the
 	// sweep finds it whatever filename the operator configured.
 	tmpPatternDebug = ".debug-*.tmp"
@@ -108,7 +110,7 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 func SweepOrphanTMP(dirs ...string) {
 	patterns := []string{
 		tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood,
-		tmpPatternSiteStats, tmpPatternDebug, "debug_proxies.txt.tmp*",
+		tmpPatternSiteStats, tmpPatternDebug, tmpPatternPrivate, "debug_proxies.txt.tmp*",
 	}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
@@ -131,6 +133,26 @@ func SweepOrphanTMP(dirs ...string) {
 			}
 		}
 	}
+}
+
+// SavePrivateListAtomic persists the URLs of private/paid proxies so their
+// class survives a restart even though proxy.lst stores URLs only.
+func SavePrivateListAtomic(path string, proxies []*Proxy) error {
+	if path == "" {
+		return nil
+	}
+	return writeFileAtomicTo(path, tmpPatternPrivate, func(w io.Writer) error {
+		bw := bufio.NewWriterSize(w, 64<<10)
+		for _, p := range proxies {
+			if p == nil || !p.IsPrivate() {
+				continue
+			}
+			if _, err := bw.WriteString(p.URL() + "\n"); err != nil {
+				return err
+			}
+		}
+		return bw.Flush()
+	})
 }
 
 // SaveBucketAtomic writes the queue atomically: temp file in the same dir,

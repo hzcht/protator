@@ -576,5 +576,10 @@ func saveQueue(cfg *proxy.Config, bucket *proxy.Bucket) bool {
 		log.Printf("save: proven index: %v", err)
 		proxy.Stats.ProvenWriteFailures.Add(1)
 	}
+	if cfg.Private.Enabled {
+		if err := proxy.SavePrivateListAtomic(cfg.Private.ListFile, snap); err != nil {
+			log.Printf("save: private list: %v", err)
+		}
+	}
 	return true
 }

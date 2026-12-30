@@ -18,6 +18,9 @@ func (c *Config) fillDefaults() error {
 	}
 	c.fillSocks5Defaults()
 	c.fillExportDefaults()
+	if err := c.fillPrivateDefaults(); err != nil {
+		return err
+	}
 	if err := c.fillAlertsDefaults(); err != nil {
 		return err
 	}
@@ -259,6 +262,32 @@ func (c *Config) fillExportDefaults() {
 	if c.Export.StableSize <= 0 {
 		c.Export.StableSize = 12
 	}
+}
+
+func (c *Config) fillPrivateDefaults() error {
+	if c.Private.File == "" {
+		c.Private.File = "config/private.txt"
+	}
+	if c.Private.ListFile == "" {
+		c.Private.ListFile = "data/private.lst"
+	}
+	if c.Private.Mode == "" {
+		c.Private.Mode = "fallback"
+	}
+	c.Private.Mode = strings.ToLower(strings.TrimSpace(c.Private.Mode))
+	if c.Private.Mode != "fallback" && c.Private.Mode != "priority" {
+		return fmt.Errorf("private.mode must be fallback or priority")
+	}
+	if c.Private.MinPublicProven <= 0 {
+		c.Private.MinPublicProven = 40
+	}
+	if c.Private.ResumePublicProven <= 0 {
+		c.Private.ResumePublicProven = 80
+	}
+	if c.Private.ResumePublicProven < c.Private.MinPublicProven {
+		c.Private.ResumePublicProven = c.Private.MinPublicProven
+	}
+	return nil
 }
 
 func (c *Config) fillAlertsDefaults() error {

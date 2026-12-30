@@ -218,6 +218,7 @@ func sweepOrphanTemps(cfg *proxy.Config) {
 		filepath.Dir(cfg.Collector.SitesFile),
 		filepath.Dir(cfg.Collector.StateFile),
 		filepath.Dir(cfg.Storage.DebugProxiesFile),
+		filepath.Dir(cfg.Private.ListFile),
 	)
 }
 
@@ -364,15 +365,38 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	log.Printf("queue: pick windows serve=%s fresh=%s (revalidate_interval=%s)",
 		cfg.Server.PickServeWindow.Duration, cfg.Server.PickFreshWindow.Duration,
 		cfg.Storage.RevalidateInterval.Duration)
-	seedN := bucket.Seed(proxy.ReadQueue(cfg.Storage.QueueFile))
+	if cfg.Private.Enabled {
+		bucket.SetPrivatePolicy(cfg.Private.Mode, cfg.Private.MinPublicProven, cfg.Private.ResumePublicProven)
+	}
+	privKeys := make(map[string]struct{})
+	if cfg.Private.Enabled && cfg.Private.ListFile != "" {
+		for _, p := range proxy.ReadQueue(cfg.Private.ListFile) {
+			if k := p.Key(); k != "" {
+				privKeys[k] = struct{}{}
+			}
+		}
+	}
+	seed := proxy.ReadQueue(cfg.Storage.QueueFile)
+	for _, p := range seed {
+		if _, ok := privKeys[p.Key()]; ok {
+			p.SetPrivate(true)
+		}
+	}
+	seedN := bucket.Seed(seed)
 	log.Printf("queue: loaded %d unique proxies from %s", seedN, cfg.Storage.QueueFile)
 	if cfg.Storage.GoodFile != "" {
 		// Audit trail: only the tail is seeded. The file is capped by
 		// good_file_max_lines, but a file from an older build can still hold
 		// half a million lines, and a bounded read means the number of lines
 		// on disk never decides the process's RSS.
-		if extra := bucket.Seed(proxy.ReadQueueLast(cfg.Storage.GoodFile, cfg.Storage.RevalidateSeedMax)); extra > 0 {
-			log.Printf("queue: +%d from audit %s (total %d)", extra, cfg.Storage.GoodFile, bucket.Len())
+		extra := proxy.ReadQueueLast(cfg.Storage.GoodFile, cfg.Storage.RevalidateSeedMax)
+		for _, p := range extra {
+			if _, ok := privKeys[p.Key()]; ok {
+				p.SetPrivate(true)
+			}
+		}
+		if n := bucket.Seed(extra); n > 0 {
+			log.Printf("queue: +%d from audit %s (total %d)", n, cfg.Storage.GoodFile, bucket.Len())
 		}
 	}
 	// Warm restart: the queue file carries URLs only, so without this the

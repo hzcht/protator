@@ -66,6 +66,20 @@ all listeners ready: http=... https=... socks5=... (queue=N)
 | `127.0.0.1:9090` | Панель управления | Веб-интерфейс, `/health`, `/ready`, JSON API, WebSocket `/ws`. Один порт отвечает и по HTTP, и по HTTPS. |
 | `127.0.0.1:8899` | Раздача списка | Раздел `[export]`, только чтение: `GET /?count=N&format=txt\|json\|singbox\|clash\|xray\|v2rayn&schema=socks5&stable=1` |
 
+## Приватные и платные прокси
+
+Секция `[private]` загружает операторские прокси из `config/private.txt` (те же форматы share-ссылок/подписок, что и `collector.static_links_file`) с источником `private://<path>`. Они проверяются и ревалидируются как обычные, но никогда не попадают в export/stable/publish (класс липкий по ключу прокси: одинаковый URL в публичном и приватном списке считается приватным), сохраняются между рестартами в `data/private.lst`, не вытесняются по `max_proxies` и обходят SLO-паузу plain-притока. `mode = "fallback"` включает приватные при публичном proven ниже `min_public_proven` и возвращает публичные при `resume_public_proven`; `"priority"` пробует приватные первыми.
+
+```toml
+[private]
+enabled = true
+file = "config/private.txt"
+list_file = "data/private.lst"
+mode = "fallback"
+min_public_proven = 40
+resume_public_proven = 80
+```
+
 ## 🛡 Безопасность и внешний доступ
 
 [![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)

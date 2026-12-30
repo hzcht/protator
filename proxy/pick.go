@@ -214,6 +214,12 @@ func (b *Bucket) freshHotLocked(now int64) []*Proxy {
 // dropping the sample costs one wasted attempt and serving it costs a failed
 // dial — pass true there.
 func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, nowNanos int64, verifyLive bool) *Proxy {
+	return b.rankPickMask(pool, probes, skip, nowNanos, verifyLive, 0)
+}
+
+// rankPickMask is rankPick restricted to a class: 0 = any, 1 = public only,
+// 2 = private only. Used by the private/paid fallback/priority policy.
+func (b *Bucket) rankPickMask(pool []*Proxy, probes int, skip map[string]struct{}, nowNanos int64, verifyLive bool, want int8) *Proxy {
 	n := len(pool)
 	if n == 0 {
 		return nil
@@ -233,6 +239,12 @@ func (b *Bucket) rankPick(pool []*Proxy, probes int, skip map[string]struct{}, n
 	for i := 0; i < probes; i++ {
 		p := pool[rand.IntN(n)] // #nosec G404 -- selection jitter, not cryptographic
 		if !b.countryAllowedLocked(p) {
+			continue
+		}
+		if want == 1 && p.IsPrivate() {
+			continue
+		}
+		if want == 2 && !p.IsPrivate() {
 			continue
 		}
 		// Both guards are folded behind their own precondition: an empty skip

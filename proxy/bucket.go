@@ -5,6 +5,7 @@ import (
 	"math/rand/v2" // package-level IntN: lock-free and safe to call while holding the read lock (a shared *rand.Rand was not)
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -72,6 +73,15 @@ type Bucket struct {
 	// country is in the set (server.serve_countries). nil = no restriction.
 	// Guarded by mu because config hot-reload can replace it at runtime.
 	allowedCountries map[string]struct{}
+
+	// private holds the operator-owned/paid subset for fast picks; guarded by
+	// mu. privateMode/min/resume are set once at startup by SetPrivatePolicy;
+	// privateActive is the fallback hysteresis latch (atomic, read lock-free).
+	private       []*Proxy
+	privateMode   string
+	privateMin    int
+	privateResume int
+	privateActive atomic.Bool
 
 	// changeMu guards subs. Subscribers are a list, not a single slot: the
 	// forward dialer (loop set, pin release) and the admin page (WebSocket
@@ -192,6 +202,46 @@ func NewBucket(max int) *Bucket {
 	}
 }
 
+// SetPrivatePolicy configures private/paid proxy preference: "fallback"
+// (private while public proven is below min and back at resume) or "priority"
+// (private first). Call once at startup after seeding/before serving.
+func (b *Bucket) SetPrivatePolicy(mode string, min, resume int) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "fallback" && mode != "priority" {
+		mode = ""
+	}
+	if min <= 0 {
+		min = 40
+	}
+	if resume < min {
+		resume = min
+	}
+	b.mu.Lock()
+	b.privateMode, b.privateMin, b.privateResume = mode, min, resume
+	b.mu.Unlock()
+}
+
+func (b *Bucket) addPrivateLocked(p *Proxy) {
+	for _, q := range b.private {
+		if q == p {
+			return
+		}
+	}
+	b.private = append(b.private, p)
+}
+
+func (b *Bucket) removePrivateLocked(p *Proxy) {
+	for i, q := range b.private {
+		if q != p {
+			continue
+		}
+		last := len(b.private) - 1
+		b.private[i] = b.private[last]
+		b.private = b.private[:last]
+		return
+	}
+}
+
 // Seed inserts pre-validated proxies (e.g. loaded from disk) without rechecking.
 func (b *Bucket) Seed(proxies []*Proxy) int {
 	b.mu.Lock()
@@ -255,20 +305,47 @@ func (b *Bucket) addLocked(p *Proxy) (added bool, evicted *Proxy) {
 		// proxies — hot stays reserved for genuine serving proof (MarkServeOK on
 		// a real response) and for newly discovered candidates, which earned
 		// their shot the moment they entered the queue.
-		b.proxies[idx].applyCheckProof(p)
+		resident := b.proxies[idx]
+		if p.IsPrivate() && !resident.IsPrivate() {
+			// Sticky class: the same URL in a private/paid subscription wins
+			// over a public copy, so export/publish cannot leak it by Key().
+			resident.SetPrivate(true)
+			b.addPrivateLocked(resident)
+		}
+		resident.applyCheckProof(p)
 		return false, nil
 	}
 	if len(b.proxies) >= b.max {
-		// drop an arbitrary (oldest-ish) entry to make room
-		evicted = b.proxies[0]
+		// Drop a non-private entry to make room; private proxies are protected
+		// from capacity eviction (only if every entry is private do we drop one).
+		evictIdx := -1
+		for i, q := range b.proxies {
+			if !q.IsPrivate() {
+				evictIdx = i
+				break
+			}
+		}
+		if evictIdx < 0 {
+			evictIdx = 0
+		}
+		evicted = b.proxies[evictIdx]
 		delete(b.index, evicted.Key())
 		b.demoteLocked(evicted)
 		b.countSourceLocked(evicted, -1)
-		b.proxies[0] = p
-		b.index[key] = 0
-	} else {
-		b.index[key] = len(b.proxies)
-		b.proxies = append(b.proxies, p)
+		if evicted.IsPrivate() {
+			b.removePrivateLocked(evicted)
+		}
+		last := len(b.proxies) - 1
+		if evictIdx != last {
+			b.proxies[evictIdx] = b.proxies[last]
+			b.index[b.proxies[evictIdx].Key()] = evictIdx
+		}
+		b.proxies = b.proxies[:last]
+	}
+	b.index[key] = len(b.proxies)
+	b.proxies = append(b.proxies, p)
+	if p.IsPrivate() {
+		b.addPrivateLocked(p)
 	}
 	b.countSourceLocked(p, 1)
 	b.markDirty()
@@ -379,6 +456,9 @@ func (b *Bucket) removeLocked(p *Proxy) bool {
 	delete(b.index, key)
 	b.countSourceLocked(p, -1)
 	b.demoteLocked(p)
+	if p.IsPrivate() {
+		b.removePrivateLocked(p)
+	}
 	b.markDirty()
 	return true
 }
@@ -651,6 +731,40 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 			b.mu.RUnlock()
 			return best, err
 		}
+		wantPrivate := false
+		mask := int8(0)
+		if b.privateMode != "" {
+			if b.privateMode == "priority" {
+				wantPrivate = len(b.private) > 0
+			} else {
+				pubProv := 0
+				for _, p := range proven {
+					if !p.IsPrivate() {
+						pubProv++
+					}
+				}
+				if b.privateActive.Load() {
+					if pubProv >= b.privateResume {
+						b.privateActive.Store(false)
+					}
+				} else if pubProv < b.privateMin {
+					b.privateActive.Store(true)
+				}
+				wantPrivate = b.privateActive.Load() && len(b.private) > 0
+			}
+			if wantPrivate {
+				mask = 2
+			} else {
+				mask = 1
+			}
+		}
+		if wantPrivate {
+			if best := b.rankPickMask(b.private, probes, skip, now, false, 2); best != nil {
+				b.mu.RUnlock()
+				return best, nil
+			}
+			mask = 1 // private exhausted/skipped: serve from the public pool
+		}
 		source := b.proxies
 		verifyLive := false
 		switch {
@@ -668,13 +782,17 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 		// tiers are disjoint in rank, so a proven entry always outranks a
 		// stale one; the wide search is only for when the tier has nothing
 		// usable, which is what the skip-aware fallback below is for.
-		best := b.rankPick(source, probes, skip, now, verifyLive)
+		best := b.rankPickMask(source, probes, skip, now, verifyLive, mask)
 		if best == nil {
 			// Everything in the preferred tier was already tried by this
 			// failover sequence, or the tier is empty. Widen to the whole
 			// queue: a stale proxy is a far better outcome for the client than
 			// re-picking the one that just failed.
-			best = b.rankPick(b.proxies, probes, skip, now, false)
+			best = b.rankPickMask(b.proxies, probes, skip, now, false, mask)
+		}
+		if best == nil && mask != 0 {
+			// Last resort: allow any class rather than return nothing.
+			best = b.rankPickMask(b.proxies, probes, skip, now, false, 0)
 		}
 		if best == nil {
 			// The entire queue is already tried (or filtered out by the country

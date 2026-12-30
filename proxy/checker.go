@@ -246,6 +246,9 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	// GetCountry/GetASN concurrently, and a lazily-initialized plain
 	// pointer field is a data race on the hot read path.
 	p := &Proxy{Schema: schema, Host: cand.Host, Port: cand.Port, meta: &ProxyMeta{}}
+	if cand.Private || strings.HasPrefix(cand.Source, "private://") {
+		p.SetPrivate(true)
+	}
 	if schema == "trojan" {
 		p.SetTrojan(cand.TrojanPassword, cand.TrojanSNI, cand.TrojanNoTLS)
 		p.SetTransport(cand.Transport, cand.TransportPath, cand.TransportHost)

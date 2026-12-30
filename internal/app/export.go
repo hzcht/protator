@@ -151,7 +151,13 @@ func (s *exportService) refreshLoop(ctx context.Context, period time.Duration) {
 // unranked scan is the cheap one — ranking the whole queue is the admin
 // page's cost, and a list rebuilt every n minutes does not need the order.
 func (s *exportService) rebuild() {
-	proven := s.bucket.LiveListUnranked(proxy.AliveChecked, liveWindow)
+	all := s.bucket.LiveListUnranked(proxy.AliveChecked, liveWindow)
+	proven := make([]*proxy.Proxy, 0, len(all))
+	for _, p := range all {
+		if !p.IsPrivate() {
+			proven = append(proven, p)
+		}
+	}
 	rand.Shuffle(len(proven), func(i, j int) { proven[i], proven[j] = proven[j], proven[i] })
 	total := len(proven)
 	if total > s.listSize {

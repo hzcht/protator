@@ -34,6 +34,10 @@ type Proxy struct {
 	// hand-added entries and for anything loaded from disk). Written once,
 	// before the proxy is handed to the bucket; read-only afterwards.
 	source string
+	// private marks operator-owned/paid proxies. Sticky: once a key is marked
+	// private it stays private even if the same URL appears in a public list,
+	// and export/publish filter it out by this flag.
+	private atomic.Bool
 
 	// keyCache is the pre-computed URL string for Key(). Set once, on the
 	// constructing goroutine before the proxy is published (ParseProxyLine,
@@ -53,6 +57,13 @@ func (p *Proxy) SetSource(s string) { p.source = s }
 
 // Source returns the source URL the proxy was discovered on ("" if unknown).
 func (p *Proxy) Source() string { return p.source }
+
+// SetPrivate marks a proxy as operator-owned/paid. Sticky; safe before or
+// after publication (atomic).
+func (p *Proxy) SetPrivate(on bool) { p.private.Store(on) }
+
+// IsPrivate reports whether the proxy is private/paid (never exported).
+func (p *Proxy) IsPrivate() bool { return p.private.Load() }
 
 // MarkInFlight increments the count of live tunnels through this proxy.
 // Decremented when the wrapped connection closes. Used by the load-aware
@@ -310,6 +321,8 @@ type Candidate struct {
 	Transport     string
 	TransportPath string
 	TransportHost string
+	// Private marks candidates from the operator-owned private file.
+	Private bool
 
 	// VMess-specific fields (when schema == "vmess").
 	VMessUUID     string

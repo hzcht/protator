@@ -186,6 +186,9 @@ func ApplyProvenIndex(b *Bucket, idx map[string]provenRecord, now time.Time, fre
 		p.RestoreProof(rec.LastCheck, rec.LastOK, rec.Latency)
 		if rec.Source != "" {
 			p.SetSource(rec.Source)
+			if strings.HasPrefix(rec.Source, "private://") {
+				p.SetPrivate(true)
+			}
 		}
 		if rec.Country != "" || rec.ASN != "" {
 			p.SetGeoIP(rec.Country, rec.ASN)
