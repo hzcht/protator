@@ -246,7 +246,7 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	schema := q.Get("schema")
 	if schema != "" && !validExportSchema(schema) {
-		http.Error(w, "schema must be http, https, socks4, socks5, vless, trojan, ss, hy2 or tuic", http.StatusBadRequest)
+		http.Error(w, "schema must be http, https, socks4, socks5, vless, trojan, ss, vmess, hy2 or tuic", http.StatusBadRequest)
 		return
 	}
 	if schema == "hysteria2" {

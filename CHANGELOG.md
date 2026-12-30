@@ -7,6 +7,14 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+### Highlights
+
+- VMess and WebSocket transports broaden supported subscriptions alongside VLESS, Trojan, Shadowsocks, Hysteria2 and TUIC.
+- Multi-arch Docker images on GHCR and six release targets with build-provenance attestations.
+- Export token auth, per-IP rate limit, country/ASN filters and PAC endpoint; nightly fuzzing and CodeQL.
+
 ### Added
 
 - **Anonymous proxy publication.** Standalone `deploy/publish_proxies.py` (10-minute `protator-publish.timer`, no app code or app config) reads the admin API, filters credential-free `http`/`https`/`socks4`/`socks5` proxies from public `sites.txt` sources (defaults: `PUBLISH_MIN_OK=1`, `PUBLISH_MAX_LATENCY_MS=10000`, `PUBLISH_MAX_PER_SCHEMA=500`), writes `protator-proxies/` (per-protocol files plus `all.txt`, `README.md`, `stats.json`, `LICENSE`) with a 6-hour stale marker and `publish_hold` alert, and commits it to the same repository with `[skip ci]`.
