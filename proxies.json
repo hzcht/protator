@@ -5,15 +5,7 @@
     "port": 443,
     "country": "",
     "latency_ms": 3192,
-    "proof_age_s": 299
-  },
-  {
-    "schema": "https",
-    "host": "154.26.138.246",
-    "port": 443,
-    "country": "",
-    "latency_ms": 8318,
-    "proof_age_s": 570
+    "proof_age_s": 899
   },
   {
     "schema": "socks5",
@@ -21,14 +13,6 @@
     "port": 40270,
     "country": "",
     "latency_ms": 9134,
-    "proof_age_s": 256
-  },
-  {
-    "schema": "socks5",
-    "host": "43.213.79.120",
-    "port": 41048,
-    "country": "",
-    "latency_ms": 7933,
-    "proof_age_s": 412
+    "proof_age_s": 856
   }
 ]
