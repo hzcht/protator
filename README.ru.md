@@ -1,5 +1,12 @@
 # Protator
 
+[![CI](https://github.com/hzcht/protator/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/protator/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hzcht/protator)](https://github.com/hzcht/protator/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/hzcht/protator)](go.mod)
+[![License](https://img.shields.io/github/license/hzcht/protator)](LICENSE)
+[![Docker image](https://img.shields.io/badge/ghcr.io-hzcht%2Fprotator-2496ED?logo=docker&logoColor=white)](https://github.com/hzcht/protator/pkgs/container/protator)
+[![Validated proxies](https://img.shields.io/badge/validated_proxies-updated%20every%2010%20min-brightgreen)](protator-proxies/README.md)
+
 Protator — прокси-агрегатор и ротатор. Он собирает открытые списки прокси и подписки, проверяет кандидатов, хранит рабочие прокси в памяти и на диске и раздаёт их клиентам через локальные HTTP-, HTTPS- и SOCKS5-прокси.
 
 Основные свойства:

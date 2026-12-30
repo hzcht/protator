@@ -2,7 +2,11 @@
 
 [![CI](https://github.com/hzcht/protator/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/protator/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/hzcht/protator)](https://github.com/hzcht/protator/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/hzcht/protator)](go.mod)
+[![Go Report Card](https://goreportcard.com/badge/github.com/hzcht/protator)](https://goreportcard.com/report/github.com/hzcht/protator)
 [![License](https://img.shields.io/github/license/hzcht/protator)](LICENSE)
+[![Docker image](https://img.shields.io/badge/ghcr.io-hzcht%2Fprotator-2496ED?logo=docker&logoColor=white)](https://github.com/hzcht/protator/pkgs/container/protator)
+[![Validated proxies](https://img.shields.io/badge/validated_proxies-updated%20every%2010%20min-brightgreen)](protator-proxies/README.md)
 
 [Русская версия](README.ru.md)
 
