@@ -2,29 +2,29 @@
 
 > Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included.
 
-Updated (UTC): 2026-12-30T21:40:01Z
+Updated (UTC): 2026-12-30T22:00:01Z
 
 ## Download
 
 - [all.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/all.txt)
-- [fast.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/fast.txt) — 2 proxies (2+ successful checks, latency ≤ 2s)
+- [fast.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/fast.txt) — 0 proxies (2+ successful checks, latency ≤ 2s)
 - [proxies.json](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/proxies.json) — schema/host/port/country/latency metadata
 - [badge.json](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/badge.json) — shields.io endpoint badge
-- [http.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/http.txt) — 2 proxies
-- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 3 proxies
-- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks4.txt) — 10 proxies
-- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks5.txt) — 0 proxies
+- [http.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/http.txt) — 1 proxies
+- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 2 proxies
+- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks4.txt) — 1 proxies
+- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks5.txt) — 1 proxies
 
 One `host:port` per line. `stats.json` carries counts and the stale flag.
 
 | Protocol | Proxies |
 | --- | ---: |
-| http | 2 |
-| https | 3 |
-| socks4 | 10 |
-| socks5 | 0 |
-| **Total** | **15** |
-| fast (≤2000 ms, ≥2 checks) | 2 |
+| http | 1 |
+| https | 2 |
+| socks4 | 1 |
+| socks5 | 1 |
+| **Total** | **5** |
+| fast (≤2000 ms, ≥2 checks) | 0 |
 
 ## Validation
 
