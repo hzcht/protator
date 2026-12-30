@@ -540,6 +540,10 @@ pac_proxy = ""
 token = ""
 # Per-client-IP request budget per fixed minute window (0 = unlimited).
 rate_limit_per_min = 0
+# Optional TLS pair for a remote gate-sync/consumer (both together; one alone
+# is a startup error). Leave empty for plain HTTP on loopback.
+tls_cert_file = ""
+tls_key_file = ""
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:

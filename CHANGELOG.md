@@ -9,6 +9,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Remote gate TLS.** Export listener supports `export.tls_cert_file` + `export.tls_key_file` (both required together); `protator-gate-sync.py` accepts `PROTATOR_EXPORT_URL=https://...`, `PROTATOR_EXPORT_TOKEN` (Bearer header) and `PROTATOR_EXPORT_CA` for certificate verification, reporting TLS verification failures separately.
 - **Checker outcome dataset.** Opt-in `checker.dataset_file` appends one JSONL row per validation outcome (schema, host, port, ASN, country, `/24` or `/48` prefix, hashed source, ok, fail stage, latency, reprobe) and rotates at 64 MiB; no credentials, URLs or raw sources are written.
 - **Publication intake quota.** `collector.publish_intake_percent` (default 5%) keeps anonymous plain candidates from public HTTP(S) sources flowing even while the SLO latch is saturated at/above `proven_high_water`, so the public list no longer drains when encrypted candidates take the checker budget; private/static sources and credentialed candidates never bypass.
 - **Container onboarding.** Added a narrow env override layer (`PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH`, `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB`, `PROTATOR_GEOIP_ASN_DB`) applied before `-check`, plus `deploy/docker-compose.yml`; the README Docker quickstart now works with the shipped image without mounting a custom config, and GeoIP databases can be mounted for country/ASN filters.

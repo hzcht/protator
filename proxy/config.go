@@ -225,6 +225,10 @@ type ExportConfig struct {
 	// window (0 disables it). Tokens protect content; the limiter protects
 	// the loopback/hosted listener from runaway consumers and scanners.
 	RateLimitPerMin int `toml:"rate_limit_per_min"`
+	// TLSCertFile/TLSKeyFile enable HTTPS on the export listener when both are
+	// set (for a remote gate-sync). Setting only one is a startup error.
+	TLSCertFile string `toml:"tls_cert_file"`
+	TLSKeyFile  string `toml:"tls_key_file"`
 }
 
 // CheckerConfig controls proxy validation.

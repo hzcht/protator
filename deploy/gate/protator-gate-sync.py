@@ -29,6 +29,8 @@ import urllib.request
 from pathlib import Path
 
 EXPORT_BASE = os.environ.get("PROTATOR_EXPORT_URL", "http://127.0.0.1:18899/")
+EXPORT_TOKEN = os.environ.get("PROTATOR_EXPORT_TOKEN", "")
+EXPORT_CA = os.environ.get("PROTATOR_EXPORT_CA", "")
 EXPORT_QUERY = "stable=1&format=singbox&count=1000"
 EXPORT_MAX_BYTES = 1 << 20
 EXPORT_TIMEOUT = 5.0
@@ -113,11 +115,20 @@ def source_url() -> str:
 
 
 def fetch_stable(url: str) -> list:
-    req = urllib.request.Request(
-        url,
-        headers={"Accept": "application/json", "User-Agent": "protator-gate-sync/1"},
-    )
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    headers = {"Accept": "application/json", "User-Agent": "protator-gate-sync/1"}
+    if EXPORT_TOKEN:
+        headers["Authorization"] = f"Bearer {EXPORT_TOKEN}"
+    req = urllib.request.Request(url, headers=headers)
+    handlers = [urllib.request.ProxyHandler({})]
+    if url.lower().startswith("https://"):
+        import ssl
+
+        if EXPORT_CA:
+            context = ssl.create_default_context(cafile=EXPORT_CA)
+        else:
+            context = ssl.create_default_context()
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(req, timeout=EXPORT_TIMEOUT) as resp:
             if resp.status != 200:
@@ -125,7 +136,12 @@ def fetch_stable(url: str) -> list:
             data = resp.read(EXPORT_MAX_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise SyncError(f"source HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", None)
+        if reason.__class__.__name__ in {"SSLCertVerificationError", "SSLError"}:
+            raise SyncError("source tls verification failed") from None
+        raise SyncError("source unreachable") from None
+    except (TimeoutError, OSError):
         raise SyncError("source unreachable") from None
     if len(data) > EXPORT_MAX_BYTES:
         raise SyncError("source response too large")

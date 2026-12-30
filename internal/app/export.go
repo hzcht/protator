@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -85,6 +86,13 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 	ln, err := net.Listen("tcp", cfg.Export.Listen)
 	if err != nil {
 		log.Fatalf("export: listen %s: %v", cfg.Export.Listen, err)
+	}
+	if cfg.Export.TLSCertFile != "" || cfg.Export.TLSKeyFile != "" {
+		tlsLn, err := wrapExportTLS(cfg.Export.TLSCertFile, cfg.Export.TLSKeyFile, ln)
+		if err != nil {
+			log.Fatalf("export: tls: %v", err)
+		}
+		ln = tlsLn
 	}
 	srv := &http.Server{
 		Handler:           svc,
@@ -398,6 +406,23 @@ func safeHostPort(s string) bool {
 		}
 	}
 	return true
+}
+
+// wrapExportTLS wraps the export listener in TLS when a cert/key pair is
+// configured. Both files are required together; the certificate is loaded
+// with the same loader the HTTPS front uses, so expiry/error handling matches.
+func wrapExportTLS(certFile, keyFile string, ln net.Listener) (net.Listener, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf("export.tls_cert_file and export.tls_key_file must be set together")
+	}
+	cert, err := proxy.LoadOrCreateTLS(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	return tls.NewListener(ln, &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}), nil
 }
 
 // warnExportExposure is warnAdminExposure's sibling: the admin token warning
