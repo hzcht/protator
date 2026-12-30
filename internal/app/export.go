@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -48,6 +49,10 @@ type exportService struct {
 	listSize int
 	// stableSize caps the curated stable slice (see export_stable.go).
 	stableSize int
+	// pacProxy is the advertised forward-proxy host:port for /proxy.pac;
+	// proxyListen (server.listen) is the fallback when it is empty.
+	pacProxy    string
+	proxyListen string
 
 	snap atomic.Pointer[exportSnapshot]
 }
@@ -59,7 +64,13 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 	if !cfg.Export.Enabled {
 		return
 	}
-	svc := &exportService{bucket: bucket, listSize: cfg.Export.ListSize, stableSize: cfg.Export.StableSize}
+	svc := &exportService{
+		bucket:      bucket,
+		listSize:    cfg.Export.ListSize,
+		stableSize:  cfg.Export.StableSize,
+		pacProxy:    strings.TrimSpace(cfg.Export.PACProxy),
+		proxyListen: cfg.Server.Listen,
+	}
 	svc.rebuild()
 
 	warnExportExposure(cfg.Export.Listen)
@@ -165,6 +176,10 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "list service answers GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == "/proxy.pac" {
+		s.servePAC(w, r)
 		return
 	}
 	if r.URL.Path != "/" {
@@ -295,6 +310,67 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(buf)
 	}
+}
+
+// servePAC answers GET /proxy.pac with a proxy auto-config script pointing
+// browsers at this instance's forward HTTP proxy.
+func (s *exportService) servePAC(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "PAC answers GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprintf(w, "function FindProxyForURL(url, host) {\n  return \"PROXY %s; DIRECT\";\n}\n", s.pacProxyFor(r))
+}
+
+func (s *exportService) pacProxyFor(r *http.Request) string {
+	if s.pacProxy != "" && safeHostPort(s.pacProxy) {
+		return s.pacProxy
+	}
+	listen := strings.TrimSpace(s.proxyListen)
+	if listen == "" {
+		listen = "127.0.0.1:8888"
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		host, port = "127.0.0.1", "8888"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		if rh := r.Host; rh != "" {
+			if h, _, err := net.SplitHostPort(rh); err == nil {
+				host = h
+			} else {
+				host = rh
+			}
+		}
+		if host == "" {
+			host = "127.0.0.1"
+		}
+	}
+	addr := net.JoinHostPort(strings.Trim(host, "[]"), port)
+	if !safeHostPort(addr) {
+		return "127.0.0.1:8888"
+	}
+	return addr
+}
+
+// safeHostPort keeps the generated PAC script free of quotes/control bytes.
+func safeHostPort(s string) bool {
+	if s == "" || len(s) > 255 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' ||
+			c == '[' || c == ']'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // warnExportExposure is warnAdminExposure's sibling: the admin token warning

@@ -34,6 +34,16 @@ go run -tags with_utls ./main -config config/config.toml
 - On startup the log prints `all listeners ready: http=... https=... socks5=... (queue=N)`.
 - Operator scripts on Windows: `main/start.ps1`, `main/stop.ps1`; PowerShell and bash gates are equivalent.
 
+### Docker
+
+```bash
+docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:9090:9090 \
+  -v "$PWD/config:/app/config:ro" -v protator-data:/app/data \
+  ghcr.io/hzcht/protator:latest -config /app/config/config.toml
+```
+
+Images are published to GHCR for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, without a browser/Playwright (`use_browser` stays off). Inside the container bind listeners to `0.0.0.0` (and keep `proxy_auth`/`admin_token` set) to expose them through `-p`; state lives in `/app/data`.
+
 ## Listeners (defaults)
 
 | Protocol | Address | Notes |
@@ -55,6 +65,8 @@ Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `tr
 `?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext, no-TLS or insecure Hysteria2/TUIC. It is ranked by proof count, then latency, then freshness.
 
 `format=singbox` (requires `stable=1`) returns an array of sing-box outbound objects with stable credential-free `pt-<10 hex>` tags. `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment, `format=xray` returns Xray-core JSON (`{"outbounds":[...]}`, Hysteria2/TUIC skipped), and `format=v2rayn` returns a base64 subscription of share links. All formats carry credentials, so the endpoint stays on loopback by default.
+
+`GET /proxy.pac` returns a proxy auto-config script (`PROXY <host:port>; DIRECT`) for the forward HTTP proxy; `export.pac_proxy` sets the advertised address explicitly, otherwise it is derived from `server.listen` and the request host name. `deploy/grafana-dashboard.json` is a ready Grafana dashboard for `deploy/prometheus.yml`.
 
 `deploy/publish_proxies.py` is a standalone external script (the protator binary never talks to GitHub): on the 10-minute `protator-publish.timer` it reads `/api/proxies?scope=checked&format=jsonl` from the running instance, keeps only credential-free `http`/`https`/`socks4`/`socks5` rows whose source is listed in `sites.txt` (never `static://`, `PUBLISH_EXCLUDE_SOURCES` or unattributed rows) with `ok_total >= 2`, zero serve-failure streaks, fresh within 30 minutes and latency within budget, writes `protator-proxies/` (`http.txt`, `https.txt`, `socks4.txt`, `socks5.txt`, `all.txt`, `README.md`, `stats.json`, `LICENSE`), and commits it to the same repository (`hzcht/protator`, `master`, `[skip ci]`) using `GITHUB_TOKEN` from `/etc/protator/publish.env`. After 6 hours without fresh entries the README/stats are marked stale and one `publish_hold` webhook alert is sent.
 

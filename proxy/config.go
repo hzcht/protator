@@ -212,6 +212,10 @@ type ExportConfig struct {
 	// strike-free, non-slow, non-forged proven entries ranked by proof count
 	// then latency.
 	StableSize int `toml:"stable_size"`
+	// PACProxy is the host:port advertised by GET /proxy.pac for the forward
+	// HTTP proxy. Empty derives it from server.listen, replacing a wildcard
+	// bind host with the request's Host name.
+	PACProxy string `toml:"pac_proxy"`
 }
 
 // CheckerConfig controls proxy validation.

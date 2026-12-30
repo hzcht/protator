@@ -478,10 +478,13 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `refresh_minutes` | 5 | Snapshot rebuild interval |
 | `list_size` | 1000 | Sample size / max per request |
 | `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
+| `pac_proxy` | `""` | Forward proxy `host:port` advertised by `GET /proxy.pac`; empty derives it from `server.listen`, replacing a wildcard host with the request `Host` name |
 
 `GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. The snapshot is rebuilt every `refresh_minutes`.
 
 `?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty, and key.
+
+`GET /proxy.pac` is a small proxy auto-config script (`function FindProxyForURL(url, host)`) returning `PROXY <pac_proxy>; DIRECT`; an unsafe/invalid `pac_proxy` is ignored and falls back to `server.listen` or `127.0.0.1:8888`.
 
 `format=txt|json|singbox|clash|xray|v2rayn` — `txt` (default) is one proxy URL per line, and `json` returns `{url,schema,host,port}` rows. `format=singbox` requires `stable=1` and returns sing-box outbound objects; `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment; `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped); `format=v2rayn` returns a base64 newline subscription of share links. All formats carry credentials; keep the listener loopback-only. An empty stable slice returns `[]`.
 

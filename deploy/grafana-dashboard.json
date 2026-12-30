@@ -1,0 +1,155 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_queue_proven", "refId": "A"}],
+      "title": "Proven proxies",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0},
+      "id": 2,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_queue_hot", "refId": "A"}],
+      "title": "Hot proxies",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0},
+      "id": 3,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_pool_candidates", "refId": "A"}],
+      "title": "Candidate pool",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0},
+      "id": 4,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_queue_live", "refId": "A"}],
+      "title": "Live queue",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0},
+      "id": 5,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_goroutines", "refId": "A"}],
+      "title": "Goroutines",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0},
+      "id": 6,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "protator_worker_restarts", "refId": "A"}],
+      "title": "Worker restarts",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 7,
+      "targets": [{"expr": "sum by (front) (rate(protator_client_requests_total[5m]))", "legendFormat": "{{front}}", "refId": "A"}],
+      "title": "Client requests by front",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 8,
+      "targets": [
+        {"expr": "sum by (class) (rate(protator_dial_failures_by_class_total[5m]))", "legendFormat": "{{class}}", "refId": "A"},
+        {"expr": "rate(dial_failures_total[5m])", "legendFormat": "dial failures", "refId": "B"},
+        {"expr": "rate(serve_failures_total[5m])", "legendFormat": "serve failures", "refId": "C"}
+      ],
+      "title": "Dial and serving failures",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 9,
+      "targets": [
+        {"expr": "sum by (stage) (rate(protator_check_failures_total[5m]))", "legendFormat": "fail {{stage}}", "refId": "A"},
+        {"expr": "rate(checks_passed_total[5m])", "legendFormat": "passed", "refId": "B"},
+        {"expr": "rate(checks_failed_total[5m])", "legendFormat": "failed", "refId": "C"}
+      ],
+      "title": "Checker outcomes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 10,
+      "targets": [
+        {"expr": "histogram_quantile(0.95, sum by (le) (rate(protator_serve_dial_seconds_bucket[5m])))", "legendFormat": "p95 dial", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, sum by (le) (rate(protator_serve_ttfb_seconds_bucket[5m])))", "legendFormat": "p95 TTFB", "refId": "B"},
+        {"expr": "histogram_quantile(0.50, sum by (le) (rate(protator_serve_dial_seconds_bucket[5m])))", "legendFormat": "p50 dial", "refId": "C"}
+      ],
+      "title": "Serving latency (p50/p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 20},
+      "id": 11,
+      "targets": [
+        {"expr": "rate(export_requests_total[5m])", "legendFormat": "export requests", "refId": "A"},
+        {"expr": "rate(export_proxies_served_total[5m])", "legendFormat": "proxies served", "refId": "B"},
+        {"expr": "rate(export_list_rebuilds_total[5m])", "legendFormat": "list rebuilds", "refId": "C"}
+      ],
+      "title": "Export and collector activity",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["protator"],
+  "templating": {
+    "list": [
+      {
+        "current": {"selected": true, "text": "Prometheus", "value": "Prometheus"},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Datasource",
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Protator",
+  "uid": "protator-overview",
+  "version": 1
+}

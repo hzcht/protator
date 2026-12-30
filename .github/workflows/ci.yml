@@ -137,12 +137,15 @@ jobs:
       - name: build artifacts
         run: |
           mkdir -p dist
-          for target in linux/amd64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 linux/armv7 windows/amd64 darwin/amd64 darwin/arm64; do
             os=${target%/*}
             arch=${target#*/}
+            goarch=$arch
+            extra_env=""
+            if [ "$arch" = armv7 ]; then goarch=arm; extra_env="GOARM=7"; fi
             out="dist/protator-${GITHUB_REF_NAME}-${os}-${arch}"
             if [ "$os" = windows ]; then out="${out}.exe"; fi
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -tags with_utls -trimpath -o "$out" ./main
+            env CGO_ENABLED=0 GOOS=$os GOARCH=$goarch $extra_env go build -tags with_utls -trimpath -o "$out" ./main
           done
           (cd dist && sha256sum protator-* > SHA256SUMS)
           ls -l dist

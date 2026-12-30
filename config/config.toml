@@ -522,6 +522,10 @@ list_size = 1000
 # for a local gate. The gate timer polls ?stable=1 every 2 minutes, so a
 # newly eligible tunnel enters the gate after the next snapshot rebuild.
 stable_size = 12
+# Forward proxy host:port written into GET /proxy.pac (for example
+# "192.168.1.10:8888"). Empty derives it from server.listen, using the
+# request host name when server.listen binds a wildcard address.
+pac_proxy = ""
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:

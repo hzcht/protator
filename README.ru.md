@@ -514,6 +514,18 @@ gofumpt -l main internal proxy
 - [Журнал изменений](CHANGELOG.md) — релизы и изменения.
 - [Политика безопасности](SECURITY.md) · [Участие в разработке](CONTRIBUTING.md)
 
+## Docker и готовые интеграции
+
+Образ публикуется в GHCR для `linux/amd64`, `linux/arm64` и `linux/arm/v7` без браузера/Playwright (`use_browser` выключен):
+
+```bash
+docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:9090:9090 \
+  -v "$PWD/config:/app/config:ro" -v protator-data:/app/data \
+  ghcr.io/hzcht/protator:latest -config /app/config/config.toml
+```
+
+Внутри контейнера слушатели должны быть привязаны к `0.0.0.0` (с `proxy_auth`/`admin_token`), данные лежат в `/app/data`. `GET /proxy.pac` на export-листенере отдаёт PAC-файл для HTTP-прокси (`export.pac_proxy` задаёт адрес явно, иначе берётся `server.listen` и host запроса). `deploy/grafana-dashboard.json` — готовый дашборд Grafana для `deploy/prometheus.yml`.
+
 ## Публикация анонимных прокси
 
 Публикация полностью вынесена из бинарника во внешний скрипт `deploy/publish_proxies.py`: по таймеру `protator-publish.timer` раз в 10 минут он читает `/api/proxies?scope=checked&format=jsonl` у запущенного процесса, оставляет только анонимные `http`/`https`/`socks4`/`socks5` из публичных источников `sites.txt` (без `static://`, `PUBLISH_EXCLUDE_SOURCES` и ручных записей) с `ok_total >= 2`, без серий ошибок, свежие за 30 минут и в пределах бюджета latency, пишет `protator-proxies/` (`http.txt`, `https.txt`, `socks4.txt`, `socks5.txt`, `all.txt`, `README.md`, `stats.json`, `LICENSE`) и коммитит её в тот же репозиторий (`hzcht/protator`, ветка `master`, `[skip ci]`) с токеном из `/etc/protator/publish.env`. После 6 часов без свежих записей README и `stats.json` помечаются как устаревшие и отправляется алерт `publish_hold`.

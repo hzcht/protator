@@ -1,0 +1,14 @@
+data/
+bin/
+bk/
+.opencode/
+.idea/
+.ruff_cache/
+.freebuff/
+deploy/
+problems*.md
+AGENTS.md*
+*.exe
+*.test
+*.out
+coverage*
