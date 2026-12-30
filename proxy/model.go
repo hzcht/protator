@@ -306,6 +306,11 @@ type Candidate struct {
 	TrojanSNI      string
 	TrojanNoTLS    bool
 
+	// WebSocket transport for VLESS/Trojan: Transport is "ws" or "" (raw TCP).
+	Transport     string
+	TransportPath string
+	TransportHost string
+
 	// Shadowsocks-specific fields (when schema == "ss"): the method and the
 	// password (legacy) or base64 PSK (2022), both in decoded URL form.
 	SSMethod   string

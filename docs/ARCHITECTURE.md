@@ -141,7 +141,7 @@ flowchart TB
 
 ### 3.1 VLESS
 
-`dialVLESS` uses uTLS with the requested fingerprint. With `pbk` it performs the REALITY handshake (X25519 + HKDF-SHA256 + AES-GCM session ID + Ed25519 certificate authentication). `sing-vmess` handles the VLESS header, response, and `xtls-rprx-vision` framing (Vision requires `-tags with_utls`). On success, the checker stamps `SetVLESS(...)`, `SetVLESSFP`, `SetGeoIP`. Invalid UUID/flow/pbk/sid/fp combinations are rejected by `validateVLESSParams` at extraction and persistence.
+`dialVLESS` uses uTLS with the requested fingerprint. With `pbk` it performs the REALITY handshake (X25519 + HKDF-SHA256 + AES-GCM session ID + Ed25519 certificate authentication). `sing-vmess` handles the VLESS header, response, and `xtls-rprx-vision` framing (Vision requires `-tags with_utls`). On success, the checker stamps `SetVLESS(...)`, `SetVLESSFP`, `SetTransport`, `SetGeoIP`. `type=ws` performs an HTTP/1.1 WebSocket upgrade (`path`/`host`) over the TLS/uTLS connection before the VLESS stream; Vision (`flow`) is rejected over ws. Invalid UUID/flow/pbk/sid/fp combinations are rejected by `validateVLESSParams` at extraction and persistence.
 
 ### 3.2 Shadowsocks
 
@@ -295,7 +295,7 @@ The dialer uses `github.com/metacubex/utls` with `HelloChrome_Auto` as the defau
 
 ### 9.4 Trojan
 
-`parseTrojanURL` accepts raw TCP only (`type=tcp` or absent; `ws`/`grpc`/`xhttp` and `reality` are rejected). The password is kept in URL form so `#`/`@` round-trip; the token is blanked from the text so the same `host:port` is not emitted anonymously. `security=tls` (default) dials TLS with SNI-or-host and `InsecureSkipVerify`; `none` is plaintext. The handshake carries SHA224(password). Credentials are part of proxy identity everywhere.
+`parseTrojanURL` accepts raw TCP (`type=tcp` or absent) and WebSocket (`type=ws` with `path`/`host`); `grpc`/`xhttp` and `reality` are rejected. The password is kept in URL form so `#`/`@` round-trip; the token is blanked from the text so the same `host:port` is not emitted anonymously. `security=tls` (default) dials TLS with SNI-or-host and `InsecureSkipVerify`; `none` is plaintext. The handshake carries SHA224(password). Credentials are part of proxy identity everywhere.
 
 ### 9.5 Plain-scheme credentials
 

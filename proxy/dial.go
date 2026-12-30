@@ -23,6 +23,7 @@ import (
 	"github.com/sagernet/sing-vmess/vless"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
+	"golang.org/x/net/websocket"
 	"h12.io/socks"
 )
 
@@ -280,6 +281,13 @@ func dialVLESS(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 	if flow != "" && flow != vlessFlowVision {
 		return nil, fmt.Errorf("unsupported VLESS flow %q", flow)
 	}
+	transport, wsPath, wsHost := p.GetTransport()
+	if transport != "" && transport != "ws" {
+		return nil, fmt.Errorf("unsupported VLESS transport %q", transport)
+	}
+	if transport == "ws" && flow != "" {
+		return nil, fmt.Errorf("VLESS flow %q is not supported over ws", flow)
+	}
 	if flow == vlessFlowVision && p.GetVLESSNoTLS() {
 		return nil, errors.New("VLESS Vision requires TLS 1.3 or REALITY")
 	}
@@ -303,10 +311,14 @@ func dialVLESS(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 
 	tconn := rawConn
 	if !p.GetVLESSNoTLS() {
+		nextProtos := []string{"h2", "http/1.1"}
+		if transport == "ws" {
+			nextProtos = []string{"http/1.1"}
+		}
 		tlsConfig := &utls.Config{
 			ServerName:         sni,
 			InsecureSkipVerify: true, // REALITY authenticates separately; standard VLESS lists use self-signed nodes.
-			NextProtos:         []string{"h2", "http/1.1"},
+			NextProtos:         nextProtos,
 			MinVersion:         utls.VersionTLS12,
 		}
 		if p.GetVLESSPbk() != "" {
@@ -329,6 +341,15 @@ func dialVLESS(p *Proxy, timeout time.Duration, ctx context.Context, network, ad
 			}
 			tconn = uconn
 		}
+	}
+
+	if transport == "ws" {
+		wsConn, err := wrapWSConn(tconn, timeout, p, wsPath, wsHost)
+		if err != nil {
+			_ = tconn.Close()
+			return nil, err
+		}
+		tconn = wsConn
 	}
 
 	host, portStr, err := net.SplitHostPort(addr)
@@ -409,6 +430,10 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 	}
 	sum := sha256.Sum224([]byte(pw))
 
+	transport, wsPath, wsHost := p.GetTransport()
+	if transport != "" && transport != "ws" {
+		return nil, fmt.Errorf("unsupported trojan transport %q", transport)
+	}
 	conn, err := dialTCP(ctx, timeout, network, p.Addr())
 	if err != nil {
 		return nil, err
@@ -420,10 +445,14 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 			// back to the proxy host, never to the tunneled target.
 			sni = p.Host
 		}
-		tconn := tls.Client(conn, &tls.Config{
+		tlsConfig := &tls.Config{
 			ServerName:         sni,
 			InsecureSkipVerify: true, // #nosec G402 -- proxy nodes are self-signed; REALITY authenticates separately
-		})
+		}
+		if transport == "ws" {
+			tlsConfig.NextProtos = []string{"http/1.1"}
+		}
+		tconn := tls.Client(conn, tlsConfig)
 		_ = tconn.SetDeadline(time.Now().Add(timeout))
 		if err := tconn.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
@@ -432,11 +461,56 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 		_ = tconn.SetDeadline(time.Time{})
 		conn = tconn
 	}
+	if transport == "ws" {
+		wsConn, err := wrapWSConn(conn, timeout, p, wsPath, wsHost)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		conn = wsConn
+	}
 	if err := trojanHandshake(conn, sum[:], addr, timeout); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
 	return conn, nil
+}
+
+// wrapWSConn performs the WebSocket HTTP upgrade announced by VLESS/Trojan
+// entries (type=ws) over an already-established TCP/TLS connection. The
+// returned websocket.Conn implements net.Conn; VLESS/Trojan frames travel as
+// WebSocket frames on top of it.
+func wrapWSConn(conn net.Conn, timeout time.Duration, p *Proxy, path, hostHeader string) (net.Conn, error) {
+	if path == "" {
+		path = "/"
+	}
+	if path[0] != '/' {
+		path = "/" + path
+	}
+	if hostHeader == "" {
+		hostHeader = strings.Trim(strings.TrimSpace(p.Host), "[]")
+	}
+	location, err := url.Parse("ws://" + hostHeader + path)
+	if err != nil || location.Host == "" {
+		return nil, fmt.Errorf("invalid ws transport path/host")
+	}
+	origin := &url.URL{Scheme: "http", Host: hostHeader}
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	ws, err := websocket.NewClient(&websocket.Config{
+		Location: location,
+		Origin:   origin,
+		Version:  websocket.ProtocolVersionHybi13,
+	}, conn)
+	if err != nil {
+		return nil, fmt.Errorf("ws handshake: %w", err)
+	}
+	if err := ws.SetDeadline(time.Time{}); err != nil {
+		_ = ws.Close()
+		return nil, err
+	}
+	return ws, nil
 }
 
 // dialFailClass is the operator-facing cause of a failed dial.

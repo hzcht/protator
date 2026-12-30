@@ -181,7 +181,9 @@ type subOutbound struct {
 	Flow       string  `json:"flow"`
 	TLS        *subTLS `json:"tls"`
 	Transport  *struct {
-		Type string `json:"type"`
+		Type    string            `json:"type"`
+		Path    string            `json:"path"`
+		Headers map[string]string `json:"headers"`
 	} `json:"transport"`
 	CongestionControl string `json:"congestion_control"`
 	UDPRelayMode      string `json:"udp_relay_mode"`
@@ -201,6 +203,34 @@ type subStream struct {
 		ShortID     string `json:"shortId"`
 		SpiderX     string `json:"spiderX"`
 	} `json:"realitySettings"`
+	WSSettings *struct {
+		Path    string            `json:"path"`
+		Headers map[string]string `json:"headers"`
+	} `json:"wsSettings"`
+}
+
+func headerHost(headers map[string]string) string {
+	for k, v := range headers {
+		if strings.EqualFold(k, "host") {
+			return v
+		}
+	}
+	return ""
+}
+
+func clashHeaderHost(v any) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	for k, val := range m {
+		if strings.EqualFold(k, "host") {
+			if s, ok := val.(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func candidateFromOutboundJSON(raw json.RawMessage) (Candidate, bool) {
@@ -226,7 +256,16 @@ func candidateFromXrayOutbound(o *subOutbound) (Candidate, bool) {
 	if network == "" {
 		network = "tcp"
 	}
-	if network != "tcp" && network != "raw" {
+	wsPath, wsHost := "", ""
+	switch network {
+	case "tcp", "raw":
+		network = "tcp"
+	case "ws":
+		if stream.WSSettings != nil {
+			wsPath = stream.WSSettings.Path
+			wsHost = headerHost(stream.WSSettings.Headers)
+		}
+	default:
 		return Candidate{}, false
 	}
 	security := strings.ToLower(strings.TrimSpace(stream.Security))
@@ -253,11 +292,18 @@ func candidateFromXrayOutbound(o *subOutbound) (Candidate, bool) {
 		if v.Address == "" || v.Port <= 0 || u.ID == "" {
 			return Candidate{}, false
 		}
+		if network == "ws" && u.Flow != "" {
+			return Candidate{}, false
+		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
 		q.Set("security", security)
 		if u.Flow != "" {
 			q.Set("flow", u.Flow)
+		}
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
 		}
 		if security == "reality" && stream.RealitySettings != nil {
 			r := stream.RealitySettings
@@ -291,10 +337,14 @@ func candidateFromXrayOutbound(o *subOutbound) (Candidate, bool) {
 			return Candidate{}, false
 		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
 		q.Set("security", security)
 		if stream.TLSSettings != nil {
 			q.Set("sni", stream.TLSSettings.ServerName)
+		}
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
 		}
 		return parseTrojanURL(trojanShareLink(v.Password, v.Address, v.Port, q))
 	case "shadowsocks":
@@ -322,7 +372,18 @@ func candidateFromSingBoxOutbound(o *subOutbound) (Candidate, bool) {
 	if o.Server == "" || o.ServerPort <= 0 {
 		return Candidate{}, false
 	}
-	if o.Transport != nil && o.Transport.Type != "" && o.Transport.Type != "tcp" && o.Transport.Type != "raw" {
+	network := ""
+	wsPath, wsHost := "", ""
+	if o.Transport != nil {
+		network = strings.ToLower(strings.TrimSpace(o.Transport.Type))
+	}
+	switch network {
+	case "", "tcp", "raw":
+		network = "tcp"
+	case "ws":
+		wsPath = o.Transport.Path
+		wsHost = headerHost(o.Transport.Headers)
+	default:
 		return Candidate{}, false
 	}
 	tlsEnabled := o.TLS != nil && o.TLS.Enabled
@@ -345,11 +406,18 @@ func candidateFromSingBoxOutbound(o *subOutbound) (Candidate, bool) {
 		if o.UUID == "" {
 			return Candidate{}, false
 		}
+		if network == "ws" && o.Flow != "" {
+			return Candidate{}, false
+		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
 		q.Set("security", security)
 		if o.Flow != "" {
 			q.Set("flow", o.Flow)
+		}
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
 		}
 		if sni != "" {
 			q.Set("sni", sni)
@@ -368,10 +436,14 @@ func candidateFromSingBoxOutbound(o *subOutbound) (Candidate, bool) {
 			return Candidate{}, false
 		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
 		q.Set("security", security)
 		if sni != "" {
 			q.Set("sni", sni)
+		}
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
 		}
 		return parseTrojanURL(trojanShareLink(o.Password, o.Server, o.ServerPort, q))
 	case "shadowsocks":
@@ -412,7 +484,16 @@ func candidateFromClashProxy(m map[string]any) (Candidate, bool) {
 	}
 	typ := strings.ToLower(clashString(m, "type"))
 	network := strings.ToLower(clashString(m, "network"))
-	if network != "" && network != "tcp" && network != "raw" {
+	wsPath, wsHost := "", ""
+	switch network {
+	case "", "tcp", "raw":
+		network = "tcp"
+	case "ws":
+		if opts, ok := m["ws-opts"].(map[string]any); ok {
+			wsPath = clashString(opts, "path")
+			wsHost = clashHeaderHost(opts["headers"])
+		}
+	default:
 		return Candidate{}, false
 	}
 	switch typ {
@@ -421,8 +502,16 @@ func candidateFromClashProxy(m map[string]any) (Candidate, bool) {
 		if uuid == "" {
 			return Candidate{}, false
 		}
+		flow := clashString(m, "flow")
+		if network == "ws" && flow != "" {
+			return Candidate{}, false
+		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
+		}
 		security := "none"
 		if clashBool(m, "tls") {
 			security = "tls"
@@ -437,7 +526,7 @@ func candidateFromClashProxy(m map[string]any) (Candidate, bool) {
 		if sni := firstNonEmpty(clashString(m, "servername"), clashString(m, "sni")); sni != "" {
 			q.Set("sni", sni)
 		}
-		if flow := clashString(m, "flow"); flow != "" {
+		if flow != "" {
 			q.Set("flow", flow)
 		}
 		if fp := firstNonEmpty(clashString(m, "client-fingerprint"), clashString(m, "fingerprint")); fp != "" {
@@ -459,8 +548,12 @@ func candidateFromClashProxy(m map[string]any) (Candidate, bool) {
 			}
 		}
 		q := url.Values{}
-		q.Set("type", "tcp")
+		q.Set("type", network)
 		q.Set("security", security)
+		if network == "ws" {
+			q.Set("path", wsPath)
+			q.Set("host", wsHost)
+		}
 		if sni := firstNonEmpty(clashString(m, "sni"), clashString(m, "servername")); sni != "" {
 			q.Set("sni", sni)
 		}

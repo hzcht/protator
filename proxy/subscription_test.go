@@ -28,8 +28,8 @@ func TestParseSubscriptionXrayJSON(t *testing.T) {
 	if !ok {
 		t.Fatal("Xray subscription not recognised")
 	}
-	if len(cands) != 4 {
-		t.Fatalf("got %d candidates (%+v), want 4", len(cands), cands)
+	if len(cands) != 5 {
+		t.Fatalf("got %d candidates (%+v), want 5", len(cands), cands)
 	}
 	byHost := map[string]Candidate{}
 	for _, c := range cands {
@@ -49,8 +49,8 @@ func TestParseSubscriptionXrayJSON(t *testing.T) {
 	if c := byHost["5.6.7.8"]; c.Schema != "vless" || c.VLESSPbk != "7z_cAFCSPADPUG_UdqyR1RxRSlSbFIPLWknyOuz-vlQ" || c.VLESSSid != "0123abcd" || c.VLESSFlow != "xtls-rprx-vision" || c.VLESSNoTLS {
 		t.Errorf("reality vless = %+v", c)
 	}
-	if _, ok := byHost["4.5.6.7"]; ok {
-		t.Error("ws transport should be skipped")
+	if c := byHost["4.5.6.7"]; c.Schema != "vless" || c.Transport != "ws" {
+		t.Errorf("ws vless = %+v", c)
 	}
 
 	// Through the production extractor: same candidates, no regex junk from the
@@ -77,8 +77,8 @@ func TestParseSubscriptionSingBoxJSON(t *testing.T) {
 	if !ok {
 		t.Fatal("sing-box subscription not recognised")
 	}
-	if len(cands) != 5 {
-		t.Fatalf("got %d candidates (%+v), want 5", len(cands), cands)
+	if len(cands) != 6 {
+		t.Fatalf("got %d candidates (%+v), want 6", len(cands), cands)
 	}
 	byHost := map[string]Candidate{}
 	for _, c := range cands {
@@ -99,8 +99,8 @@ func TestParseSubscriptionSingBoxJSON(t *testing.T) {
 	if c := byHost["5.6.7.8"]; c.Schema != "tuic" || c.TUIC.Password != "tuicpass" || c.TUIC.Congestion != "bbr" || !c.TUIC.Insecure {
 		t.Errorf("tuic = %+v", c)
 	}
-	if _, ok := byHost["6.7.8.9"]; ok {
-		t.Error("ws transport should be skipped")
+	if c := byHost["6.7.8.9"]; c.Schema != "vless" || c.Transport != "ws" {
+		t.Errorf("ws vless = %+v", c)
 	}
 }
 

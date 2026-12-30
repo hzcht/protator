@@ -17,11 +17,11 @@ universal patterns in `proxy/extract.go`, share links in
 | `[ipv6]:port` | bracketed literal only; bare IPv6 is not parsed |
 | spys.one JS ports | `document.write(":"+(a^b)+...)` decoded without a browser |
 | whole-body base64 | padded or unpadded; see below |
-| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP only (ws, grpc and xhttp are rejected); credentials are carried end to end; `host:port/?…` with an optional empty path is accepted, and a `#fragment` is dropped |
+| `trojan://` / `vless://` | `proxy/extract_share.go`; raw TCP or WebSocket (`type=ws` with `path`/`host`; grpc and xhttp are rejected); credentials are carried end to end; `host:port/?…` with an optional empty path is accepted, and a `#fragment` is dropped |
 | `ss://` | `proxy/shadowsocks.go`; SIP002 and legacy forms; AEAD 2017 and 2022 over TCP only |
 | `hy2://` / `hysteria2://` | `proxy/hysteria2.go`; UDP/QUIC with HTTP/3 authentication; `auth`, `sni`/`peer`, `insecure`; no-auth servers supported; Salamander, port hopping and `pinSHA256` are rejected |
 | `tuic://uuid:password@ip:port` | `proxy/tuic.go`; TUIC v5 over UDP/QUIC; `version=5`, `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`; UDP relay is not exposed |
-| client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, ws/grpc transports and Clash obfs are skipped. Recognised documents bypass regex extraction; other JSON falls through (a `"proxies":["ip:port", …]` list of plain strings is not a Clash profile and falls through to the extractor). `collector.static_links_file` may hold share links or any of these documents and is emitted as source `static://<path>` |
+| client-config subscriptions | `proxy/subscription.go`: Xray/V2Ray JSON (`outbounds[]`, single config or an array of per-device configs), sing-box JSON (`outbounds[]` with `type`), Clash JSON/YAML `proxies:` — VLESS (TLS/REALITY), Trojan, Shadowsocks, Hysteria2 and TUIC outbounds become the same candidates as share links; unsupported types, grpc/xhttp transports and Clash obfs are skipped (ws with path/host is supported for VLESS/Trojan). Recognised documents bypass regex extraction; other JSON falls through (a `"proxies":["ip:port", …]` list of plain strings is not a Clash profile and falls through to the extractor). `collector.static_links_file` may hold share links or any of these documents and is emitted as source `static://<path>` |
 
 The bare credential form is best effort: its userinfo class has no leading
 boundary and permits hyphens, so a token glued to prose
@@ -176,7 +176,7 @@ Restrictions pinned by tests:
   `ProxyMeta.proxyAuth`, Basic in CONNECT, RFC 1929 on SOCKS5 —
   `proxy/auth_test.go`). Socks4 has no auth in the protocol.
 - **`vmess://`**: needs a VMess AEAD transport; no extraction pattern.
-- **Rejected transports**: `type=ws`/`grpc` and `reality` for Trojan; for
+- **Rejected transports**: `type=grpc`/`xhttp` and `reality` for Trojan; for
   `ss://`: `rc4-md5`, stream ciphers, any non-empty `plugin=` query, and
   unknown methods. Rejection happens at extraction.
 

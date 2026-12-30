@@ -236,10 +236,12 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	p := &Proxy{Schema: schema, Host: cand.Host, Port: cand.Port, meta: &ProxyMeta{}}
 	if schema == "trojan" {
 		p.SetTrojan(cand.TrojanPassword, cand.TrojanSNI, cand.TrojanNoTLS)
+		p.SetTransport(cand.Transport, cand.TransportPath, cand.TransportHost)
 	}
 	if schema == "vless" {
 		p.SetVLESS(cand.VLESSUUID, cand.VLESSFlow, cand.VLESSSNI, cand.VLESSPbk, cand.VLESSSid, cand.VLESSSpider, cand.VLESSNoTLS)
 		p.SetVLESSFP(cand.VLESSFP)
+		p.SetTransport(cand.Transport, cand.TransportPath, cand.TransportHost)
 	}
 	if schema == "ss" {
 		p.SetSS(cand.SSMethod, cand.SSPassword)

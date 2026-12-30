@@ -150,7 +150,7 @@ func TestParseTrojanURL(t *testing.T) {
 		{"trojan://FNWzI4OwPTNgAFZUUUFjx19m5YfLo3qNXt07tCQ3lZw%3D@65.109.219.124:41393?security=none&type=tcp", true, "65.109.219.124", 41393, "FNWzI4OwPTNgAFZUUUFjx19m5YfLo3qNXt07tCQ3lZw%3D", "", true},
 		{"trojan://pw@host.example:443?type=raw", true, "host.example", 443, "pw", "", false},
 		{"trojan://pw@host.example:443/?type=tcp&security=tls", true, "host.example", 443, "pw", "", false},
-		{"trojan://pw@host.example:443/?type=ws&path=/x", false, "", 0, "", "", false},
+		{"trojan://pw@host.example:443/?type=ws&path=/x", true, "host.example", 443, "pw", "", false},
 		{"trojan://pw@host.example:443/?type=grpc", false, "", 0, "", "", false},
 		{"trojan://pw@host.example:443?type=xhttp", false, "", 0, "", "", false},
 		{"trojan://pw@host.example:443?security=reality&type=tcp", false, "", 0, "", "", false},
@@ -207,10 +207,20 @@ plain 9.9.9.9:8080 still works
 		t.Fatalf("tcp trojan entry missing: %v", byKey)
 	}
 	// ws/grpc entries never become candidates…
-	for k := range byKey {
-		if strings.Contains(k, "FH72359861") || strings.Contains(k, "GRPCPW") {
-			t.Fatalf("non-tcp trojan entry leaked: %q", k)
+	wsFound := false
+	for k, c := range byKey {
+		if strings.Contains(k, "FH72359861") {
+			if c.Transport != "ws" || c.TransportPath != "/x" {
+				t.Fatalf("ws trojan entry lost transport metadata: %+v", c)
+			}
+			wsFound = true
 		}
+		if strings.Contains(k, "GRPCPW") {
+			t.Fatalf("grpc trojan entry leaked: %q", k)
+		}
+	}
+	if !wsFound {
+		t.Fatal("ws trojan entry missing from extraction")
 	}
 	// …and the trojan socket is not re-emitted as a bare unknown-schema
 	// candidate that would burn a multi-protocol check for nothing.

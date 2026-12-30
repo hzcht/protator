@@ -8,9 +8,9 @@ import (
 
 // Share-link protocols: trojan:// and vless:// URLs, as published on list
 // pages and in telegram dumps. ss:// is handled in shadowsocks.go.
-// Transports that cannot dial over the supported transport (ws, grpc, xhttp)
-// are rejected here; vless accepts reality/TLS, trojan accepts TLS and plain
-// TCP.
+// Raw TCP and WebSocket (type=ws with path/host) are dialed; grpc/xhttp are
+// rejected here. vless accepts reality/TLS/none, trojan accepts TLS and plain
+// TLS/plaintext.
 
 // parseTrojanURL parses one trojan:// share link into a Candidate.
 // Format: trojan://password@host:port?sni=...&type=...&security=...#remarks
@@ -39,7 +39,7 @@ func parseTrojanURL(token string) (Candidate, bool) {
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
 		query, rest = rest[i+1:], rest[:i]
 	}
-	var typ, security, sni string
+	var typ, security, sni, path, hostHeader string
 	if query != "" {
 		q, err := url.ParseQuery(query)
 		if err != nil {
@@ -48,9 +48,13 @@ func parseTrojanURL(token string) (Candidate, bool) {
 		typ = strings.ToLower(q.Get("type"))
 		security = strings.ToLower(q.Get("security"))
 		sni = q.Get("sni")
+		path = q.Get("path")
+		hostHeader = q.Get("host")
 	}
 	switch typ {
 	case "", "tcp", "raw":
+		typ = ""
+	case "ws":
 	default:
 		return Candidate{}, false
 	}
@@ -80,6 +84,7 @@ func parseTrojanURL(token string) (Candidate, bool) {
 	return Candidate{
 		Schema: "trojan", Host: host, Port: port,
 		TrojanPassword: pw, TrojanSNI: sni, TrojanNoTLS: security == "none",
+		Transport: typ, TransportPath: path, TransportHost: hostHeader,
 	}, true
 }
 
@@ -103,7 +108,7 @@ func parseVLESSURL(token string) (Candidate, bool) {
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
 		query, rest = rest[i+1:], rest[:i]
 	}
-	var typ, security, flow, sni, pbk, sid, spider, fp string
+	var typ, security, flow, sni, pbk, sid, spider, fp, path, hostHeader string
 	if query != "" {
 		q, err := url.ParseQuery(query)
 		if err != nil {
@@ -120,9 +125,16 @@ func parseVLESSURL(token string) (Candidate, bool) {
 			spider = q.Get("spiderX")
 		}
 		fp = q.Get("fp")
+		path = q.Get("path")
+		hostHeader = q.Get("host")
 	}
 	switch typ {
 	case "", "tcp", "raw":
+		typ = ""
+	case "ws":
+		if flow != "" {
+			return Candidate{}, false
+		}
 	default:
 		return Candidate{}, false
 	}
@@ -161,6 +173,7 @@ func parseVLESSURL(token string) (Candidate, bool) {
 		VLESSUUID: uuid, VLESSFlow: flow, VLESSSNI: sni,
 		VLESSPbk: pbk, VLESSSid: sid, VLESSSpider: spider, VLESSFP: fp,
 		VLESSNoTLS: noTLS,
+		Transport:  typ, TransportPath: path, TransportHost: hostHeader,
 	}, true
 }
 

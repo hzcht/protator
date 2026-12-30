@@ -15,12 +15,14 @@ import (
 
 type vlessMeta struct {
 	UUID, Flow, SNI, Pbk, Sid, Spider, FP string
+	Transport, Path, Host                 string
 	NoTLS                                 bool
 }
 
 type trojanMeta struct {
-	Password, SNI string
-	NoTLS         bool
+	Password, SNI         string
+	Transport, Path, Host string
+	NoTLS                 bool
 }
 
 type ssMeta struct {
@@ -281,6 +283,59 @@ func (p *Proxy) SetVLESS(uuid, flow, sni, pbk, sid, spider string, noTLS bool) {
 	p.meta.setVLESS(uuid, flow, sni, pbk, sid, spider, noTLS)
 }
 
+// SetTransport stores the VLESS/Trojan WebSocket transport ("ws") and its
+// path/Host header. Empty transport means plain TCP. Copy-on-write on the
+// protocol's atomic metadata pointer, like SetVLESSFP.
+func (p *Proxy) SetTransport(transport, path, host string) {
+	p.ensureMeta()
+	transport = strings.ToLower(strings.TrimSpace(transport))
+	if transport == "tcp" || transport == "raw" {
+		transport = ""
+	}
+	switch p.Schema {
+	case "vless":
+		for {
+			old := p.meta.vless.Load()
+			next := vlessMeta{}
+			if old != nil {
+				next = *old
+			}
+			next.Transport, next.Path, next.Host = transport, path, host
+			if p.meta.vless.CompareAndSwap(old, &next) {
+				return
+			}
+		}
+	case "trojan":
+		for {
+			old := p.meta.trojan.Load()
+			next := trojanMeta{}
+			if old != nil {
+				next = *old
+			}
+			next.Transport, next.Path, next.Host = transport, path, host
+			if p.meta.trojan.CompareAndSwap(old, &next) {
+				return
+			}
+		}
+	}
+}
+
+// GetTransport returns the VLESS/Trojan transport ("ws" or ""), path and Host.
+func (p *Proxy) GetTransport() (transport, path, host string) {
+	if p.meta == nil {
+		return "", "", ""
+	}
+	switch p.Schema {
+	case "vless":
+		m := p.meta.vlessValue()
+		return m.Transport, m.Path, m.Host
+	case "trojan":
+		m := p.meta.trojanValue()
+		return m.Transport, m.Path, m.Host
+	}
+	return "", "", ""
+}
+
 // GetVLESSNoTLS reports security=none (plaintext VLESS, no TLS layer).
 func (p *Proxy) GetVLESSNoTLS() bool {
 	if p.meta == nil {
@@ -496,23 +551,35 @@ func buildVLESSQuery(p *Proxy) string {
 	if p.GetVLESSNoTLS() {
 		params = append(params, "security=none")
 	}
+	if t, path, host := p.GetTransport(); t == "ws" {
+		add("type", "ws")
+		add("path", path)
+		add("host", host)
+	}
 	if len(params) > 0 {
 		return "?" + strings.Join(params, "&")
 	}
 	return ""
 }
 
-// buildTrojanQuery renders the persisted trojan parameters: only the SNI
-// override (empty = dial falls back to host) and the plaintext marker.
-// The password rides in userinfo, not here; transport type is always TCP
-// (ws/grpc entries are rejected at extraction, so there is nothing to keep).
+// buildTrojanQuery renders the persisted trojan parameters: the SNI override
+// (empty = dial falls back to host), the plaintext marker, and ws transport
+// fields when present. The password rides in userinfo, not here.
 func buildTrojanQuery(p *Proxy) string {
 	var params []string
-	if p.GetTrojanSNI() != "" {
-		params = append(params, "sni="+p.GetTrojanSNI())
+	add := func(key, value string) {
+		if value != "" {
+			params = append(params, key+"="+url.QueryEscape(value))
+		}
 	}
+	add("sni", p.GetTrojanSNI())
 	if p.GetTrojanNoTLS() {
 		params = append(params, "security=none")
+	}
+	if t, path, host := p.GetTransport(); t == "ws" {
+		add("type", "ws")
+		add("path", path)
+		add("host", host)
 	}
 	if len(params) > 0 {
 		return "?" + strings.Join(params, "&")

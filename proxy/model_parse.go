@@ -74,6 +74,7 @@ func ParseProxyLine(line string) (*Proxy, error) {
 	}
 	// Handle VLESS URL parameters (uuid, flow, sni, pbk, sid, spider)
 	vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider, vlessFP, vlessSecurity := "", "", "", "", "", "", "", ""
+	vlessTransport, vlessPath, vlessHost := "", "", ""
 	vlessNoTLS := false
 	if schema == "vless" {
 		// Format: vless://uuid@host:port?flow=...&sni=...&pbk=...&sid=...&spider=...
@@ -106,9 +107,17 @@ func ParseProxyLine(line string) (*Proxy, error) {
 			case "fp":
 				vlessFP = v
 			case "type":
-				if v != "" && v != "tcp" && v != "raw" {
+				switch strings.ToLower(v) {
+				case "", "tcp", "raw":
+				case "ws":
+					vlessTransport = "ws"
+				default:
 					return nil, fmt.Errorf("unsupported VLESS transport %q", v)
 				}
+			case "path":
+				vlessPath = v
+			case "host":
+				vlessHost = v
 			case "security":
 				switch v {
 				case "", "tls", "reality":
@@ -123,6 +132,9 @@ func ParseProxyLine(line string) (*Proxy, error) {
 		if err := validateVLESSParams(vlessUUID, vlessFlow, vlessPbk, vlessSid, vlessFP, vlessSecurity, vlessNoTLS); err != nil {
 			return nil, err
 		}
+		if vlessTransport == "ws" && vlessFlow != "" {
+			return nil, fmt.Errorf("unsupported VLESS flow %q over ws", vlessFlow)
+		}
 	}
 
 	// Handle trojan URL parameters (password in userinfo, sni, security).
@@ -132,6 +144,7 @@ func ParseProxyLine(line string) (*Proxy, error) {
 	// round trip for passwords containing #/@/? (LastIndex(@) still splits
 	// userinfo correctly; # and ? would not survive a decode/re-encode).
 	trojanPassword, trojanSNI, trojanNoTLS := "", "", false
+	trojanTransport, trojanPath, trojanHost := "", "", ""
 	if schema == "trojan" {
 		if at := strings.LastIndex(rest, "@"); at >= 0 {
 			trojanPassword = rest[:at]
@@ -148,6 +161,18 @@ func ParseProxyLine(line string) (*Proxy, error) {
 				trojanSNI = p.val
 			case "security":
 				trojanNoTLS = p.val == "none"
+			case "type":
+				switch strings.ToLower(p.val) {
+				case "", "tcp", "raw":
+				case "ws":
+					trojanTransport = "ws"
+				default:
+					return nil, fmt.Errorf("unsupported trojan transport %q", p.val)
+				}
+			case "path":
+				trojanPath = p.val
+			case "host":
+				trojanHost = p.val
 			}
 		}
 	}
@@ -206,9 +231,11 @@ func ParseProxyLine(line string) (*Proxy, error) {
 	if schema == "vless" {
 		p.SetVLESS(vlessUUID, vlessFlow, vlessSNI, vlessPbk, vlessSid, vlessSpider, vlessNoTLS)
 		p.SetVLESSFP(vlessFP)
+		p.SetTransport(vlessTransport, vlessPath, vlessHost)
 	}
 	if schema == "trojan" {
 		p.SetTrojan(trojanPassword, trojanSNI, trojanNoTLS)
+		p.SetTransport(trojanTransport, trojanPath, trojanHost)
 	}
 	if proxyAuth != "" {
 		p.SetProxyAuth(proxyAuth)
@@ -254,6 +281,7 @@ func splitQueryParams(rest string) (string, []queryParam) {
 }
 
 func candidateFromProxy(p *Proxy, source string) Candidate {
+	tr, trPath, trHost := p.GetTransport()
 	return Candidate{
 		Host:           p.Host,
 		Port:           p.Port,
@@ -270,6 +298,9 @@ func candidateFromProxy(p *Proxy, source string) Candidate {
 		TrojanPassword: p.GetTrojanPassword(),
 		TrojanSNI:      p.GetTrojanSNI(),
 		TrojanNoTLS:    p.GetTrojanNoTLS(),
+		Transport:      tr,
+		TransportPath:  trPath,
+		TransportHost:  trHost,
 		SSMethod:       p.GetSSMethod(),
 		SSPassword:     p.GetSSPassword(),
 		Hy2Auth:        p.GetHy2Auth(),

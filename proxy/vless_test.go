@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -97,10 +96,10 @@ func TestParseVLESSURL(t *testing.T) {
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443", true, "host.example", 443, testVLESSUUID, "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=none&type=tcp", true, "host.example", 443, testVLESSUUID, "", true},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443/?encryption=none&security=tls&sni=example.com&type=tcp", true, "host.example", 443, testVLESSUUID, "example.com", false},
-		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443/?type=ws&path=/x", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443/?type=ws&path=/x", true, "host.example", 443, testVLESSUUID, "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443/?type=grpc", false, "", 0, "", "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=01&sni=x.com", true, "host.example", 443, testVLESSUUID, "x.com", false},
-		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?type=ws&path=/x", false, "", 0, "", "", false},
+		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?type=ws&path=/x", true, "host.example", 443, testVLESSUUID, "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?type=grpc", false, "", 0, "", "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=xtls", false, "", 0, "", "", false},
 		{"vless://d342d11e-d424-4583-b36e-524ab1f0afa4@host.example:443?security=reality", false, "", 0, "", "", false},
@@ -149,10 +148,19 @@ plain 9.9.9.9:8080 still works
 	if _, ok := byKey["vless:d342d11e-d424-4583-b36e-524ab1f0afa7@8.8.8.8:443"]; !ok {
 		t.Fatalf("uppercase ASCII scheme entry missing: %v", byKey)
 	}
-	for k := range byKey {
-		if strings.Contains(k, "d342d11e-d424-4583-b36e-524ab1f0afa6") {
-			t.Fatalf("ws vless entry leaked: %q", k)
+	wsFound := false
+	for _, c := range cands {
+		if c.VLESSUUID == "d342d11e-d424-4583-b36e-524ab1f0afa6" {
+			if c.Transport != "ws" {
+				t.Fatalf("ws vless entry lost transport: %+v", c)
+			}
+			wsFound = true
 		}
+	}
+	if !wsFound {
+		t.Fatal("ws vless entry missing from extraction")
+	}
+	for k := range byKey {
 		if k == "node.example:443" {
 			t.Fatalf("vless socket double-emitted as bare: %q", k)
 		}
