@@ -138,7 +138,7 @@ func SweepOrphanTMP(dirs ...string) {
 }
 
 // SavePrivateListAtomic persists the URLs of private/paid proxies so their
-// class survives a restart even though proxy.lst stores URLs only.
+// class survives a restart even though the list itself is URL-only.
 func SavePrivateListAtomic(path string, proxies []*Proxy) error {
 	if path == "" {
 		return nil
@@ -187,16 +187,25 @@ func SaveBucketAtomic(path string, proxies []*Proxy, maxBytes int64) error {
 	// costs no allocation at all; only the surviving tail is ever rendered.
 	// (Rendering every entry up front allocated the whole queue — tens of
 	// megabytes of short-lived strings on every save.)
+	// Optional "\t<source>" attribution suffix (same idea as the candidate
+	// pool): without it a restart drops the sites.txt origin of every seeded
+	// proxy and the publication feed can no longer tell public from local.
+	srcLen := func(p *Proxy) int64 {
+		if s := p.Source(); s != "" {
+			return int64(len(s)) + 1
+		}
+		return 0
+	}
 	var total int64
 	for _, p := range proxies {
-		total += int64(p.URLLen()) + 1
+		total += int64(p.URLLen()) + 1 + srcLen(p)
 	}
 	if total > maxBytes {
 		// Walk backwards until the suffix stops fitting; O(n), and it stops at
 		// the budget instead of measuring the whole queue.
 		lo, kept := len(proxies), int64(0)
 		for i := len(proxies) - 1; i >= 0; i-- {
-			kept += int64(proxies[i].URLLen()) + 1
+			kept += int64(proxies[i].URLLen()) + 1 + srcLen(proxies[i])
 			if kept > maxBytes {
 				break
 			}
@@ -222,22 +231,35 @@ func SaveBucketAtomic(path string, proxies []*Proxy, maxBytes int64) error {
 		line := make([]byte, 0, 128)
 		for i, p := range proxies {
 			line = p.AppendURL(line[:0])
+			src := p.Source()
+			suffix := int64(0)
+			if src != "" {
+				suffix = int64(len(src)) + 1
+			}
 			// The measurement pass above selected exactly this suffix to fit
 			// the budget, so the per-line check never fires in normal saves
-			// (URLLen == len(AppendURL) byte for byte). The guard stays as a
-			// damage cap — but it must exempt the first line, or it undoes
-			// the forced-keep decision above and writes the empty file that
+			// (URLLen + suffix == written bytes). The guard stays as a damage
+			// cap — but it must exempt the first line, or it undoes the
+			// forced-keep decision above and writes the empty file that
 			// decision exists to prevent.
-			if i > 0 && size+int64(len(line))+1 > maxBytes {
+			if i > 0 && size+int64(len(line))+1+suffix > maxBytes {
 				break
 			}
 			if _, err := bw.Write(line); err != nil {
 				return err
 			}
+			if src != "" {
+				if err := bw.WriteByte('\t'); err != nil {
+					return err
+				}
+				if _, err := bw.WriteString(src); err != nil {
+					return err
+				}
+			}
 			if err := bw.WriteByte('\n'); err != nil {
 				return err
 			}
-			size += int64(len(line)) + 1
+			size += int64(len(line)) + 1 + suffix
 		}
 		return bw.Flush()
 	})

@@ -245,7 +245,8 @@ func readQueueCapped(path string, maxLines int) []*Proxy {
 	seen := make(map[string]struct{}, len(lines))
 	out := make([]*Proxy, 0, len(lines))
 	for _, l := range lines {
-		p, err := ParseProxyLine(l)
+		urlPart, src, _ := strings.Cut(l, "\t")
+		p, err := ParseProxyLine(urlPart)
 		if err != nil {
 			continue
 		}
@@ -253,6 +254,12 @@ func readQueueCapped(path string, maxLines int) []*Proxy {
 			continue
 		}
 		seen[p.Key()] = struct{}{}
+		if src = strings.TrimSpace(src); src != "" {
+			p.SetSource(src)
+			if strings.HasPrefix(src, "private://") {
+				p.SetPrivate(true)
+			}
+		}
 		out = append(out, p)
 	}
 	return out

@@ -193,7 +193,7 @@ flowchart TB
 ## 5. Data lifecycle
 
 - Collection deduplicates emitted candidates for 10 minutes (`seenRecently`) and tags each with its source URL.
-- Validated proxies enter the bucket and `good_proxies.last`. When dirty, `proxy.lst` is rewritten atomically together with `proven.idx` (proof of life, latency, source, country, ASN).
+- Validated proxies enter the bucket and `good_proxies.last`. When dirty, `proxy.lst` is rewritten atomically together with `proven.idx` (proof of life, latency, source, country, ASN); `proxy.lst` lines carry an optional `\t<source>` suffix so source attribution (per-source counters, publication eligibility) survives a restart.
 - On restart, `ReadQueue` seeds the queue. `ApplyProvenIndex` restores proof inside two freshness windows (older records are restored unstamped) and promotes still-fresh proofs into the hot tail so `/ready` is true immediately. The old queue is revalidated stale-first while the first collection cycle runs.
 - Startup seeds are paced by `revalidate_seed_rate`; the first collection cycle waits up to 35 s for the seed feeder (`startCollector` barrier) so that a cold fresh flood cannot fill `candidate_channel` ahead of revalidation. The seed order prioritizes encrypted protocols with an existing proof (the stable slice's candidates). If the candidate channel remains full for one pacing interval, a seed is skipped (`reval_seed_skipped_total`).
 - A successful revalidation of an existing resident folds the new proof onto it (`okTotal`, latency, slow-check/TLS-honesty evidence) instead of only refreshing `lastCheck`.

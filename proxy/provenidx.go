@@ -13,8 +13,9 @@ import (
 
 // provenidx.go is the restart memory of the warm tier.
 //
-// proxy.lst carries URLs only: SaveBucketAtomic renders exactly p.URLLen()
-// bytes per entry and AppendGood writes p.URL(), so a restart used to produce a
+// proxy.lst carries URLs (with an optional "\t<source>" attribution suffix)
+// and AppendGood writes p.URL(), but neither sidecar stores the proof stamp,
+// so a restart used to produce a
 // queue where nothing carried proof of life. /ready (ProvenCount) reported
 // zero, the picker fell back to the unverified bulk, and the pool only
 // recovered as fast as the revalidation loop could churn — the longest, least

@@ -332,6 +332,45 @@ func TestSaveBucketAtomicPreservesCredentials(t *testing.T) {
 // check in the render loop, which broke on the first oversized line and
 // renamed an empty file into place — seeding an empty queue on the next start,
 // exactly what the clamp's comment promised never to do.
+// The queue file carries the "\t<source>" attribution suffix so a restart does
+// not blank every seeded proxy's site origin (publication and per-source
+// counters depend on it).
+func TestSaveBucketAtomicPreservesSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxy.lst")
+	pub := &Proxy{Schema: "http", Host: "1.2.3.4", Port: 8080}
+	pub.SetSource("https://public.example/list.txt")
+	priv := &Proxy{Schema: "http", Host: "2.2.2.2", Port: 1080}
+	priv.SetSource("private://config/private.txt")
+	plain := &Proxy{Schema: "http", Host: "3.3.3.3", Port: 3128}
+	if err := SaveBucketAtomic(path, []*Proxy{pub, priv, plain}, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "https://public.example/list.txt") {
+		t.Fatalf("source suffix missing from queue file: %q", raw)
+	}
+	loaded := ReadQueue(path)
+	if len(loaded) != 3 {
+		t.Fatalf("loaded %d, want 3", len(loaded))
+	}
+	byHost := make(map[string]*Proxy)
+	for _, p := range loaded {
+		byHost[p.Host] = p
+	}
+	if byHost["1.2.3.4"].Source() != "https://public.example/list.txt" {
+		t.Fatalf("public source = %q", byHost["1.2.3.4"].Source())
+	}
+	if byHost["2.2.2.2"].Source() != "private://config/private.txt" || !byHost["2.2.2.2"].IsPrivate() {
+		t.Fatalf("private entry lost source/class: %+v", byHost["2.2.2.2"])
+	}
+	if byHost["3.3.3.3"].Source() != "" {
+		t.Fatalf("unattributed source = %q", byHost["3.3.3.3"].Source())
+	}
+}
+
 func TestSaveBucketAtomicForcesNewestEntry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "q.lst")
 	all := []*Proxy{{Schema: "http", Host: "10.1.2.3", Port: 80}}

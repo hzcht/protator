@@ -430,7 +430,7 @@ type StorageConfig struct {
 	// the file is rewritten atomically down to its newest half, so the audit
 	// stays useful without becoming a memory and disk leak.
 	GoodFileMaxLines int `toml:"good_file_max_lines"`
-	// ProvenFile is the warm-tier sidecar: the queue file stores URLs only, so
+	// ProvenFile is the warm-tier sidecar: the queue file stores URLs (plus an optional source suffix) but no proof timestamps, so
 	// without it every restart forgets which entries had proof of life and
 	// /ready reports zero until revalidation churns the pool again
 	// (provenidx.go).
