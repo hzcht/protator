@@ -157,7 +157,7 @@ jobs:
           (cd dist && sha256sum protator-* > SHA256SUMS)
           ls -l dist
       - name: attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/protator-*
       - name: publish release
