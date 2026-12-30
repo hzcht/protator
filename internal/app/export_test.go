@@ -56,7 +56,7 @@ func TestExportHandler(t *testing.T) {
 		{"schema keeps credentials on the rendered URL", http.MethodGet, "/?schema=http", 200, "text/plain; charset=utf-8", "http://1.1.1.1:8080\nhttp://user:pass@9.9.9.9:8080\n", ""},
 		{"schema and count compose", http.MethodGet, "/?schema=http&count=1", 200, "text/plain; charset=utf-8", "http://1.1.1.1:8080\n", ""},
 		{"schema with no matches is an empty list", http.MethodGet, "/?schema=trojan&format=json", 200, "application/json", "[]\n", ""},
-		{"unknown schema is a 400", http.MethodGet, "/?schema=gopher", 400, "text/plain; charset=utf-8", "schema must be http, https, socks4, socks5, vless, trojan, ss, hy2 or tuic\n", ""},
+		{"unknown schema is a 400", http.MethodGet, "/?schema=gopher", 400, "text/plain; charset=utf-8", "schema must be http, https, socks4, socks5, vless, trojan, ss, vmess, hy2 or tuic\n", ""},
 		{"unknown format is a 400", http.MethodGet, "/?format=xml", 400, "text/plain; charset=utf-8", "format must be txt, json, singbox, clash, xray or v2rayn\n", ""},
 		{"singbox requires stable", http.MethodGet, "/?format=singbox", 400, "text/plain; charset=utf-8", "format=singbox requires stable=1\n", ""},
 		{"unknown stable is a 400", http.MethodGet, "/?stable=maybe", 400, "text/plain; charset=utf-8", "stable must be 0 or 1\n", ""},
