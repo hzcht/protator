@@ -5,9 +5,9 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/hzcht/protator)](go.mod)
 [![License](https://img.shields.io/github/license/hzcht/protator)](LICENSE)
 [![Docker image](https://img.shields.io/badge/ghcr.io-hzcht%2Fprotator-2496ED?logo=docker&logoColor=white)](https://github.com/hzcht/protator/pkgs/container/protator)
-[![Validated proxies](https://img.shields.io/badge/validated_proxies-updated%20every%2010%20min-brightgreen)](protator-proxies/README.md)
+[![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)
 
-Protator — прокси-агрегатор и ротатор. Он собирает открытые списки прокси и подписки, проверяет кандидатов, хранит рабочие прокси в памяти и на диске и раздаёт их клиентам через локальные HTTP-, HTTPS- и SOCKS5-прокси.
+Protator обеспечивает **стабильный ротируемый прокси-канал** целиком: собирает открытые списки и подписки, проверяет каждого кандидата, непрерывно контролирует рабочий пул и выдаёт его клиентам через HTTP-, HTTPS/CONNECT- и SOCKS5-прокси.
 
 Основные свойства:
 
@@ -16,6 +16,20 @@ Protator — прокси-агрегатор и ротатор. Он собир�
 - При ошибке `dial` запрос автоматически повторяется через другой прокси.
 - Нерабочие записи вытесняются из очереди.
 - Проверка кандидатов включает TCP-преддиал, проверку выходного IP, анонимности, утечек, содержимого и, при необходимости, честности TLS и GeoIP.
+
+```mermaid
+flowchart LR
+    subgraph CHANNEL["Стабильный прокси-канал"]
+        S["1. Сбор<br/>sites.txt, подписки,<br/>regexp, JS/статические страницы"]
+        V["2. Проверка<br/>TCP-преддиал, IP/анонимность/утечки,<br/>контент, честность TLS, GeoIP"]
+        C["3. Контроль<br/>слои hot/proven, ревалидация,<br/>SLO-приток, вытеснение"]
+        D["4. Доступ<br/>HTTP, HTTPS/CONNECT, SOCKS5,<br/>sticky-закрепление, failover"]
+        S --> V --> C --> D
+    end
+    C --> OPS["Админка · API · WebSocket · метрики · /health"]
+    C --> EXP["Export / stable gate"]
+    D --> CLIENTS["Клиенты → цель"]
+```
 
 ## Быстрый старт
 
@@ -50,10 +64,17 @@ all listeners ready: http=... https=... socks5=... (queue=N)
 | `127.0.0.1:9090` | Панель управления | Веб-интерфейс, `/health`, `/ready`, JSON API, WebSocket `/ws`. Один порт отвечает и по HTTP, и по HTTPS. |
 | `127.0.0.1:8899` | Раздача списка | Раздел `[export]`, только чтение: `GET /?count=N&format=txt\|json\|singbox\|clash\|xray\|v2rayn&schema=socks5&stable=1` |
 
-## Безопасность и внешний доступ
+## 🛡 Безопасность и внешний доступ
 
-- Все три прокси-порта по умолчанию слушают только `127.0.0.1`.
-- В поставляемом `config/config.toml` включено `server.require_proxy_auth = true`.
+[![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)
+
+- Все три прокси-порта, админка и export по умолчанию слушают только `127.0.0.1`.
+- В поставляемом `config/config.toml` включено `server.require_proxy_auth = true`: открытый внешний прокси без авторизации — ошибка старта.
+- `server.admin_token` закрывает API, WebSocket и pprof; `server.deny_destinations` блокирует приватные и bogon-цели.
+- Секреты (пароли прокси, подписки, токены админки и webhook) не попадают в логи; `/api/config` их редактирует.
+- Export-листенер отдаёт живые прокси с учётными данными и не имеет токена — держите его на loopback или за firewall.
+- Публикация в `protator-proxies/` включает только анонимные записи без учётных данных из публичных источников `sites.txt`; share-ссылки и импорт подписок исключены.
+- Об уязвимостях сообщайте приватно по [SECURITY.md](SECURITY.md), без реальных секретов и без раскрытия в публичный issue.
 
 Если слушатель прокси привязан к внешнему адресу, а авторизация не настроена, программа не запускается.
 
@@ -533,6 +554,8 @@ docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:9090:9090 \
 
 Внутри контейнера слушатели должны быть привязаны к `0.0.0.0` (с `proxy_auth`/`admin_token`), данные лежат в `/app/data`. `GET /proxy.pac` на export-листенере отдаёт PAC-файл для HTTP-прокси (`export.pac_proxy` задаёт адрес явно, иначе берётся `server.listen` и host запроса). `deploy/grafana-dashboard.json` — готовый дашборд Grafana для `deploy/prometheus.yml`.
 
-## Публикация анонимных прокси
+## Публикация анонимных прокси (опционально)
+
+[![Validated proxies](https://img.shields.io/badge/validated_proxies-updated%20every%2010%20min-brightgreen)](protator-proxies/README.md)
 
 Публикация полностью вынесена из бинарника во внешний скрипт `deploy/publish_proxies.py`: по таймеру `protator-publish.timer` раз в 10 минут он читает `/api/proxies?scope=checked&format=jsonl` у запущенного процесса, оставляет только анонимные `http`/`https`/`socks4`/`socks5` из публичных источников `sites.txt` (без `static://`, `PUBLISH_EXCLUDE_SOURCES` и ручных записей) с `ok_total >= 1` (`PUBLISH_MIN_OK`), без серий ошибок, свежие за 30 минут и `latency_ms <= 10000` (`PUBLISH_MAX_LATENCY_MS`, до 500 на схему через `PUBLISH_MAX_PER_SCHEMA`), пишет `protator-proxies/` (`http.txt`, `https.txt`, `socks4.txt`, `socks5.txt`, `all.txt`, `README.md`, `stats.json`, `LICENSE`) и коммитит её в тот же репозиторий (`hzcht/protator`, ветка `master`, `[skip ci]`) с токеном из `/etc/protator/publish.env`. После 6 часов без свежих записей README и `stats.json` помечаются как устаревшие и отправляется алерт `publish_hold`.

@@ -6,23 +6,29 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/hzcht/protator)](https://goreportcard.com/report/github.com/hzcht/protator)
 [![License](https://img.shields.io/github/license/hzcht/protator)](LICENSE)
 [![Docker image](https://img.shields.io/badge/ghcr.io-hzcht%2Fprotator-2496ED?logo=docker&logoColor=white)](https://github.com/hzcht/protator/pkgs/container/protator)
-[![Validated proxies](https://img.shields.io/badge/validated_proxies-updated%20every%2010%20min-brightgreen)](protator-proxies/README.md)
+[![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)
 
 [Русская версия](README.ru.md)
 
-Protator collects public proxy lists, validates candidates (TCP pre-dial, exit-IP and content probes), keeps live proxies in memory and on disk, and serves them as a rotating forward proxy over HTTP, HTTPS/CONNECT and SOCKS5. Each client connection stays pinned to one upstream until it goes idle. The `X-Sticky-Session` header pins across connections; on failure the dial is retried through a different proxy and dead entries are evicted.
+Protator keeps a **stable rotating proxy channel** end to end: it collects public proxy lists and subscriptions, validates every candidate, continuously controls the live pool, and serves it to clients as HTTP, HTTPS/CONNECT and SOCKS5 forward proxies. Each client connection stays pinned to one upstream until it goes idle; `X-Sticky-Session` pins across connections, failed dials retry through another proxy, and dead entries are evicted.
 
 ```mermaid
 flowchart LR
-    S["sites.txt + subscriptions"] --> C["Collector"] --> K["Checker"] --> B[("Live queue<br/>hot + proven")]
-    B --> P["HTTP / HTTPS / SOCKS5 fronts"] --> U["Internet"]
-    B --> E["Export / stable gate"]
-    B --> A["Admin UI + /api + /ws"]
+    subgraph CHANNEL["Stable proxy channel"]
+        S["1. Collect<br/>sites.txt, subscriptions,<br/>regexp, JS/static pages"]
+        V["2. Validate<br/>TCP pre-dial, IP/anonymity/leak,<br/>content, TLS honesty, GeoIP"]
+        C["3. Control<br/>hot/proven tiers, revalidation,<br/>SLO intake, health eviction"]
+        D["4. Provide access<br/>HTTP, HTTPS/CONNECT, SOCKS5,<br/>sticky pinning, failover"]
+        S --> V --> C --> D
+    end
+    C --> OPS["Admin UI · API · WebSocket · metrics · /health"]
+    C --> EXP["Export / stable gate"]
+    D --> CLIENTS["Clients → target"]
 ```
 
 ## Contents
 
-- [Quickstart](#quickstart) · [Listeners](#listeners-defaults) · [Admin page](#admin-page) · [Supported upstreams](#supported-upstreams) · [How it works](#how-it-works) · [Limitations](#limitations) · [Files](#files) · [Build and test](#build-and-test) · [Documentation](#documentation)
+- [Quickstart](#quickstart) · [Listeners](#listeners-defaults) · [Admin page](#admin-page) · [Supported upstreams](#supported-upstreams) · [How it works](#how-it-works) · [Security](#security) · [Public list publishing](#public-list-publishing-optional) · [Limitations](#limitations) · [Files](#files) · [Build and test](#build-and-test) · [Documentation](#documentation)
 
 ## Quickstart
 
@@ -72,8 +78,6 @@ Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `tr
 
 `GET /proxy.pac` returns a proxy auto-config script (`PROXY <host:port>; DIRECT`) for the forward HTTP proxy; `export.pac_proxy` sets the advertised address explicitly, otherwise it is derived from `server.listen` and the request host name. `deploy/grafana-dashboard.json` is a ready Grafana dashboard for `deploy/prometheus.yml`.
 
-`deploy/publish_proxies.py` is a standalone external script (the protator binary never talks to GitHub): on the 10-minute `protator-publish.timer` it reads `/api/proxies?scope=checked&format=jsonl` from the running instance, keeps only credential-free `http`/`https`/`socks4`/`socks5` rows whose source is listed in `sites.txt` (never `static://`, `PUBLISH_EXCLUDE_SOURCES` or unattributed rows) with `ok_total >= 1` (`PUBLISH_MIN_OK`), zero serve-failure streaks, fresh within 30 minutes and `latency_ms <= 10000` (`PUBLISH_MAX_LATENCY_MS`, up to 500 per schema via `PUBLISH_MAX_PER_SCHEMA`), writes `protator-proxies/` (`http.txt`, `https.txt`, `socks4.txt`, `socks5.txt`, `all.txt`, `README.md`, `stats.json`, `LICENSE`), and commits it to the same repository (`hzcht/protator`, `master`, `[skip ci]`) using `GITHUB_TOKEN` from `/etc/protator/publish.env`. After 6 hours without fresh entries the README/stats are marked stale and one `publish_hold` webhook alert is sent.
-
 `deploy/gate/` contains the isolated home-gate consumer for that endpoint. `protator-gate-sync.timer` runs `protator-gate-sync.py` 30 s after boot and every 2 minutes; the script polls the loopback export, renders a dedicated sing-box config and a separate subscription file, and never touches the main home sing-box/Xray configs or the main subscription. If the stable list is transiently empty (for example, during a protator restart), the script keeps the last active gate config and reports `state=hold` instead of failing closed; fail-closed still applies when no prior active config exists. The export snapshot is rebuilt every `export.refresh_minutes` (default 5 min); `protator-gate.service` restarts only when the rendered config changes, and a failed fetch, validation or restart keeps or rolls back the previous config.
 
 ## Admin page
@@ -112,6 +116,21 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 2. **Validate.** Bogon filter, one TCP pre-dial per candidate (skipped for the UDP protocols `hy2`/`tuic`), a protocol-specific tunnel, a self-IP anonymity race across `self_ip_urls`, leak and e2e checks, content tests from `checkers.toml`, an optional exit TLS honesty probe, and GeoIP. `check_budget` bounds the entire candidate check.
 3. **Queue.** Live proxies are kept in memory and in `data/proxy.lst` (atomic save once a minute when dirty; warm-tier proofs in `data/proven.idx`). Revalidation runs every 15 minutes: hot entries first, then the oldest `revalidate_cold_per_pass` cold entries. Candidates that fail are stored in `data/candidates.lst` with source attribution and re-probed periodically inside the SLO band and the bottom quarter of the channel.
 4. **Serve.** The picker prefers the `hot` tail, then the proven pool, then the whole queue; within a tier the order is set by proof freshness, consecutive failures, latency EMA and in-flight load. The transport opens a fresh chain per request, supervises the first response byte, and on CONNECT failure retries through another proxy while replaying bytes already received from the client.
+
+## 🛡 Security
+
+[![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)
+
+- **Safe defaults:** all fronts, admin and export listen on loopback; the shipped config sets `server.require_proxy_auth = true`, so an open non-loopback front is a startup error.
+- **Access control:** `server.proxy_auth` (HTTP Basic on HTTP/HTTPS/CONNECT, RFC 1929 on SOCKS5), `server.admin_token` gates API/WebSocket/pprof, `server.deny_destinations` blocks private/bogon targets.
+- **Secrets:** credentials, subscription data, admin/webhook tokens never appear in logs; `/api/config` redacts them; proxy credentials ride the raw percent-encoded auth field.
+- **External exposure:** export serves live proxies with credentials by design and has no token; keep it on loopback or behind a firewall. `GET /proxy.pac` only advertises the forward-proxy address.
+- **Untrusted input:** collector parsing is bounded and gated; share links with ws/grpc/xhttp or unsupported protocols are rejected; publication only ever includes credential-free anonymous entries from public `sites.txt` sources (never share links or subscription imports).
+- **Reporting:** do not open a public issue for an undisclosed vulnerability — follow [SECURITY.md](SECURITY.md) (GitHub Security Advisories or direct contact), with a minimal reproduction and no real secrets.
+
+## Public list publishing (optional)
+
+`deploy/publish_proxies.py` is a standalone external script (the protator binary never talks to GitHub): on the 10-minute `protator-publish.timer` it reads `/api/proxies?scope=checked&format=jsonl` from the running instance, keeps only credential-free `http`/`https`/`socks4`/`socks5` rows whose source is listed in `sites.txt` (never `static://`, `PUBLISH_EXCLUDE_SOURCES` or unattributed rows) with `ok_total >= 1` (`PUBLISH_MIN_OK`), zero serve-failure streaks, fresh within 30 minutes and `latency_ms <= 10000` (`PUBLISH_MAX_LATENCY_MS`, up to 500 per schema via `PUBLISH_MAX_PER_SCHEMA`), writes `protator-proxies/` (`http.txt`, `https.txt`, `socks4.txt`, `socks5.txt`, `all.txt`, `README.md`, `stats.json`, `LICENSE`), and commits it to the same repository (`hzcht/protator`, `master`, `[skip ci]`) using `GITHUB_TOKEN` from `/etc/protator/publish.env`. After 6 hours without fresh entries the README/stats are marked stale and one `publish_hold` webhook alert is sent. The generated list lives in [`protator-proxies/`](protator-proxies/README.md).
 
 ## Limitations
 
