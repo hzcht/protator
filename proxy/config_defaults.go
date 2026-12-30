@@ -390,6 +390,12 @@ func (c *Config) fillCollectorDefaults() {
 	if c.Collector.PlainIntakeTricklePercent > 100 {
 		c.Collector.PlainIntakeTricklePercent = 100
 	}
+	if c.Collector.PublishIntakePercent == 0 {
+		c.Collector.PublishIntakePercent = 5
+	}
+	if c.Collector.PublishIntakePercent > 100 {
+		c.Collector.PublishIntakePercent = 100
+	}
 	if c.Collector.SourceExplorePercent <= 0 {
 		c.Collector.SourceExplorePercent = 15
 	}

@@ -9,6 +9,8 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Checker outcome dataset.** Opt-in `checker.dataset_file` appends one JSONL row per validation outcome (schema, host, port, ASN, country, `/24` or `/48` prefix, hashed source, ok, fail stage, latency, reprobe) and rotates at 64 MiB; no credentials, URLs or raw sources are written.
+- **Publication intake quota.** `collector.publish_intake_percent` (default 5%) keeps anonymous plain candidates from public HTTP(S) sources flowing even while the SLO latch is saturated at/above `proven_high_water`, so the public list no longer drains when encrypted candidates take the checker budget; private/static sources and credentialed candidates never bypass.
 - **Container onboarding.** Added a narrow env override layer (`PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH`, `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB`, `PROTATOR_GEOIP_ASN_DB`) applied before `-check`, plus `deploy/docker-compose.yml`; the README Docker quickstart now works with the shipped image without mounting a custom config, and GeoIP databases can be mounted for country/ASN filters.
 
 - **Publication tiers and metadata.** `publish_proxies.py` now also writes `fast.txt` (at least 2 checks and latency ≤ 2 s), `proxies.json` (schema/host/port/country/latency/proof age, no sources), and a shields.io endpoint `badge.json`; `stats.json` carries `fast_total` and stale runs mark the badge stale too.

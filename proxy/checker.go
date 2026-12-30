@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -69,6 +70,9 @@ type Checker struct {
 	tlsProbeAddr string
 	tlsProbeName string
 	probeRoots   *x509.CertPool
+
+	// dataset is the optional opt-in JSONL outcome log (checker.dataset_file).
+	dataset *datasetWriter
 }
 
 var reAnyIP = regexp.MustCompile(`([0-9]{1,3}(?:\.[0-9]{1,3}){3})`)
@@ -98,6 +102,14 @@ func NewChecker(cfg *Config) (*Checker, error) {
 		return nil, fmt.Errorf("resolve self IP: %w", err)
 	}
 	c.selfIP = self
+	if p := strings.TrimSpace(cfg.Checker.DatasetFile); p != "" {
+		w, err := newDatasetWriter(p, 64<<20)
+		if err != nil {
+			log.Printf("checker: dataset %s: %v", p, err)
+		} else {
+			c.dataset = w
+		}
+	}
 
 	// Exit-honesty probe target: "host", "host:port", or "off".
 	if host := strings.TrimSpace(cfg.Checker.TLSProbeHost); host != "" && !strings.EqualFold(host, "off") {
@@ -297,6 +309,9 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 			if err == nil {
 				Stats.CredentialChecksPassed.Add(1)
 			}
+		}
+		if c.dataset != nil {
+			c.dataset.Log(cand, found, err, d)
 		}
 	}()
 	Stats.Checks.Add(1)

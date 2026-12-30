@@ -284,6 +284,9 @@ tls_probe_host = "api.ipify.org:443"
 # https://dev.maxmind.com/geoip/geolite2-free-geolocation-data
 # geoip_db_path = "GeoIP2-City.mmdb"
 # geoip_asn_db_path = "GeoLite2-ASN.mmdb"
+# Opt-in per-check outcome dataset (JSONL, no credentials/URLs; /24 or /48
+# prefix + hashed source, rotates at 64 MiB keeping one .1). Empty = off.
+# dataset_file = "data/checker_dataset.jsonl"
 
 [collector]
 sites_file = "config/sites.txt"
@@ -351,6 +354,11 @@ low_yield_candidates_per_site = 100
 proven_low_water = 220
 proven_high_water = 350
 plain_intake_trickle_percent = 15
+# Anonymous plain candidates from public HTTP(S) sources that bypass the
+# saturated latch even at/above proven_high_water, so the public list feed
+# does not drain while encrypted traffic keeps flowing. 0 uses the default 5%;
+# a negative value disables the bypass.
+publish_intake_percent = 5
 # A source fetched at least this many times that has emitted zero candidates
 # and is due now (not cooling, not parked) is reported by the one-minute stats
 # loop and counted in collector_zero_yield_sources. Scoring keeps such a source

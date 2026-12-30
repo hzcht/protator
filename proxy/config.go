@@ -285,6 +285,10 @@ type CheckerConfig struct {
 	// checker looks up the ASN ("AS12345 Provider") for each validated
 	// proxy's exit IP. Empty = ASN stays blank (the City file has no ASN).
 	GeoIPASNDBPath string `toml:"geoip_asn_db_path"`
+	// DatasetFile, when set, appends one JSONL row per check outcome (no
+	// credentials/URLs/raw sources; /24 or /48 prefix, hashed source) and
+	// rotates at 64 MiB keeping one .1 generation. Opt-in; empty disables it.
+	DatasetFile string `toml:"dataset_file"`
 }
 
 // CollectorConfig controls proxy list collection.
@@ -342,6 +346,12 @@ type CollectorConfig struct {
 	// archived. Zero uses the built-in default (15); 100 disables the pause
 	// for plain candidates below high water.
 	PlainIntakeTricklePercent int `toml:"plain_intake_trickle_percent"`
+	// PublishIntakePercent keeps a small share of anonymous plain candidates
+	// from public sites flowing even when the SLO latch is saturated (at or
+	// above ProvenHighWater). Those are the entries the public list channels
+	// publish; without this quota the list drains while encrypted protocols
+	// keep flowing for the stable gate. Zero uses the built-in default (5).
+	PublishIntakePercent int `toml:"publish_intake_percent"`
 	// SourceExplorePercent reserves this share of the per-cycle source slots
 	// for exploration sources (never fetched or still unproven), so ranked
 	// productive sources cannot starve discovery of new lists.

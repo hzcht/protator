@@ -40,8 +40,12 @@ type Collector struct {
 	// deterministic mod-100 sequence decides which ones slip through as the
 	// trickle share (atomic: emit runs on concurrent site goroutines).
 	plainSeq int64
-	seen     map[string]time.Time
-	seenMu   sync.Mutex
+	// publishSeq is the same deterministic share for the publication feed:
+	// anonymous plain candidates from public sites that bypass the paused
+	// latch so the public list does not drain at high water.
+	publishSeq int64
+	seen       map[string]time.Time
+	seenMu     sync.Mutex
 	// seenSwept is when the last expiry sweep of seen ran, so the sweep is
 	// amortized over time instead of running on every candidate once the map
 	// is over its cap (see seenRecently).
@@ -623,6 +627,41 @@ func (c *Collector) plainTrickleAdmits() bool {
 	return int(n%100) < pct
 }
 
+func (c *Collector) publishIntakePercent() int {
+	pct := c.config().Collector.PublishIntakePercent
+	if pct <= 0 {
+		return 0 // negative disables; Config.fillDefaults applies the 5% default
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	return pct
+}
+
+// publishIntakeAdmits decides whether one anonymous plain candidate from a
+// public HTTP(S) source bypasses the saturated SLO latch as part of the
+// publication feed quota. Private/static sources and credentialed candidates
+// never bypass: those must not become public-list entries.
+func (c *Collector) publishIntakeAdmits(site string, cand Candidate) bool {
+	if !strings.HasPrefix(site, "http://") && !strings.HasPrefix(site, "https://") {
+		return false
+	}
+	switch cand.Schema {
+	case "", "http", "https", "socks4", "socks5":
+	default:
+		return false
+	}
+	if cand.HasCredentials() {
+		return false
+	}
+	pct := c.publishIntakePercent()
+	if pct >= 100 {
+		return true
+	}
+	n := atomic.AddInt64(&c.publishSeq, 1) - 1
+	return int(n%100) < pct
+}
+
 func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, out chan<- Candidate) int {
 	n := c.config().Collector.MaxCandidatesPerSite
 	if c.stats != nil {
@@ -678,7 +717,8 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 				paused = c.intakeIsSaturated()
 				trickleOK = paused && c.intakeTrickleAllowed()
 			}
-			if paused && (!trickleOK || !c.plainTrickleAdmits()) {
+			publishOK := paused && c.publishIntakeAdmits(site, cands[i])
+			if paused && !publishOK && (!trickleOK || !c.plainTrickleAdmits()) {
 				// Keep the IP in the persisted archive instead of discarding
 				// it; mark it seen so the same cycle does not archive
 				// duplicates.
@@ -688,7 +728,7 @@ func (c *Collector) emit(ctx context.Context, site string, cands []Candidate, ou
 				c.markSeen(cands[i])
 				continue
 			}
-			if c.pool != nil && cap(out) > 0 && len(out) >= plainBacklog {
+			if !publishOK && c.pool != nil && cap(out) > 0 && len(out) >= plainBacklog {
 				if c.pool.Add(cands[i]) {
 					Stats.CollectorIntakeDeferred.Add(1)
 				}

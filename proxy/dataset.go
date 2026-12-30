@@ -1,0 +1,151 @@
+package proxy
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// datasetRecord is one opt-in checker outcome row for offline analysis and
+// statistical/ML scoring. It deliberately carries no credentials, URL, UUID
+// or raw source URL: the source is a salted hash and only a network prefix
+// (never the full host) is kept alongside the port.
+type datasetRecord struct {
+	TS        string `json:"ts"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Schema    string `json:"schema"`
+	ASN       string `json:"asn,omitempty"`
+	Country   string `json:"country,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	Source    string `json:"source_hash,omitempty"`
+	OK        bool   `json:"ok"`
+	Stage     string `json:"fail_stage,omitempty"`
+	LatencyMs int64  `json:"latency_ms"`
+	Reprobe   bool   `json:"reprobe,omitempty"`
+}
+
+type datasetWriter struct {
+	mu       sync.Mutex
+	path     string
+	maxBytes int64
+	size     int64
+	f        *os.File
+	failed   bool
+}
+
+func newDatasetWriter(path string, maxBytes int64) (*datasetWriter, error) {
+	if maxBytes <= 0 {
+		maxBytes = 64 << 20
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &datasetWriter{path: path, maxBytes: maxBytes, size: info.Size(), f: f}, nil
+}
+
+func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapsed time.Duration) {
+	rec := datasetRecord{
+		TS:        time.Now().UTC().Format(time.RFC3339Nano),
+		Host:      cand.Host,
+		Port:      cand.Port,
+		Schema:    cand.Schema,
+		Prefix:    hostPrefix(cand.Host),
+		Source:    sourceHash(cand.Source),
+		OK:        checkErr == nil,
+		LatencyMs: elapsed.Milliseconds(),
+		Reprobe:   cand.reprobe,
+	}
+	if found != nil {
+		rec.Schema = found.Schema
+		rec.ASN = found.GetASN()
+		rec.Country = found.GetCountry()
+	}
+	if checkErr != nil {
+		rec.Stage = stageOf(checkErr).String()
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f == nil {
+		return
+	}
+	n, err := w.f.Write(line)
+	if err != nil {
+		if !w.failed {
+			w.failed = true
+			log.Printf("checker: dataset %s: %v", w.path, err)
+		}
+		return
+	}
+	w.size += int64(n)
+	if w.size >= w.maxBytes {
+		w.rotateLocked()
+	}
+}
+
+// Close closes the underlying file; used by tests and orderly shutdown.
+func (w *datasetWriter) Close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f != nil {
+		_ = w.f.Close()
+		w.f = nil
+	}
+}
+
+func (w *datasetWriter) rotateLocked() {
+	_ = w.f.Close()
+	w.f = nil
+	_ = os.Rename(w.path, w.path+".1")
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		if !w.failed {
+			w.failed = true
+			log.Printf("checker: dataset rotate %s: %v", w.path, err)
+		}
+		return
+	}
+	w.f = f
+	w.size = 0
+}
+
+func hostPrefix(host string) string {
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return ""
+	}
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	return netip.PrefixFrom(addr, bits).Masked().String()
+}
+
+func sourceHash(source string) string {
+	if source == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("protator-dataset:" + source))
+	return hex.EncodeToString(sum[:12])
+}
