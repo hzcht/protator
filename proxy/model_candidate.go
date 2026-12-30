@@ -13,6 +13,8 @@ func (c Candidate) HasCredentials() bool {
 	switch c.Schema {
 	case "vless":
 		return c.VLESSUUID != ""
+	case "vmess":
+		return c.VMessUUID != ""
 	case "trojan":
 		return c.TrojanPassword != ""
 	case "ss":
@@ -40,6 +42,13 @@ func (c Candidate) ownStrings() Candidate {
 	c.VLESSSid = strings.Clone(c.VLESSSid)
 	c.VLESSSpider = strings.Clone(c.VLESSSpider)
 	c.VLESSFP = strings.Clone(c.VLESSFP)
+	c.VMessUUID = strings.Clone(c.VMessUUID)
+	c.VMessSecurity = strings.Clone(c.VMessSecurity)
+	c.VMessSNI = strings.Clone(c.VMessSNI)
+	c.VMessFP = strings.Clone(c.VMessFP)
+	c.Transport = strings.Clone(c.Transport)
+	c.TransportPath = strings.Clone(c.TransportPath)
+	c.TransportHost = strings.Clone(c.TransportHost)
 	c.TrojanPassword = strings.Clone(c.TrojanPassword)
 	c.TrojanSNI = strings.Clone(c.TrojanSNI)
 	c.SSMethod = strings.Clone(c.SSMethod)
@@ -83,6 +92,13 @@ func (c Candidate) key() string {
 			if len(params) > 0 {
 				key += "?" + strings.Join(params, "&")
 			}
+			return key
+		}
+	case "vmess":
+		if c.VMessUUID != "" {
+			key := fmt.Sprintf("vmess:%s@%s?scy=%s&aid=%d&sni=%s&fp=%s&tls=%v&net=%s&path=%s&host=%s",
+				c.VMessUUID, base, c.VMessSecurity, c.VMessAlterID, c.VMessSNI, c.VMessFP,
+				!c.VMessNoTLS, c.Transport, c.TransportPath, c.TransportHost)
 			return key
 		}
 	case "trojan":

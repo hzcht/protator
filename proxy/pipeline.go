@@ -159,7 +159,7 @@ func seedPriority(p *Proxy) int {
 	}
 	encrypted := false
 	switch p.Schema {
-	case "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
+	case "vless", "trojan", "ss", "vmess", "hy2", "hysteria2", "tuic":
 		encrypted = true
 	}
 	switch {

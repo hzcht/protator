@@ -158,8 +158,8 @@ func TestParseSubscriptionClashYAML(t *testing.T) {
 	if !ok {
 		t.Fatal("Clash YAML not recognised")
 	}
-	if len(cands) != 5 {
-		t.Fatalf("got %d candidates (%+v), want 5", len(cands), cands)
+	if len(cands) != 6 {
+		t.Fatalf("got %d candidates (%+v), want 6", len(cands), cands)
 	}
 	byHost := map[string]Candidate{}
 	for _, c := range cands {
@@ -180,8 +180,8 @@ func TestParseSubscriptionClashYAML(t *testing.T) {
 	if c := byHost["5.6.7.8"]; c.Schema != "tuic" || c.TUIC.Password != "tuicpass" || c.TUIC.Congestion != "bbr" || c.TUIC.ALPN != "h3" || !c.TUIC.Insecure {
 		t.Errorf("clash tuic = %+v", c)
 	}
-	if _, ok := byHost["6.7.8.9"]; ok {
-		t.Error("vmess should be skipped")
+	if c := byHost["6.7.8.9"]; c.Schema != "vmess" || c.VMessUUID != subTestUUID || c.VMessSecurity != "auto" {
+		t.Errorf("clash vmess = %+v", c)
 	}
 }
 

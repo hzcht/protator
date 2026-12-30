@@ -115,7 +115,7 @@ func aggregateFailKind(direct failKind, via []failKind) failKind {
 // the checker even when the SLO intake controller has paused plain intake.
 func encryptedCandidateSchema(schema string) bool {
 	switch schema {
-	case "vless", "trojan", "ss", "hy2", "hysteria2", "tuic":
+	case "vless", "trojan", "ss", "vmess", "hy2", "hysteria2", "tuic":
 		return true
 	}
 	return false

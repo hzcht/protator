@@ -20,6 +20,7 @@ import (
 	"time"
 
 	utls "github.com/metacubex/utls"
+	vmess "github.com/sagernet/sing-vmess"
 	"github.com/sagernet/sing-vmess/vless"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -40,6 +41,8 @@ func proxyDialerFor(schema string) (proxyDialer, bool) {
 		return socksDialTimeout, true
 	case "vless":
 		return dialVLESS, true
+	case "vmess":
+		return dialVMess, true
 	case "trojan":
 		return dialTrojan, true
 	case "ss":
@@ -476,7 +479,96 @@ func dialTrojan(p *Proxy, timeout time.Duration, ctx context.Context, network, a
 	return conn, nil
 }
 
-// wrapWSConn performs the WebSocket HTTP upgrade announced by VLESS/Trojan
+// dialVMess establishes a VMess connection through a VMess proxy. The root
+// sing-vmess package implements the VMess AEAD header and stream; TLS and the
+// optional WebSocket upgrade wrap the transport below it.
+func dialVMess(p *Proxy, timeout time.Duration, ctx context.Context, network, addr string) (net.Conn, error) {
+	uuid := p.GetVMessUUID()
+	if !p.IsVMess() || uuid == "" {
+		return nil, errors.New("VMess UUID required")
+	}
+	if _, err := parseUUID(uuid); err != nil {
+		return nil, err
+	}
+	transport, wsPath, wsHost := p.GetTransport()
+	if transport != "" && transport != "ws" {
+		return nil, fmt.Errorf("unsupported VMess transport %q", transport)
+	}
+	security := p.GetVMessSecurity()
+	if security == "" {
+		security = "auto"
+	}
+	rawConn, err := dialTCP(ctx, timeout, network, p.Addr())
+	if err != nil {
+		return nil, err
+	}
+	closeOnError := func(err error) (net.Conn, error) {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	tconn := rawConn
+	if !p.GetVMessNoTLS() {
+		sni := p.GetVMessSNI()
+		if sni == "" {
+			sni = strings.Trim(strings.TrimSpace(p.Host), "[]")
+		}
+		nextProtos := []string{"h2", "http/1.1"}
+		if transport == "ws" {
+			nextProtos = []string{"http/1.1"}
+		}
+		tlsConn := tls.Client(rawConn, &tls.Config{
+			ServerName:         sni,
+			InsecureSkipVerify: true, // #nosec G402 -- proxy nodes are self-signed
+			NextProtos:         nextProtos,
+		})
+		_ = tlsConn.SetDeadline(time.Now().Add(timeout))
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = tlsConn.Close()
+			return closeOnError(err)
+		}
+		_ = tlsConn.SetDeadline(time.Time{})
+		tconn = tlsConn
+	}
+	if transport == "ws" {
+		wsConn, err := wrapWSConn(tconn, timeout, p, wsPath, wsHost)
+		if err != nil {
+			_ = tconn.Close()
+			return nil, err
+		}
+		tconn = wsConn
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		_ = tconn.Close()
+		return nil, fmt.Errorf("invalid VMess target address: %w", err)
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		_ = tconn.Close()
+		return nil, fmt.Errorf("invalid VMess target port %q", portStr)
+	}
+	client, err := vmess.NewClient(uuid, security, p.GetVMessAlterID())
+	if err != nil {
+		_ = tconn.Close()
+		return nil, fmt.Errorf("VMess: %w", err)
+	}
+	if err := tconn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		_ = tconn.Close()
+		return nil, err
+	}
+	conn, err := client.DialConn(tconn, M.ParseSocksaddrHostPort(host, uint16(port))) // #nosec G115 -- port is validated to 1..65535.
+	if err != nil {
+		_ = tconn.Close()
+		return nil, err
+	}
+	if err := tconn.SetDeadline(time.Time{}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// wrapWSConn performs the WebSocket HTTP/1.1 upgrade announced by VLESS/Trojan
 // entries (type=ws) over an already-established TCP/TLS connection. The
 // returned websocket.Conn implements net.Conn; VLESS/Trojan frames travel as
 // WebSocket frames on top of it.

@@ -100,11 +100,12 @@ Open `http://127.0.0.1:9090/` (or `https://` on the same port). With `server.adm
 | HTTP/HTTPS, SOCKS4, SOCKS5 | Including credentialed `http`/`https`/`socks5` (Basic / RFC 1929); credentials are part of the proxy identity. |
 | VLESS | TLS or REALITY (`pbk`/`sid`/`sni`/`fp`) with uTLS; `flow=xtls-rprx-vision` requires `-tags with_utls` (raw TCP only); plaintext `security=none` is supported. Raw TCP or WebSocket (`type=ws`, `path`, `host`). |
 | Trojan | TLS or plaintext, SHA-224 password handshake. Raw TCP or WebSocket (`type=ws`, `path`, `host`). |
+| VMess | AEAD VMess (`vmess://` v2rayN JSON, or Xray/sing-box/Clash `vmess` outbounds) with `auto`/`aes-128-gcm`/`chacha20-poly1305`/`none` security, optional `aid`, TLS or plaintext, raw TCP or WebSocket. |
 | Shadowsocks | AEAD 2017 (`aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305`) and SS2022 (`2022-blake3-*`). Plugins and UDP relay are rejected. |
 | Hysteria2 | `hy2://`/`hysteria2://`, UDP/QUIC with HTTP/3 auth; `auth`, `sni`/`peer`, `insecure`, servers without auth. Salamander, port hopping and `pinSHA256` are rejected. |
 | TUIC v5 | `tuic://uuid:password@host:port`, UDP/QUIC with TLS keying-material auth; `sni`, `alpn`, `insecure`, `congestion_control`, `udp_relay_mode`, `zero_rtt`, `heartbeat`. UDP relay is not exposed. |
 
-Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single config or an array per device), sing-box JSON, and Clash JSON/YAML with a `proxies:` section. Supported outbounds become ordinary candidates; unknown protocols and `grpc`/`xhttp` transports are skipped (`ws` with path/host is supported for VLESS and Trojan). `collector.static_links_file` re-reads a local file of share links or a subscription document every cycle under the source `static://<path>`.
+Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single config or an array per device), sing-box JSON, and Clash JSON/YAML with a `proxies:` section. Supported outbounds become ordinary candidates; unknown protocols and `grpc`/`xhttp` transports are skipped (`ws` with path/host is supported for VLESS, Trojan and VMess; VMess outbounds are supported). `collector.static_links_file` re-reads a local file of share links or a subscription document every cycle under the source `static://<path>`.
 
 ## How it works
 
@@ -139,7 +140,7 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 | Area | Not supported |
 |---|---|
 | VLESS / Trojan transports | Raw TCP and WebSocket (`type=ws` with `path`/`host`) are supported; `grpc`, `xhttp` and `h2` payloads are skipped. VLESS Vision is TCP-only. |
-| VMess | Not implemented (the `sing-vmess` import is used only for VLESS/Vision wire framing). |
+| VMess | Supported over raw TCP/WebSocket; `grpc`/`xhttp`/`h2` transports remain unsupported. |
 | Shadowsocks | Plugins (SIP003, v2ray-plugin) and UDP relay are rejected. |
 | Hysteria2 | Salamander obfuscation, port hopping and `pinSHA256` are rejected. |
 | TUIC | UDP relay is not exposed to clients. |

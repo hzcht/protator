@@ -242,6 +242,12 @@ http://127.0.0.1:9090/
 - Рукопожатие по паролю SHA-224.
 - Транспорты: raw TCP или WebSocket (`type=ws`, `path`, `host`).
 
+### VMess
+
+- Схема `vmess://<base64(json)>` (v2rayN), outbounds `vmess` в Xray/sing-box/Clash.
+- Протокол VMess AEAD через `sing-vmess`; шифры `auto`, `aes-128-gcm`, `chacha20-poly1305`, `none`, опциональный `aid`.
+- Транспорты: raw TCP или WebSocket (`net=ws`, `path`, `host`); TLS или без него; `grpc`/`xhttp` не поддерживаются.
+
 ### Shadowsocks
 
 Поддерживаются:

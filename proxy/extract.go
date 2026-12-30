@@ -44,6 +44,7 @@ const (
 	proxySchemeRE     = `(?:[hH][tT][tT][pP][sS]?|[sS][oO][cC][kK][sS]5[hH]?|[sS][oO][cC][kK][sS]4[aA]?)`
 	trojanSchemeRE    = `[tT][rR][oO][jJ][aA][nN]`
 	vlessSchemeRE     = `[vV][lL][eE][sS][sS]`
+	vmessSchemeRE     = `[vV][mM][eE][sS][sS]`
 	ssSchemeRE        = `[sS][sS]`
 	hy2SchemeRE       = `[hH][yY]2`
 	hysteria2SchemeRE = `[hH][yY][sS][tT][eE][rR][iI][aA]2`
@@ -100,6 +101,9 @@ var (
 	// same bound as trojan; parseVLESSURL splits the token itself.
 	reVLESSURL = regexp.MustCompile(`\b` + vlessSchemeRE + `://[^\s"'<>]{1,1000}`)
 
+	// vmess://base64(json) share links.
+	reVMessURL = regexp.MustCompile(`\b` + vmessSchemeRE + `://[^\s"'<>]{1,1000}`)
+
 	// ss:// share links: SIP002 userinfo is base64, so the token has no
 	// fixed shape; parseSSURL decodes and validates it. ssr:// (the old
 	// ShadowsocksR scheme) does not match: the colon must follow "ss".
@@ -124,6 +128,7 @@ var shareLinkPasses = []struct {
 }{
 	{"trojan://", reTrojanURL, parseTrojanURL},
 	{"vless://", reVLESSURL, parseVLESSURL},
+	{"vmess://", reVMessURL, parseVMessURL},
 	{"ss://", reSSURL, parseSSURL},
 	{"hy2://", reHy2URL, parseHysteria2URL},
 	{"hysteria2://", reHysteria2URL, parseHysteria2URL},

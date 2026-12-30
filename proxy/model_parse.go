@@ -42,6 +42,17 @@ func ParseProxyLine(line string) (*Proxy, error) {
 		}
 		rest = s[i+3:]
 	}
+	if schema == "vmess" {
+		c, ok := parseVMessURL(s)
+		if !ok {
+			return nil, fmt.Errorf("bad vmess URL")
+		}
+		p := &Proxy{Schema: "vmess", Host: c.Host, Port: c.Port, meta: &ProxyMeta{}}
+		p.SetVMess(c.VMessUUID, c.VMessSecurity, c.VMessAlterID, c.VMessSNI, c.VMessFP, c.VMessNoTLS)
+		p.SetTransport(c.Transport, c.TransportPath, c.TransportHost)
+		p.keyCache = p.URL()
+		return p, nil
+	}
 	if schema == "ss" {
 		c, ok := parseSSURL(s)
 		if !ok {
@@ -301,6 +312,12 @@ func candidateFromProxy(p *Proxy, source string) Candidate {
 		Transport:      tr,
 		TransportPath:  trPath,
 		TransportHost:  trHost,
+		VMessUUID:      p.GetVMessUUID(),
+		VMessSecurity:  p.GetVMessSecurity(),
+		VMessAlterID:   p.GetVMessAlterID(),
+		VMessSNI:       p.GetVMessSNI(),
+		VMessFP:        p.GetVMessFP(),
+		VMessNoTLS:     p.GetVMessNoTLS(),
 		SSMethod:       p.GetSSMethod(),
 		SSPassword:     p.GetSSPassword(),
 		Hy2Auth:        p.GetHy2Auth(),

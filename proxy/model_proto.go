@@ -49,6 +49,7 @@ type ProxyMeta struct {
 
 	vless  atomic.Pointer[vlessMeta]
 	trojan atomic.Pointer[trojanMeta]
+	vmess  atomic.Pointer[vmessMeta]
 	ss     atomic.Pointer[ssMeta]
 	hy2    atomic.Pointer[hy2Meta]
 	tuic   atomic.Pointer[TUICMeta]
@@ -317,6 +318,18 @@ func (p *Proxy) SetTransport(transport, path, host string) {
 				return
 			}
 		}
+	case "vmess":
+		for {
+			old := p.meta.vmess.Load()
+			next := vmessMeta{}
+			if old != nil {
+				next = *old
+			}
+			next.Transport, next.Path, next.Host = transport, path, host
+			if p.meta.vmess.CompareAndSwap(old, &next) {
+				return
+			}
+		}
 	}
 }
 
@@ -331,6 +344,9 @@ func (p *Proxy) GetTransport() (transport, path, host string) {
 		return m.Transport, m.Path, m.Host
 	case "trojan":
 		m := p.meta.trojanValue()
+		return m.Transport, m.Path, m.Host
+	case "vmess":
+		m := p.meta.vmessValue()
 		return m.Transport, m.Path, m.Host
 	}
 	return "", "", ""

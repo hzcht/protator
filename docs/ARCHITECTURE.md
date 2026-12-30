@@ -143,6 +143,10 @@ flowchart TB
 
 `dialVLESS` uses uTLS with the requested fingerprint. With `pbk` it performs the REALITY handshake (X25519 + HKDF-SHA256 + AES-GCM session ID + Ed25519 certificate authentication). `sing-vmess` handles the VLESS header, response, and `xtls-rprx-vision` framing (Vision requires `-tags with_utls`). On success, the checker stamps `SetVLESS(...)`, `SetVLESSFP`, `SetTransport`, `SetGeoIP`. `type=ws` performs an HTTP/1.1 WebSocket upgrade (`path`/`host`) over the TLS/uTLS connection before the VLESS stream; Vision (`flow`) is rejected over ws. Invalid UUID/flow/pbk/sid/fp combinations are rejected by `validateVLESSParams` at extraction and persistence.
 
+### 3.1a VMess
+
+`dialVMess` uses the root package of `github.com/sagernet/sing-vmess` for the VMess AEAD header and stream (`auto`, `aes-128-gcm`, `chacha20-poly1305`, `none`, optional `alterId`). Transport is raw TCP or WebSocket (`type=ws`, path/host) over TLS or plaintext. Share links use the standard `vmess://<base64(json)>` v2rayN format; Xray/sing-box/Clash `vmess` outbounds convert to the same candidates. `grpc`/`xhttp` are rejected.
+
 ### 3.2 Shadowsocks
 
 `proxy/shadowsocks.go` implements TCP Shadowsocks directly (no plugin, no UDP). It supports AEAD 2017 (`aes-128-gcm`, `aes-256-gcm`, `chacha20-ietf-poly1305`) and SIP022 (`2022-blake3-*`). Plugins, `rc4-md5`, stream ciphers, and unknown methods are rejected at extraction. Shadowsocks carries the target in its own header, so `needsConnect` is false; TCP pre-dial still runs.

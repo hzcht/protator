@@ -50,6 +50,7 @@ func (p *Proxy) LogURL() string {
 func (p *Proxy) hasLogAuth() bool {
 	return p.GetProxyAuth() != "" ||
 		p.GetVLESSUUID() != "" ||
+		p.GetVMessUUID() != "" ||
 		p.GetTrojanPassword() != "" ||
 		p.GetSSMethod() != "" ||
 		p.GetHy2Auth() != "" ||
@@ -98,6 +99,9 @@ func (p *Proxy) AppendURL(buf []byte) []byte {
 		buf = append(buf, '@')
 		buf = p.appendAddr(buf)
 		return append(buf, buildTrojanQuery(p)...)
+	}
+	if s == "vmess" && p.GetVMessUUID() != "" {
+		return appendVMessURL(buf, p)
 	}
 	if s == "ss" && p.GetSSMethod() != "" {
 		buf = append(buf, "ss://"...)

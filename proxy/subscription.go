@@ -179,6 +179,8 @@ type subOutbound struct {
 	Password   string  `json:"password"`
 	Method     string  `json:"method"`
 	Flow       string  `json:"flow"`
+	AlterID    int     `json:"alter_id"`
+	Security   string  `json:"security"`
 	TLS        *subTLS `json:"tls"`
 	Transport  *struct {
 		Type    string            `json:"type"`
@@ -347,6 +349,36 @@ func candidateFromXrayOutbound(o *subOutbound) (Candidate, bool) {
 			q.Set("host", wsHost)
 		}
 		return parseTrojanURL(trojanShareLink(v.Password, v.Address, v.Port, q))
+	case "vmess":
+		if security == "reality" {
+			return Candidate{}, false
+		}
+		var s struct {
+			Vnext []struct {
+				Address string `json:"address"`
+				Port    int    `json:"port"`
+				Users   []struct {
+					ID       string `json:"id"`
+					AlterID  int    `json:"alterId"`
+					Security string `json:"security"`
+				} `json:"users"`
+			} `json:"vnext"`
+		}
+		if json.Unmarshal(o.Settings, &s) != nil || len(s.Vnext) == 0 || len(s.Vnext[0].Users) == 0 {
+			return Candidate{}, false
+		}
+		v := s.Vnext[0]
+		u := v.Users[0]
+		if v.Address == "" || v.Port <= 0 || u.ID == "" {
+			return Candidate{}, false
+		}
+		sni, fp := "", ""
+		if stream.TLSSettings != nil {
+			sni = stream.TLSSettings.ServerName
+			fp = stream.TLSSettings.Fingerprint
+		}
+		link := vmessShareLink(u.ID, v.Address, v.Port, u.AlterID, u.Security, network, wsPath, wsHost, sni, fp, security != "tls")
+		return parseVMessURL(link)
 	case "shadowsocks":
 		var s struct {
 			Servers []struct {
@@ -446,6 +478,12 @@ func candidateFromSingBoxOutbound(o *subOutbound) (Candidate, bool) {
 			q.Set("host", wsHost)
 		}
 		return parseTrojanURL(trojanShareLink(o.Password, o.Server, o.ServerPort, q))
+	case "vmess":
+		if o.UUID == "" || security == "reality" {
+			return Candidate{}, false
+		}
+		link := vmessShareLink(o.UUID, o.Server, o.ServerPort, o.AlterID, o.Security, network, wsPath, wsHost, sni, fp, !tlsEnabled)
+		return parseVMessURL(link)
 	case "shadowsocks":
 		if o.Method == "" || o.Password == "" {
 			return Candidate{}, false
@@ -558,6 +596,20 @@ func candidateFromClashProxy(m map[string]any) (Candidate, bool) {
 			q.Set("sni", sni)
 		}
 		return parseTrojanURL(trojanShareLink(password, server, port, q))
+	case "vmess":
+		uuid := clashString(m, "uuid")
+		if uuid == "" {
+			return Candidate{}, false
+		}
+		aid := clashInt(m, "alterId")
+		if aid == 0 {
+			aid = clashInt(m, "alter-id")
+		}
+		noTLS := !clashBool(m, "tls")
+		sni := firstNonEmpty(clashString(m, "servername"), clashString(m, "sni"))
+		fp := firstNonEmpty(clashString(m, "client-fingerprint"), clashString(m, "fingerprint"))
+		link := vmessShareLink(uuid, server, port, aid, clashString(m, "cipher"), network, wsPath, wsHost, sni, fp, noTLS)
+		return parseVMessURL(link)
 	case "ss", "shadowsocks":
 		method := firstNonEmpty(clashString(m, "cipher"), clashString(m, "method"))
 		password := clashString(m, "password")
