@@ -73,6 +73,9 @@ type Bucket struct {
 	// country is in the set (server.serve_countries). nil = no restriction.
 	// Guarded by mu because config hot-reload can replace it at runtime.
 	allowedCountries map[string]struct{}
+	// allowedASNs is the same allowlist for exit ASNs (server.serve_asns),
+	// keyed as "AS12345". nil = no restriction.
+	allowedASNs map[string]struct{}
 
 	// private holds the operator-owned/paid subset for fast picks; guarded by
 	// mu. privateMode/min/resume are set once at startup by SetPrivatePolicy;
@@ -836,21 +839,84 @@ func (b *Bucket) SetAllowedCountries(codes []string) {
 	b.mu.Unlock()
 }
 
-// countryAllowedLocked reports whether p passes the country allowlist. Callers
-// hold at least the read lock.
+// SetAllowedASNs installs the ASN allowlist for serving picks
+// (server.serve_asns). An empty list disables the filter; while non-empty a
+// proxy with no ASN is not eligible. Works together with the country list.
+func (b *Bucket) SetAllowedASNs(asns []string) {
+	set := make(map[string]struct{}, len(asns))
+	for _, a := range asns {
+		if n := normalizeASN(a); n != "" {
+			set[n] = struct{}{}
+		}
+	}
+	b.mu.Lock()
+	if len(set) == 0 {
+		b.allowedASNs = nil
+	} else {
+		b.allowedASNs = set
+	}
+	b.mu.Unlock()
+}
+
+// normalizeASN accepts "AS12345", "as12345" or "12345" and returns the
+// canonical "AS12345"; anything else returns "". Numeric ASNs only.
+func normalizeASN(s string) string {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "AS")
+	if s == "" {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return ""
+		}
+	}
+	return "AS" + s
+}
+
+// proxyASN returns the canonical ASN of p ("AS12345") or "".
+func proxyASN(p *Proxy) string {
+	if p == nil {
+		return ""
+	}
+	asn := strings.ToUpper(strings.TrimSpace(p.GetASN()))
+	if asn == "" {
+		return ""
+	}
+	if i := strings.IndexAny(asn, " \t"); i >= 0 {
+		asn = asn[:i]
+	}
+	return normalizeASN(asn)
+}
+
+// countryAllowedLocked reports whether p passes the country and ASN
+// allowlists. Callers hold at least the read lock.
 func (b *Bucket) countryAllowedLocked(p *Proxy) bool {
-	if len(b.allowedCountries) == 0 {
+	if len(b.allowedCountries) == 0 && len(b.allowedASNs) == 0 {
 		return true
 	}
 	if p == nil {
 		return false
 	}
-	c := strings.ToUpper(p.GetCountry())
-	if c == "" {
-		return false
+	if len(b.allowedCountries) > 0 {
+		c := strings.ToUpper(p.GetCountry())
+		if c == "" {
+			return false
+		}
+		if _, ok := b.allowedCountries[c]; !ok {
+			return false
+		}
 	}
-	_, ok := b.allowedCountries[c]
-	return ok
+	if len(b.allowedASNs) > 0 {
+		a := proxyASN(p)
+		if a == "" {
+			return false
+		}
+		if _, ok := b.allowedASNs[a]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // CountryAllowed is the lock-taking form used by callers outside the bucket
@@ -861,10 +927,10 @@ func (b *Bucket) CountryAllowed(p *Proxy) bool {
 	return b.countryAllowedLocked(p)
 }
 
-// randomAllowedLocked picks a uniformly random proxy that passes the country
-// filter, or nil when none does. Callers hold at least the read lock.
+// randomAllowedLocked picks a uniformly random proxy that passes the geo
+// filters, or nil when none does. Callers hold at least the read lock.
 func (b *Bucket) randomAllowedLocked() *Proxy {
-	if len(b.allowedCountries) == 0 {
+	if len(b.allowedCountries) == 0 && len(b.allowedASNs) == 0 {
 		if len(b.proxies) == 0 {
 			return nil
 		}

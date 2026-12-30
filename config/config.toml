@@ -100,6 +100,11 @@ serve_require_proven = false
 # without a GeoIP country are skipped while the list is non-empty. Needs
 # checker.geoip_db_path for country data.
 serve_countries = []
+# Geo-aware routing by exit ASN: serve only proxies whose GeoIP ASN is in this
+# list ("AS12345" or "12345"). Empty = any ASN; combined with serve_countries
+# (AND). Entries without an ASN are skipped while the list is non-empty; needs
+# checker.geoip_asn_db_path for ASN data.
+serve_asns = []
 # Proxy chaining: tunnel every serving-path connection to the chosen pool
 # proxy through this fixed upstream proxy first (client -> protator ->
 # chain_proxy -> pool proxy -> target). Supports http/https (CONNECT) and

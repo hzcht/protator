@@ -350,6 +350,7 @@ The defaults below are the shipped `config/config.toml` values. Keys commented o
 | `serve_sniff_timeout` | 3s | Block-page body sniff budget |
 | `serve_require_proven` | false | Fail-closed serving using proven tiers |
 | `serve_countries` | `[]` | Geo-aware routing: serves only proxies whose GeoIP exit country is in this ISO alpha-2 allowlist; proxies without a country are skipped while the list is set (`ErrNoAllowedProxy` when none match). Hot-reloadable. |
+| `serve_asns` | `[]` | Geo-aware routing by exit ASN (`AS12345`, bare numbers accepted); combined with `serve_countries` (AND), proxies without an ASN are skipped while set. Hot-reloadable. |
 | `chain_proxy` | `""` | Proxy chaining: tunnels serving connections to the pool proxy through this fixed http/https/socks5 proxy (`client -> protator -> chain_proxy -> pool proxy -> target`). May embed credentials, so it is redacted in `/api/config`; UDP upstreams (hy2/tuic) and socks4 pool proxies are not chained |
 | `serve_pin_by` | `conn` | Stickiness key: `conn` or `client` |
 | `serve_pin_ttl` / `serve_pin_max` | `10m` / 100000 | Pin TTL and table cap |
@@ -360,7 +361,7 @@ The defaults below are the shipped `config/config.toml` values. Keys commented o
 | `client_rate_limit_per_min` | 0 (off) | Per-client-IP limit on serving requests/sessions, applied independently by each of the HTTP, HTTPS, and SOCKS5 fronts (each keeps its own 1-minute window); rejections are counted in `front_rate_limited_total` |
 | `smoke_interval` | `6h` | Periodic self-smoke through the local HTTP/HTTPS/SOCKS5 fronts (2 requests each); 0 also uses the default |
 | `smoke_url` | `http://checkip.amazonaws.com/` | Target URL for the self-smoke; `"off"` disables the loop |
-| `POST /api/config/reload` | — | Hot-reloads SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, and the `serve_countries` allowlist without restart. Applied by copy-on-write: a new config snapshot is built, published atomically to the checker/collector/admin, and readers keep the previous immutable snapshot until the swap. Listener/TLS/auth/admin/logging/chain changes require a restart. |
+| `POST /api/config/reload` | — | Hot-reloads SLO water marks, exploration quota, failure-kind park/exclude, check budget, alert webhook, export refresh, and the `serve_countries`/`serve_asns` allowlists without restart. Applied by copy-on-write: a new config snapshot is built, published atomically to the checker/collector/admin, and readers keep the previous immutable snapshot until the swap. Listener/TLS/auth/admin/logging/chain changes require a restart. |
 
 ### `[socks5]`
 

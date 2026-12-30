@@ -117,7 +117,7 @@ var ErrNoProven = errors.New("no proven proxy in the queue")
 
 // ErrNoAllowedProxy is returned when server.serve_countries leaves no eligible
 // proxy in the queue (or every eligible one is in the failover skip set).
-var ErrNoAllowedProxy = errors.New("no proxy matches the configured country policy")
+var ErrNoAllowedProxy = errors.New("no proxy matches the configured geo policy")
 
 // pickProvenLocked serves only from entries with proof of life inside the
 // windows: the fresh slice of the hot tail first, then the proven pool. It

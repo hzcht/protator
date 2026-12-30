@@ -306,6 +306,7 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	next.Export.RefreshMinutes = newCfg.Export.RefreshMinutes
 	next.Export.StableSize = newCfg.Export.StableSize
 	next.Server.ServeCountries = append([]string(nil), newCfg.Server.ServeCountries...)
+	next.Server.ServeASNs = append([]string(nil), newCfg.Server.ServeASNs...)
 	a.cfgPtr.Store(&next)
 	if a.checker != nil {
 		a.checker.SetConfig(&next)
@@ -316,6 +317,7 @@ func (a *admin) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.bucket != nil {
 		a.bucket.SetAllowedCountries(next.Server.ServeCountries)
+		a.bucket.SetAllowedASNs(next.Server.ServeASNs)
 	}
 	// Skipped: listener/TLS/auth/admin/logging require restart.
 	skipped := restartRequiredDiff(cur, newCfg)
@@ -380,6 +382,9 @@ func hotReloadDiff(old, new *proxy.Config) []string {
 	}
 	if !StringsEqual(old.Server.ServeCountries, new.Server.ServeCountries) {
 		out = append(out, "server.serve_countries")
+	}
+	if !StringsEqual(old.Server.ServeASNs, new.Server.ServeASNs) {
+		out = append(out, "server.serve_asns")
 	}
 	return out
 }

@@ -96,6 +96,11 @@ type ServerConfig struct {
 	// country. Proxies with no GeoIP country are skipped while the list is
 	// non-empty; the checker must have geoip_db_path set for this to match.
 	ServeCountries []string `toml:"serve_countries"`
+	// ServeASNs restricts serving picks to proxies whose GeoIP exit ASN is in
+	// the list ("AS12345", normalized upper-case; a bare number is accepted).
+	// Empty = any ASN. Works together with ServeCountries (AND); proxies with
+	// no ASN are skipped while the list is non-empty.
+	ServeASNs []string `toml:"serve_asns"`
 	// ChainProxy is an optional fixed upstream proxy URL (http/https/socks5)
 	// that every serving-path connection to the chosen pool proxy must pass
 	// through (client -> protator -> chain_proxy -> pool proxy -> target).

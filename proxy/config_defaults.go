@@ -217,6 +217,15 @@ func (c *Config) fillServerDefaults() error {
 		}
 		c.Server.ServeCountries = norm
 	}
+	if len(c.Server.ServeASNs) > 0 {
+		norm := make([]string, 0, len(c.Server.ServeASNs))
+		for _, asn := range c.Server.ServeASNs {
+			if n := normalizeASN(asn); n != "" {
+				norm = append(norm, n)
+			}
+		}
+		c.Server.ServeASNs = norm
+	}
 	if c.Server.ChainProxy != "" {
 		p, err := ParseProxyLine(c.Server.ChainProxy)
 		if err != nil {

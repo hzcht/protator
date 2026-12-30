@@ -77,7 +77,7 @@ All forward fronts listen on loopback by default, and the shipped `config/config
 
 `server.deny_destinations` (default: private/bogon CIDRs) refuses tunnel targets by literal IP/CIDR and `localhost`; an explicit empty list disables the ACL.
 
-`server.serve_countries` restricts serving picks to proxies whose GeoIP exit country is in the list (for example `["NL", "DE"]`); an empty list allows any country. `server.chain_proxy` tunnels service connections through one fixed http/https/socks5 proxy first (`client -> protator -> chain_proxy -> pool proxy -> target`). `server.smoke_interval` (default 6 h) sends a tiny request through each local HTTP/HTTPS/SOCKS5 front at that interval (`server.smoke_url`; `"off"` disables it) so serving-path metrics do not go stale on a quiet deployment.
+`server.serve_countries` restricts serving picks to proxies whose GeoIP exit country is in the list (for example `["NL", "DE"]`), and `server.serve_asns` does the same by exit ASN (`["AS24940"]`, bare numbers accepted); both lists are combined with AND and an empty list allows any value. `server.chain_proxy` tunnels service connections through one fixed http/https/socks5 proxy first (`client -> protator -> chain_proxy -> pool proxy -> target`). `server.smoke_interval` (default 6 h) sends a tiny request through each local HTTP/HTTPS/SOCKS5 front at that interval (`server.smoke_url`; `"off"` disables it) so serving-path metrics do not go stale on a quiet deployment.
 
 Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `vmess`, `hy2` (`hysteria2` is an alias), `tuic`. Optional `country=DE` and `asn=AS64500` filters narrow the snapshot rows (same GeoIP fields the admin list shows).
 
