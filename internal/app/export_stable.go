@@ -26,7 +26,7 @@ const stableMinProofs = 2
 // Plain HTTP/SOCKS entries are deliberately absent: they are fine for the
 // rotating front but not for handing a household's traffic to an open exit.
 var stableSchemas = map[string]bool{
-	"vless": true, "trojan": true, "ss": true, "hy2": true, "tuic": true,
+	"vless": true, "trojan": true, "ss": true, "vmess": true, "hy2": true, "tuic": true,
 }
 
 // stableEligible filters a proven entry down to a tunnel worth exporting to
@@ -50,6 +50,10 @@ func stableEligible(p *proxy.Proxy) bool {
 		return !p.GetVLESSNoTLS() && p.GetVLESSUUID() != ""
 	case "trojan":
 		return !p.GetTrojanNoTLS() && p.GetTrojanPassword() != ""
+	case "vmess":
+		sec := p.GetVMessSecurity()
+		return !p.GetVMessNoTLS() && p.GetVMessUUID() != "" &&
+			sec != "none" && sec != "zero"
 	case "ss":
 		return p.GetSSMethod() != "" && p.GetSSPassword() != ""
 	case "hy2":
@@ -194,6 +198,25 @@ func singBoxOutbound(p *proxy.Proxy) (map[string]any, bool) {
 			}
 			ob["tls"] = tls
 		}
+	case "vmess":
+		ob["type"] = "vmess"
+		ob["uuid"] = p.GetVMessUUID()
+		if sec := p.GetVMessSecurity(); sec != "" {
+			ob["security"] = sec
+		}
+		if aid := p.GetVMessAlterID(); aid > 0 {
+			ob["alter_id"] = aid
+		}
+		if !p.GetVMessNoTLS() {
+			tls := map[string]any{"enabled": true, "insecure": true}
+			if sni := p.GetVMessSNI(); sni != "" {
+				tls["server_name"] = sni
+			}
+			if fp := p.GetVMessFP(); fp != "" {
+				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+			}
+			ob["tls"] = tls
+		}
 	case "ss":
 		ob["type"] = "shadowsocks"
 		ob["method"] = p.GetSSMethod()
@@ -231,6 +254,16 @@ func singBoxOutbound(p *proxy.Proxy) (map[string]any, bool) {
 		ob["tls"] = tls
 	default:
 		return nil, false
+	}
+	if tr, path, host := p.GetTransport(); tr == "ws" {
+		ws := map[string]any{"type": "ws"}
+		if path != "" {
+			ws["path"] = path
+		}
+		if host != "" {
+			ws["headers"] = map[string]any{"Host": host}
+		}
+		ob["transport"] = ws
 	}
 	return ob, true
 }

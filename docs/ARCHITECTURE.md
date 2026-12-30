@@ -488,7 +488,7 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 
 `GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. `country=<ISO>` and `asn=<substring>` apply the same GeoIP filters as the admin list. The snapshot is rebuilt every `refresh_minutes`.
 
-`?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty, and key.
+`?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `vmess`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, TLS required for VLESS/Trojan/VMess, and no `vmess` `none`/`zero` cipher or `insecure` Hysteria2/TUIC. Rows are ranked by successful-proof count, then latency, freshness, TLS honesty, and key.
 
 `GET /proxy.pac` is a small proxy auto-config script (`function FindProxyForURL(url, host)`) returning `PROXY <pac_proxy>; DIRECT`; an unsafe/invalid `pac_proxy` is ignored and falls back to `server.listen` or `127.0.0.1:8888`. When `export.token` is set, requests without a matching Bearer header or `token` query get 401 (constant-time compare).
 

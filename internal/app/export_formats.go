@@ -69,6 +69,20 @@ func clashProxy(p *proxy.Proxy) (string, bool) {
 		wstr("server", p.Host)
 		write("port", p.Port)
 	}
+	wws := func() {
+		tr, path, host := p.GetTransport()
+		if tr != "ws" {
+			return
+		}
+		wstr("network", "ws")
+		b.WriteString("    ws-opts:\n")
+		if path != "" {
+			b.WriteString("      path: " + clashYAMLScalar(path) + "\n")
+		}
+		if host != "" {
+			b.WriteString("      headers:\n        Host: " + clashYAMLScalar(host) + "\n")
+		}
+	}
 	switch p.Schema {
 	case "http":
 		base("http")
@@ -99,6 +113,7 @@ func clashProxy(p *proxy.Proxy) (string, bool) {
 		if flow := p.GetVLESSFlow(); flow != "" {
 			wstr("flow", flow)
 		}
+		wws()
 		if !p.GetVLESSNoTLS() {
 			wbool("tls", true)
 			if sni := p.GetVLESSSNI(); sni != "" {
@@ -127,11 +142,35 @@ func clashProxy(p *proxy.Proxy) (string, bool) {
 			return "", false
 		}
 		base("trojan")
+		wws()
 		wstr("password", decodedTrojanPassword(p))
 		if sni := p.GetTrojanSNI(); sni != "" {
 			wstr("sni", sni)
 		}
 		wbool("skip-cert-verify", true)
+	case "vmess":
+		if p.GetVMessUUID() == "" {
+			return "", false
+		}
+		base("vmess")
+		wws()
+		wstr("uuid", p.GetVMessUUID())
+		write("alterId", p.GetVMessAlterID())
+		sec := p.GetVMessSecurity()
+		if sec == "" {
+			sec = "auto"
+		}
+		wstr("cipher", sec)
+		if !p.GetVMessNoTLS() {
+			wbool("tls", true)
+			if sni := p.GetVMessSNI(); sni != "" {
+				wstr("servername", sni)
+			}
+			wbool("skip-cert-verify", true)
+		}
+		if fp := p.GetVMessFP(); fp != "" {
+			wstr("client-fingerprint", fp)
+		}
 	case "ss":
 		if p.GetSSMethod() == "" || p.GetSSPassword() == "" {
 			return "", false
@@ -222,6 +261,17 @@ func xrayOutbound(p *proxy.Proxy) (map[string]any, bool) {
 			}},
 		}
 		stream := map[string]any{"network": "tcp"}
+		if tr, path, host := p.GetTransport(); tr == "ws" {
+			stream["network"] = "ws"
+			ws := map[string]any{}
+			if path != "" {
+				ws["path"] = path
+			}
+			if host != "" {
+				ws["headers"] = map[string]any{"Host": host}
+			}
+			stream["wsSettings"] = ws
+		}
 		switch {
 		case p.GetVLESSNoTLS():
 			stream["security"] = "none"
@@ -267,7 +317,59 @@ func xrayOutbound(p *proxy.Proxy) (map[string]any, bool) {
 		if sni := p.GetTrojanSNI(); sni != "" {
 			tls["serverName"] = sni
 		}
-		ob["streamSettings"] = map[string]any{"security": "tls", "tlsSettings": tls}
+		stream := map[string]any{"security": "tls", "tlsSettings": tls, "network": "tcp"}
+		if tr, path, host := p.GetTransport(); tr == "ws" {
+			stream["network"] = "ws"
+			ws := map[string]any{}
+			if path != "" {
+				ws["path"] = path
+			}
+			if host != "" {
+				ws["headers"] = map[string]any{"Host": host}
+			}
+			stream["wsSettings"] = ws
+		}
+		ob["streamSettings"] = stream
+	case "vmess":
+		if p.GetVMessUUID() == "" {
+			return nil, false
+		}
+		sec := p.GetVMessSecurity()
+		if sec == "" {
+			sec = "auto"
+		}
+		user := map[string]any{"id": p.GetVMessUUID(), "alterId": p.GetVMessAlterID(), "security": sec}
+		ob["protocol"] = "vmess"
+		ob["settings"] = map[string]any{
+			"vnext": []map[string]any{{
+				"address": p.Host, "port": p.Port, "users": []map[string]any{user},
+			}},
+		}
+		stream := map[string]any{}
+		if p.GetVMessNoTLS() {
+			stream["security"] = "none"
+		} else {
+			stream["security"] = "tls"
+			tls := map[string]any{"allowInsecure": true}
+			if sni := p.GetVMessSNI(); sni != "" {
+				tls["serverName"] = sni
+			}
+			stream["tlsSettings"] = tls
+		}
+		if tr, path, host := p.GetTransport(); tr == "ws" {
+			stream["network"] = "ws"
+			ws := map[string]any{}
+			if path != "" {
+				ws["path"] = path
+			}
+			if host != "" {
+				ws["headers"] = map[string]any{"Host": host}
+			}
+			stream["wsSettings"] = ws
+		} else {
+			stream["network"] = "tcp"
+		}
+		ob["streamSettings"] = stream
 	case "ss":
 		if p.GetSSMethod() == "" || p.GetSSPassword() == "" {
 			return nil, false
