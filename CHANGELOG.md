@@ -11,7 +11,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 - **Anonymous proxy publication.** Standalone `deploy/publish_proxies.py` (10-minute `protator-publish.timer`, no app code or app config) reads the admin API, filters credential-free `http`/`https`/`socks4`/`socks5` proxies from public `sites.txt` sources (defaults: `PUBLISH_MIN_OK=1`, `PUBLISH_MAX_LATENCY_MS=10000`, `PUBLISH_MAX_PER_SCHEMA=500`), writes `protator-proxies/` (per-protocol files plus `all.txt`, `README.md`, `stats.json`, `LICENSE`) with a 6-hour stale marker and `publish_hold` alert, and commits it to the same repository with `[skip ci]`.
 - **Distribution.** Added a multi-stage `Dockerfile` (static binary, `with_utls`, no browser) and `docker.yml` workflow publishing multi-arch images to GHCR (`linux/amd64`, `linux/arm64`, `linux/arm/v7`); the release job now also builds `linux/arm64`, `linux/armv7`, `darwin/amd64` and `darwin/arm64`.
-- **Ops extras.** Added `deploy/grafana-dashboard.json` for the Prometheus scrape endpoint and `GET /proxy.pac` on the export listener (`export.pac_proxy`, derived from `server.listen` when empty).
+- **Ops extras.** Added `deploy/grafana-dashboard.json` for the Prometheus scrape endpoint, `GET /proxy.pac` on the export listener (`export.pac_proxy`, derived from `server.listen` when empty), and `country`/`asn` filters on the export snapshot query.
 - **Repository hygiene.** Removed the unused `util` package and the `docs/ARCH.md` stub, moved the operator runbook to `docs/OPS.md`, and added `SECURITY.md`, `CONTRIBUTING.md`, issue/PR templates, Dependabot config and `third_party/README.md` with the fork sync policy.
 
 ### Fixed

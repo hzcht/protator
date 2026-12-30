@@ -234,6 +234,8 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if schema == "hysteria2" {
 		schema = "hy2"
 	}
+	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
+	asn := strings.ToLower(strings.TrimSpace(q.Get("asn")))
 
 	snap := s.snap.Load()
 	if snap == nil {
@@ -247,12 +249,19 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Filtering is a read-only view of the snapshot, so it cannot change what
 	// other consumers in the same refresh window see. Unknown or empty filters
 	// are rejected above rather than silently returning nothing.
-	if schema != "" {
+	if schema != "" || country != "" || asn != "" {
 		filtered := make([]*proxy.Proxy, 0, len(rows))
 		for _, p := range rows {
-			if p.Schema == schema {
-				filtered = append(filtered, p)
+			if schema != "" && p.Schema != schema {
+				continue
 			}
+			if country != "" && !strings.EqualFold(p.GetCountry(), country) {
+				continue
+			}
+			if asn != "" && !strings.Contains(strings.ToLower(p.GetASN()), asn) {
+				continue
+			}
+			filtered = append(filtered, p)
 		}
 		rows = filtered
 	}

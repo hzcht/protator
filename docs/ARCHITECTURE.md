@@ -480,7 +480,7 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
 | `pac_proxy` | `""` | Forward proxy `host:port` advertised by `GET /proxy.pac`; empty derives it from `server.listen`, replacing a wildcard host with the request `Host` name |
 
-`GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. The snapshot is rebuilt every `refresh_minutes`.
+`GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. `country=<ISO>` and `asn=<substring>` apply the same GeoIP filters as the admin list. The snapshot is rebuilt every `refresh_minutes`.
 
 `?stable=1` selects the curated stable slice (`export.stable_size`): encrypted schemas only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs (`ok_total >= 2`), zero revalidation strikes and zero serving failures, not slow, not forged TLS (`tls_honesty_rank >= 0`), fresh within 30 minutes, and TLS required for VLESS/Trojan (no `NoTLS`, no `insecure` Hysteria2/TUIC). Rows are ranked by successful-proof count, then latency, freshness, TLS honesty, and key.
 

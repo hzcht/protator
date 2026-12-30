@@ -501,8 +501,8 @@ format = "text"
 #   json - [{"url":...,"schema":...,"host":...,"port":...}, ...]
 #   singbox - sing-box outbound objects (requires stable=1; see below)
 # Optional filters: ?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic
-# narrows the snapshot without re-checking anything (hysteria2 is an alias for
-# hy2); it composes with count and format.
+# plus ?country=DE and ?asn=AS64500 narrow the snapshot without re-checking
+# anything (hysteria2 is an alias for hy2); they compose with count and format.
 # The served list is a RANDOM SAMPLE of the proven tier (served or validated
 # within the 15-minute liveness window), rebuilt every refresh_minutes —
 # consecutive rebuilds hand out different proxies, requests between rebuilds

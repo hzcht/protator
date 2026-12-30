@@ -64,7 +64,7 @@ All forward fronts listen on loopback by default, and the shipped `config/config
 
 `server.serve_countries` restricts serving picks to proxies whose GeoIP exit country is in the list (for example `["NL", "DE"]`); an empty list allows any country. `server.chain_proxy` tunnels service connections through one fixed http/https/socks5 proxy first (`client -> protator -> chain_proxy -> pool proxy -> target`). `server.smoke_interval` (default 6 h) sends a tiny request through each local HTTP/HTTPS/SOCKS5 front at that interval (`server.smoke_url`; `"off"` disables it) so serving-path metrics do not go stale on a quiet deployment.
 
-Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2` (`hysteria2` is an alias), `tuic`.
+Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `trojan`, `ss`, `hy2` (`hysteria2` is an alias), `tuic`. Optional `country=DE` and `asn=AS64500` filters narrow the snapshot rows (same GeoIP fields the admin list shows).
 
 `?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext, no-TLS or insecure Hysteria2/TUIC. It is ranked by proof count, then latency, then freshness.
 
