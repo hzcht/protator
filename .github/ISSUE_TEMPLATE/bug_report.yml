@@ -1,0 +1,44 @@
+name: Bug report
+description: Something behaves incorrectly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste real proxy credentials, subscription URLs, admin tokens or logs with them."
+  - type: input
+    id: version
+    attributes:
+      label: Version and commit
+      description: Output of `protator -version` and `/health` version/commit
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - collector / extractor
+        - checker / validation
+        - serving fronts (HTTP/HTTPS/SOCKS5)
+        - admin API / UI / WebSocket
+        - export / gate / publish
+        - config / deploy / docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Expected vs actual behavior, with sanitized log lines and timings
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: Commands, minimal config excerpt (redact secrets), or fixture description
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, architecture, Go version, deployment layout (systemd/Docker/manual)

@@ -6,7 +6,7 @@
 go build ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1   # VLESS Vision over uTLS
-gofumpt -l main internal proxy util     # must print nothing
+gofumpt -l main internal proxy     # must print nothing
 go run -tags with_utls ./main -config config/config.toml
 ```
 
@@ -14,7 +14,7 @@ Run from the repository root: `config/` and `data/` are relative paths. `go run 
 
 ## Project structure
 
-- `main/main.go` — executable stub (`app.Run`). `main/start.ps1`, `main/stop.ps1` and `main/rotate-log.ps1` (stderr log rotation) are operator scripts, and `main/OPS.md` is the Russian runbook.
+- `main/main.go` — executable stub (`app.Run`). `main/start.ps1`, `main/stop.ps1` and `main/rotate-log.ps1` (stderr log rotation) are operator scripts, and `docs/OPS.md` is the Russian runbook.
 - `internal/app/` — wiring and service layer:
   - `proxy.go` — flags, the config check, pipeline startup and shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `export_stable.go` — stable filter/ranking and sing-box outbound renderer; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `smoke.go` — periodic serving self-smoke through local fronts; `workers.go` — checker worker supervisor.
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
@@ -75,7 +75,7 @@ rsync -az --delete --exclude 'bk/' --exclude '.opencode/' --exclude 'data/' \
 ssh go-srv 'cd /opt/proj && go test -tags with_utls -race ./... -count=1'
 ```
 
-The module cache is under `/home/serge/go/pkg/mod`; run `go mod verify`, `golangci-lint run`, `gosec ./main/... ./internal/... ./proxy/... ./util/...`, `govulncheck ./...` there.
+The module cache is under `/home/serge/go/pkg/mod`; run `go mod verify`, `golangci-lint run`, `gosec ./main/... ./internal/... ./proxy/...`, `govulncheck ./...` there.
 
 ### Live tests (opt-in, skipped by default)
 
@@ -114,8 +114,8 @@ WSL has an older Go (`/usr/local/go`); use `go1.27.5` from the server or ensure 
 `.github/workflows/ci.yml` runs on pushes to `master`, `v*` tags and pull requests:
 
 - `test-race`: `go test -tags with_utls ./... -race -count=1`, plus a `-count=2` pass on the race-sensitive tests (`TestServeConnect`, `TestFrontTunnelsConnect`, `TestSocks5`, `TestSOCKS5`, `TestSocksSettle`, `TestCandidatePool`, `TestPinPool`, `TestProxyTransport`, `TestDialTrojan`, `TestDialVLESS`).
-- `quality`: changelog section check (no duplicate `###` type per release), `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy util`, `govulncheck`.
-- `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l main internal proxy util`.
+- `quality`: changelog section check (no duplicate `###` type per release), `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy`, `govulncheck`.
+- `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l main internal proxy`.
 - `release` (on `v*` tags): checks tag/`protatorVersion`/CHANGELOG agreement, builds `linux/amd64` and `windows/amd64` with `-tags with_utls`, publishes `SHA256SUMS` and creates the GitHub release from the CHANGELOG section. Tags containing `-` are marked prerelease.
 
 ## Logging
@@ -256,14 +256,14 @@ All of the following must hold on the exact commit being tagged:
    in CI, plus the local commands:
 
    ```powershell
-   gofumpt -l main internal proxy util   # empty
+   gofumpt -l main internal proxy   # empty
    go build ./...
    go vet ./...
    go test ./... -count=1
    go test -tags with_utls ./... -count=1
    go test -tags with_utls -race ./... -count=1   # on go-srv or WSL
    golangci-lint run
-   gosec ./main/... ./internal/... ./proxy/... ./util/...
+   gosec ./main/... ./internal/... ./proxy/...
    govulncheck ./...
    go mod verify
    ```

@@ -7,6 +7,11 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Anonymous proxy publication.** `[publish]` writes an hourly snapshot of quality credential-free `http`/`https`/`socks4`/`socks5` proxies from public `sites.txt` sources under `validated_proxies/` (per-protocol files plus `all.txt`, `README.md`, `stats.json`, `LICENSE`), with a 6-hour stale marker and `publish_hold` alert; `deploy/protator-publish.timer` pushes it to a separate list repository via `deploy/publish-proxies.sh`.
+- **Repository hygiene.** Removed the unused `util` package and the `docs/ARCH.md` stub, moved the operator runbook to `docs/OPS.md`, and added `SECURITY.md`, `CONTRIBUTING.md`, issue/PR templates, Dependabot config and `third_party/README.md` with the fork sync policy.
+
 ### Fixed
 
 - **Candidate pool persistence.** Pool lines now serialize every protocol field through the same Candidate-to-Proxy converter used by checks: Shadowsocks, Hysteria2, TUIC and VLESS fingerprint survive compaction. The compaction loop recovers from panics inside its iteration and repairs the in-flight state so one bad rewrite cannot stop compaction or deadlock shutdown.
@@ -37,6 +42,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Changed
 
+- **README landing.** Added badges, a data-flow diagram, a table of contents, a Limitations table, bash quickstart blocks and a responsible-use section; links updated for `docs/OPS.md`.
 - **Self-IP probe services.** `ip-api.com` was dropped from `checker.self_ip_urls` (45 req/min free tier answered 502/EOF under the checker rate) and replaced with `icanhazip.com`. A self-IP URL failing three consecutive races is cooled down for two minutes; a success resets the streak.
 - **Collector cycle interval** default `cycle_sleep` went from 25m to 10m: a cycle drains in 2-4 minutes and the checker then sat idle for ~20 minutes.
 

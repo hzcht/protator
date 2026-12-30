@@ -481,7 +481,7 @@ go build ./...
 go vet ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1
-gofumpt -l main internal proxy util
+gofumpt -l main internal proxy
 ```
 
 ### Тесты
@@ -510,5 +510,10 @@ gofumpt -l main internal proxy util
 - [Архитектура](docs/ARCHITECTURE.md) — компоненты, поток данных, справочник по конфигурации.
 - [Руководство разработчика](docs/DEVELOPER.md) — структура проекта, тесты, стенд, протоколы.
 - [Извлечение и регулярные выражения](docs/REGEX.md) — входные форматы и контракт шаблонов.
-- [Руководство по эксплуатации](main/OPS.md) — запуск, порты, конфигурация, диагностика.
+- [Руководство по эксплуатации](docs/OPS.md) — запуск, порты, конфигурация, диагностика.
 - [Журнал изменений](CHANGELOG.md) — релизы и изменения.
+- [Политика безопасности](SECURITY.md) · [Участие в разработке](CONTRIBUTING.md)
+
+## Публикация анонимных прокси
+
+Секция `[publish]` раз в час формирует локальный снимок качественных анонимных прокси (`http`, `https`, `socks4`, `socks5`, строки `host:port`, без учётных данных) в `data/publish/validated_proxies/`. Публикуются только записи из публичных источников `sites.txt` (без `static://`, `exclude_sources` и ручных записей); после 6 часов без свежих записей README и `stats.json` помечаются как устаревшие и отправляется алерт `publish_hold`. Таймер `protator-publish.timer` и `deploy/publish-proxies.sh` пушат папку `validated_proxies/` в отдельный репозиторий списков (по умолчанию `hzcht/protator-proxies`) с токеном из `/etc/protator/publish.env`.

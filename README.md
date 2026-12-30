@@ -1,12 +1,28 @@
 # Protator — transit proxy collector
 
+[![CI](https://github.com/hzcht/protator/actions/workflows/ci.yml/badge.svg)](https://github.com/hzcht/protator/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hzcht/protator)](https://github.com/hzcht/protator/releases)
+[![License](https://img.shields.io/github/license/hzcht/protator)](LICENSE)
+
 [Русская версия](README.ru.md)
 
 Protator collects public proxy lists, validates candidates (TCP pre-dial, exit-IP and content probes), keeps live proxies in memory and on disk, and serves them as a rotating forward proxy over HTTP, HTTPS/CONNECT and SOCKS5. Each client connection stays pinned to one upstream until it goes idle. The `X-Sticky-Session` header pins across connections; on failure the dial is retried through a different proxy and dead entries are evicted.
 
+```mermaid
+flowchart LR
+    S["sites.txt + subscriptions"] --> C["Collector"] --> K["Checker"] --> B[("Live queue<br/>hot + proven")]
+    B --> P["HTTP / HTTPS / SOCKS5 fronts"] --> U["Internet"]
+    B --> E["Export / stable gate"]
+    B --> A["Admin UI + /api + /ws"]
+```
+
+## Contents
+
+- [Quickstart](#quickstart) · [Listeners](#listeners-defaults) · [Admin page](#admin-page) · [Supported upstreams](#supported-upstreams) · [How it works](#how-it-works) · [Limitations](#limitations) · [Files](#files) · [Build and test](#build-and-test) · [Documentation](#documentation)
+
 ## Quickstart
 
-```powershell
+```bash
 go run -tags with_utls ./main -config config/config.toml
 ```
 
@@ -16,6 +32,7 @@ go run -tags with_utls ./main -config config/config.toml
 - `-check` validates the config and required files without starting listeners.
 - `-version` prints `X.Y.Z (commit, date[, dirty])`; `/health` exposes the same identity as `version`, `commit`, `build_date` and `dirty`.
 - On startup the log prints `all listeners ready: http=... https=... socks5=... (queue=N)`.
+- Operator scripts on Windows: `main/start.ps1`, `main/stop.ps1`; PowerShell and bash gates are equivalent.
 
 ## Listeners (defaults)
 
@@ -38,6 +55,8 @@ Values for `GET /?schema=...`: `http`, `https`, `socks4`, `socks5`, `vless`, `tr
 `?stable=1` switches from the random proven sample to the curated stable slice (`export.stable_size`, default 12): encrypted protocols only (`vless`, `trojan`, `ss`, `hy2`, `tuic`), at least two successful proofs, no revalidation or serving failure streak, not slow, not forged TLS, fresh within 30 minutes, and no plaintext, no-TLS or insecure Hysteria2/TUIC. It is ranked by proof count, then latency, then freshness.
 
 `format=singbox` (requires `stable=1`) returns an array of sing-box outbound objects with stable credential-free `pt-<10 hex>` tags. `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment, `format=xray` returns Xray-core JSON (`{"outbounds":[...]}`, Hysteria2/TUIC skipped), and `format=v2rayn` returns a base64 subscription of share links. All formats carry credentials, so the endpoint stays on loopback by default.
+
+`[publish]` writes an hourly local snapshot of quality anonymous proxies (`http`/`https`/`socks4`/`socks5`, `host:port`, no credentials) to `data/publish/validated_proxies/`: only entries from public `sites.txt` sources (never `static://` or `exclude_sources`/subscription URLs), with repeated successful checks, no failure streaks, not slow and not forged TLS. `deploy/publish-proxies.sh` (systemd timer `protator-publish.timer`) pushes the folder `validated_proxies/` to the dedicated list repository (`hzcht/protator-proxies` by default) using `GITHUB_TOKEN` from `/etc/protator/publish.env`; after 6 hours without fresh entries README/stats are marked stale and a `publish_hold` alert is raised.
 
 `deploy/gate/` contains the isolated home-gate consumer for that endpoint. `protator-gate-sync.timer` runs `protator-gate-sync.py` 30 s after boot and every 2 minutes; the script polls the loopback export, renders a dedicated sing-box config and a separate subscription file, and never touches the main home sing-box/Xray configs or the main subscription. If the stable list is transiently empty (for example, during a protator restart), the script keeps the last active gate config and reports `state=hold` instead of failing closed; fail-closed still applies when no prior active config exists. The export snapshot is rebuilt every `export.refresh_minutes` (default 5 min); `protator-gate.service` restarts only when the rendered config changes, and a failed fetch, validation or restart keeps or rolls back the previous config.
 
@@ -78,6 +97,19 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 3. **Queue.** Live proxies are kept in memory and in `data/proxy.lst` (atomic save once a minute when dirty; warm-tier proofs in `data/proven.idx`). Revalidation runs every 15 minutes: hot entries first, then the oldest `revalidate_cold_per_pass` cold entries. Candidates that fail are stored in `data/candidates.lst` with source attribution and re-probed periodically inside the SLO band and the bottom quarter of the channel.
 4. **Serve.** The picker prefers the `hot` tail, then the proven pool, then the whole queue; within a tier the order is set by proof freshness, consecutive failures, latency EMA and in-flight load. The transport opens a fresh chain per request, supervises the first response byte, and on CONNECT failure retries through another proxy while replaying bytes already received from the client.
 
+## Limitations
+
+| Area | Not supported |
+|---|---|
+| VLESS / Trojan transports | `ws`, `grpc`, `xhttp` and `h2` payloads are skipped at extraction; raw TCP only. |
+| VMess | Not implemented (the `sing-vmess` import is used only for VLESS/Vision wire framing). |
+| Shadowsocks | Plugins (SIP003, v2ray-plugin) and UDP relay are rejected. |
+| Hysteria2 | Salamander obfuscation, port hopping and `pinSHA256` are rejected. |
+| TUIC | UDP relay is not exposed to clients. |
+| Chaining | `chain_proxy` is TCP-only; UDP/QUIC upstreams are not chained. |
+| Sessions | `X-Sticky-Session` works on HTTP/HTTPS/CONNECT only; SOCKS5 has no session pinning header. |
+| Caching | Serving transport uses a fresh chain per request (`DisableKeepAlives`); no HTTP response cache. |
+
 ## Files
 
 | Path | Purpose |
@@ -97,12 +129,12 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 
 ## Build and test
 
-```powershell
+```bash
 go build ./...
 go vet ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1
-gofumpt -l main internal proxy util
+gofumpt -l main internal proxy
 ```
 
 `proxy/pipeline_test.go` covers the path site → candidate → check through an in-test CONNECT proxy → queue → disk round-trip without internet access. `proxy/pick_bench_test.go` holds hot-path benchmarks. `deploy/` contains the systemd unit and the deploy script.
@@ -112,6 +144,11 @@ gofumpt -l main internal proxy util
 - [Architecture](docs/ARCHITECTURE.md) — components, data flow, config reference
 - [Developer guide](docs/DEVELOPER.md) — project structure, testing, live harness, protocols
 - [Extractor and regexes](docs/REGEX.md) — input formats and pattern contract
-- [Operator manual](main/OPS.md) — Russian runbook: startup, ports, config, troubleshooting
+- [Operator manual](docs/OPS.md) — Russian runbook: startup, ports, config, troubleshooting
 - [Changelog](CHANGELOG.md) — releases and changes
 - [Russian README](README.ru.md) — полное руководство на русском
+- [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Responsible use
+
+Protator is intended for testing, research and managing your own proxies/subscriptions. Use of third-party proxy hosts and any traffic sent through them is at the operator's own responsibility; do not publish credentials or subscription contents.
