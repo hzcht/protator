@@ -1,0 +1,42 @@
+[
+  {
+    "schema": "http",
+    "host": "43.213.27.38",
+    "port": 41333,
+    "country": "",
+    "latency_ms": 5220,
+    "proof_age_s": 469
+  },
+  {
+    "schema": "https",
+    "host": "185.254.199.61",
+    "port": 443,
+    "country": "",
+    "latency_ms": 4377,
+    "proof_age_s": 175
+  },
+  {
+    "schema": "https",
+    "host": "154.26.138.246",
+    "port": 443,
+    "country": "",
+    "latency_ms": 6097,
+    "proof_age_s": 465
+  },
+  {
+    "schema": "socks4",
+    "host": "15.160.16.245",
+    "port": 12089,
+    "country": "",
+    "latency_ms": 4946,
+    "proof_age_s": 438
+  },
+  {
+    "schema": "socks5",
+    "host": "35.43.85.195",
+    "port": 43307,
+    "country": "",
+    "latency_ms": 9167,
+    "proof_age_s": 298
+  }
+]
