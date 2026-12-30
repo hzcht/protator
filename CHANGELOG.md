@@ -9,7 +9,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
-- **Anonymous proxy publication.** Standalone `deploy/publish_proxies.py` (hourly `protator-publish.timer`, no app code or app config) reads the admin API, filters credential-free `http`/`https`/`socks4`/`socks5` proxies from public `sites.txt` sources, writes `validated_proxies/` (per-protocol files plus `all.txt`, `README.md`, `stats.json`, `LICENSE`) with a 6-hour stale marker and `publish_hold` alert, and pushes it to a separate list repository.
+- **Anonymous proxy publication.** Standalone `deploy/publish_proxies.py` (10-minute `protator-publish.timer`, no app code or app config) reads the admin API, filters credential-free `http`/`https`/`socks4`/`socks5` proxies from public `sites.txt` sources, writes `protator-proxies/` (per-protocol files plus `all.txt`, `README.md`, `stats.json`, `LICENSE`) with a 6-hour stale marker and `publish_hold` alert, and commits it to the same repository with `[skip ci]`.
 - **Repository hygiene.** Removed the unused `util` package and the `docs/ARCH.md` stub, moved the operator runbook to `docs/OPS.md`, and added `SECURITY.md`, `CONTRIBUTING.md`, issue/PR templates, Dependabot config and `third_party/README.md` with the fork sync policy.
 
 ### Fixed

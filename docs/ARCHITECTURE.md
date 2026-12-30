@@ -179,7 +179,7 @@ flowchart TB
 | TLS | `proxy/tlsutil.go` | Loads a cert/key pair or generates an ephemeral self-signed certificate; provides a certificate expiry accessor. |
 | Admin | `internal/app/admin*.go`, `adminweb/` | Mixed HTTP/HTTPS listener, routes, UI, JSON API, WebSocket, rate limiting, body cap, and pprof. |
 | Export | `internal/app/export.go`, `export_stable.go` | Read-only proven-list snapshot service; builds the curated stable slice and the sing-box outbound renderer. |
-| Publication | `deploy/publish_proxies.py`, `protator-publish.service`, `protator-publish.timer` | Standalone external script (not part of the binary): hourly admin-API snapshot of quality anonymous public-source proxies (`http`/`https`/`socks4`/`socks5`, `host:port`, no credentials) under `validated_proxies/`; pushes it to a dedicated list repo, with a 6h stale marker and `publish_hold` alert. |
+| Publication | `deploy/publish_proxies.py`, `protator-publish.service`, `protator-publish.timer` | Standalone external script (not part of the binary): 10-minute admin-API snapshot of quality anonymous public-source proxies (`http`/`https`/`socks4`/`socks5`, `host:port`, no credentials) under `protator-proxies/`; commits it to the same repo, with a 6h stale marker and `publish_hold` alert. |
 | Home gate sync | `deploy/gate/protator-gate-sync.py`, `protator-gate*.service`, `protator-gate-sync.timer` | Isolated consumer on a systemd timer (`OnBootSec=30s`, `OnUnitActiveSec=2min`). It polls the stable sing-box export, validates and renders a dedicated fail-closed sing-box config (restarting only on change, with rollback on failed restart), and regenerates a separate subscription; the main sing-box/Xray/subscription is untouched. |
 | Loops/alerts | `internal/app/loops.go`, `smoke.go`, `alerts.go`, `beats.go` | Save and stats loops, periodic serving self-smoke, watchdogs (`empty_queue`, `dial_failures`, `queue_shrink`, `zero_yield`, `reval_doubt`, `probe_outage`, `cert_expiry`), webhook delivery, heartbeats, and exposure warnings. |
 | Logging | `internal/app/logging.go`, `logfiles.go` | Noise filter, per-category rotating file sinks, and a stderr mirror. |
@@ -459,7 +459,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 
 ### Publication script
 
-Publication is intentionally external: `deploy/publish_proxies.py` (run by `protator-publish.timer`) reads the admin API, keeps credential-free `http`/`https`/`socks4`/`socks5` rows whose `source` is listed in `collector.sites_file` (never `static://`, `PUBLISH_EXCLUDE_SOURCES`, or unattributed rows) with proof inside 30 minutes, `ok_total >= 2`, zero serving failure streaks and `latency_ms` within `PUBLISH_MAX_LATENCY_MS` (default 5000), writes `data/publish/validated_proxies/` (per-protocol files, `all.txt`, `README.md`, `stats.json`, `LICENSE`), and force-pushes `validated_proxies/` to `LIST_REPO_SLUG` (default `hzcht/protator-proxies`) with `GITHUB_TOKEN` from `/etc/protator/publish.env`. After 6 hours without fresh entries the README/stats are marked stale and one `publish_hold` alert is sent. The app config has no publication section.
+Publication is intentionally external: `deploy/publish_proxies.py` (run by `protator-publish.timer` every 10 minutes) reads the admin API, keeps credential-free `http`/`https`/`socks4`/`socks5` rows whose `source` is listed in `collector.sites_file` (never `static://`, `PUBLISH_EXCLUDE_SOURCES`, or unattributed rows) with proof inside 30 minutes, `ok_total >= 2`, zero serving failure streaks and `latency_ms` within `PUBLISH_MAX_LATENCY_MS` (default 5000), writes `data/publish/protator-proxies/` (per-protocol files, `all.txt`, `README.md`, `stats.json`, `LICENSE`), and commits `protator-proxies/` to `LIST_REPO_SLUG` (default `hzcht/protator`, branch `master`) with `GITHUB_TOKEN` from `/etc/protator/publish.env`; the commit carries `[skip ci]`. After 6 hours without fresh entries the README/stats are marked stale and one `publish_hold` alert is sent. The app config has no publication section.
 
 ### `[alerts]`
 
@@ -505,6 +505,6 @@ The gate config is a snapshot between sync runs, so a newly eligible tunnel appe
 | `config/config.toml` | Main configuration |
 | `data/logs/*.log`, `*.log.1..5` | Per-category rotating logs |
 | `data/debug_proxies.txt` | Last N validated proxies |
-| `data/publish/validated_proxies/` | Hourly anonymous publication snapshot written by `deploy/publish_proxies.py` |
+| `data/publish/protator-proxies/` | Anonymous publication snapshot written by `deploy/publish_proxies.py` |
 
 Subscription/source formats are documented in `docs/REGEX.md`, operational procedures in `docs/OPS.md`, and contributor workflow in `docs/DEVELOPER.md`.

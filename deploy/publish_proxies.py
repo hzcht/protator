@@ -5,7 +5,7 @@ This is an external script on purpose: the protator binary never talks to
 GitHub and knows nothing about publication. It reads the running instance's
 admin API (scope=checked, jsonl), keeps only credential-free
 http/https/socks4/socks5 rows from public sites.txt sources, writes the
-validated_proxies/ snapshot and force-pushes it as one orphan commit.
+protator-proxies/ snapshot and commits it into the same repository.
 
 Secrets (admin_token, GITHUB_TOKEN, webhook URL) are never printed.
 """
@@ -37,10 +37,11 @@ FRESH_SECONDS = 30 * 60
 MAX_HOLD_SECONDS = 6 * 3600
 MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "5000"))
 MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "200"))
-LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator-proxies")
-LIST_BRANCH = os.environ.get("LIST_BRANCH", "main")
+LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
+LIST_BRANCH = os.environ.get("LIST_BRANCH", "master")
+REPO_FOLDER = os.environ.get("LIST_FOLDER", "protator-proxies")
 PUBLISH_DIR = Path(
-    os.environ.get("PUBLISH_DIR", "/opt/protator-soak/data/publish/validated_proxies")
+    os.environ.get("PUBLISH_DIR", "/opt/protator-soak/data/publish/protator-proxies")
 )
 CONFIG_PATH = Path(os.environ.get("PROTATOR_CONFIG", "/opt/protator-soak/config.toml"))
 ADMIN_URL = os.environ.get("PROTATOR_ADMIN_URL", "")
@@ -244,7 +245,7 @@ def addr(row: dict) -> str:
 
 def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
     total = sum(counts.values())
-    raw = f"https://raw.githubusercontent.com/{LIST_REPO}/{LIST_BRANCH}/validated_proxies/"
+    raw = f"https://raw.githubusercontent.com/{LIST_REPO}/{LIST_BRANCH}/{REPO_FOLDER}/"
     lines = [
         "# Free proxy list — validated anonymous HTTP, HTTPS, SOCKS4 and SOCKS5",
         "",
@@ -255,7 +256,7 @@ def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
         )
     else:
         lines.append(
-            "> Updated hourly. Every entry passed anonymity and connectivity checks; no credentials are included."
+            "> Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included."
         )
     lines += [
         "",
@@ -397,11 +398,6 @@ def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
     work = Path(tempfile.mkdtemp(prefix="protator-publish-"))
     try:
         repo_dir = work / "repo"
-        target = repo_dir / "validated_proxies"
-        target.mkdir(parents=True)
-        for item in sorted(out_dir.iterdir()):
-            if item.is_file() and not item.name.startswith("."):
-                shutil.copy2(item, target / item.name)
         askpass = work / "askpass.sh"
         askpass.write_text(
             "#!/bin/sh\n"
@@ -425,25 +421,52 @@ def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
             }
         )
 
-        def run(*args: str) -> None:
-            subprocess.run(
-                args, cwd=repo_dir, env=env, check=True, stdout=subprocess.DEVNULL
+        def run(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                args,
+                cwd=repo_dir,
+                env=env,
+                check=check,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
 
-        run("git", "init", "-q")
-        run("git", "symbolic-ref", "HEAD", f"refs/heads/{LIST_BRANCH}")
-        run("git", "remote", "add", "origin", f"https://github.com/{LIST_REPO}.git")
-        run("git", "add", "validated_proxies")
+        run(
+            "git",
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--branch",
+            LIST_BRANCH,
+            f"https://github.com/{LIST_REPO}.git",
+            str(repo_dir),
+        )
+        target = repo_dir / REPO_FOLDER
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True)
+        for item in sorted(out_dir.iterdir()):
+            if item.is_file() and not item.name.startswith("."):
+                shutil.copy2(item, target / item.name)
+        run("git", "add", "-A", REPO_FOLDER)
+        if run("git", "diff", "--cached", "--quiet", check=False).returncode == 0:
+            print(f"publish: {LIST_REPO}/{REPO_FOLDER} unchanged, no commit")
+            return True
         run(
             "git",
             "commit",
             "-q",
             "-m",
-            "chore(publish): refresh validated anonymous proxies [skip ci]",
+            "chore(publish): refresh anonymous proxy list [skip ci]",
         )
-        run("git", "push", "-q", "--force", "origin", f"HEAD:refs/heads/{LIST_BRANCH}")
+        try:
+            run("git", "push", "-q", "origin", f"HEAD:{LIST_BRANCH}")
+        except subprocess.CalledProcessError:
+            run("git", "pull", "-q", "--rebase", "origin", LIST_BRANCH)
+            run("git", "push", "-q", "origin", f"HEAD:{LIST_BRANCH}")
         print(
-            f"publish: pushed {counts_files(target)} files to {LIST_REPO}/validated_proxies ({LIST_BRANCH})"
+            f"publish: pushed {counts_files(target)} files to {LIST_REPO}/{REPO_FOLDER} ({LIST_BRANCH})"
         )
         return True
     except subprocess.CalledProcessError as exc:

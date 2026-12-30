@@ -1,9 +1,9 @@
 [Unit]
-Description=Hourly validated anonymous proxy publication
+Description=Validated anonymous proxy publication every 10 minutes
 
 [Timer]
-OnCalendar=hourly
-AccuracySec=1min
+OnCalendar=*:0/10
+AccuracySec=30s
 Persistent=true
 
 [Install]
