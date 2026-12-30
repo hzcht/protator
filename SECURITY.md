@@ -19,8 +19,9 @@ on `master` and released in the next tagged version.
 
 - Keep the forward fronts, export listener and admin listener on loopback unless
   you set `server.proxy_auth`/`require_proxy_auth` and `server.admin_token`.
-- The export endpoint returns live proxy credentials; it has no token auth by
-  design and must stay loopback or behind a firewall.
+- The export endpoint returns live proxy credentials; keep it loopback or behind
+  a firewall, and set `export.token` (plus optional `export.rate_limit_per_min`)
+  whenever it is reachable by others.
 - `collector.static_links_file`, `sites.txt` and subscription imports are
   untrusted input; reports with malicious payloads/corpus samples are useful.
 - Publishing lists of validated proxies must only include credential-free

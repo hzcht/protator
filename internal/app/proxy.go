@@ -188,7 +188,7 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) error
 	startBeatTracker(ctx, beats)
 	startAdminServer(ctx, cfg, bucket, pool, collector, checker, debug, sink, beats, workers, wakeCollector, candidates, logNoise, procCancel, &wg)
 	// The list distribution channel: a third kind of listener, read-only and
-	// tokenless — see export.go.
+	// optionally token-gated - see export.go.
 	startExportListServer(ctx, cfg, bucket, logNoise, &wg)
 	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats, &wg)
 

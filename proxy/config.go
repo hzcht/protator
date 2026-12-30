@@ -196,8 +196,9 @@ type Socks5Config struct {
 
 // ExportConfig controls the list distribution service: a plain HTTP listener
 // that hands out the requested number of live (proven-tier) proxies as txt,
-// json or singbox. It is a read-only data channel - no editing, no token,
-// loopback by default, loud warning when bound outside the host.
+// json or singbox. It is a read-only data channel - no editing, optional
+// bearer/query token and per-IP rate limit, loopback by default, loud warning
+// when bound outside the host.
 type ExportConfig struct {
 	Enabled bool   `toml:"enabled"`
 	Listen  string `toml:"listen"`

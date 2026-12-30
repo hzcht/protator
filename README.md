@@ -127,7 +127,7 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 - **Safe defaults:** all fronts, admin and export listen on loopback; the shipped config sets `server.require_proxy_auth = true`, so an open non-loopback front is a startup error.
 - **Access control:** `server.proxy_auth` (HTTP Basic on HTTP/HTTPS/CONNECT, RFC 1929 on SOCKS5), `server.admin_token` gates API/WebSocket/pprof, `server.deny_destinations` blocks private/bogon targets.
 - **Secrets:** credentials, subscription data, admin/webhook tokens never appear in logs; `/api/config` redacts them; proxy credentials ride the raw percent-encoded auth field.
-- **External exposure:** export serves live proxies with credentials by design and has no token; keep it on loopback or behind a firewall. `GET /proxy.pac` only advertises the forward-proxy address.
+- **External exposure:** export serves live proxies with credentials by design; keep it on loopback or behind a firewall. When exposed, set `export.token` (Bearer/`?token=`, constant-time) and optionally `export.rate_limit_per_min`; `GET /proxy.pac` only advertises the forward-proxy address.
 - **Untrusted input:** collector parsing is bounded and gated; share links with unsupported transports (`grpc`/`xhttp`) or protocols are rejected; publication only ever includes credential-free anonymous entries from public `sites.txt` sources (never share links or subscription imports).
 - **Reporting:** do not open a public issue for an undisclosed vulnerability — follow [SECURITY.md](SECURITY.md) (GitHub Security Advisories or direct contact), with a minimal reproduction and no real secrets.
 

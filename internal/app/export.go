@@ -23,8 +23,9 @@ import (
 // singbox), from a list rebuilt as a random sample of the proven tier every n
 // minutes.
 //
-// It is deliberately NOT part of the admin surface: no token, no editing, no
-// per-request ranking. A consumer script polls it on a schedule; the served
+// It is deliberately NOT part of the admin surface: no editing, no per-request
+// ranking; an optional exported bearer/query token and per-IP rate limit guard
+// it when it is exposed. A consumer script polls it on a schedule; the served
 // list is a snapshot, so two consumers inside one refresh window share it and
 // consecutive windows hand out different proxies.
 

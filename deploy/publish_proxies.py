@@ -551,12 +551,12 @@ def run() -> int:
                 f"validated proxy publication has no fresh entries for {int(age // 60)}m",
             )
         print(f"publish: HOLD {age / 3600:.1f}h without fresh entries; marked stale")
-        if ALERT_STATE.exists():
-            envfile = load_env_file(TOKEN_FILE)
-            push_to_github(
-                PUBLISH_DIR,
-                os.environ.get("GITHUB_TOKEN", "") or envfile.get("GITHUB_TOKEN", ""),
-            )
+        envfile = load_env_file(TOKEN_FILE)
+        push_to_github(
+            PUBLISH_DIR,
+            os.environ.get("GITHUB_TOKEN", "") or envfile.get("GITHUB_TOKEN", ""),
+            dry_run=os.environ.get("PUBLISH_DRY_RUN", "") == "1",
+        )
         return 0
 
     counts = write_snapshot(PUBLISH_DIR, now, selected, False)

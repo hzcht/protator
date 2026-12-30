@@ -15,10 +15,9 @@ import (
 // parseTrojanURL parses one trojan:// share link into a Candidate.
 // Format: trojan://password@host:port?sni=...&type=...&security=...#remarks
 //
-// Only raw-TCP trojan is accepted (type empty/tcp/raw, security anything but
-// reality): ws/grpc/xhttp need a different transport and reality needs the
-// uTLS handshake — entries for those would burn a full check for a dial that
-// cannot succeed, so they are rejected here, not in the checker.
+// Raw TCP and WebSocket (type=ws with path/host) are accepted; reality is
+// rejected for Trojan, and grpc/xhttp are rejected at extraction so they never
+// burn a full check for a dial that cannot succeed.
 //
 // A trailing "/" before the query (the optional empty path, `host:port/?...`)
 // is accepted: many publishers emit it, while net.SplitHostPort does not.
@@ -91,8 +90,9 @@ func parseTrojanURL(token string) (Candidate, bool) {
 // parseVLESSURL parses one vless:// share link into a Candidate.
 // Format: vless://uuid@host:port?encryption=none&security=tls&sni=...&flow=...&pbk=...&sid=...&type=...#remarks
 //
-// Same transport rule as trojan (TCP/raw only; ws/grpc/xhttp rejected), plus
-// security=none is accepted — dialVLESS runs the handshake on raw TCP then.
+// Raw TCP and WebSocket (type=ws with path/host) are accepted; grpc/xhttp are
+// rejected. security=none is accepted — dialVLESS runs the handshake without
+// TLS (Vision is rejected over ws).
 // REALITY (security=reality with pbk) rides the existing uTLS path. The same
 // optional trailing "/" before the query is accepted.
 func parseVLESSURL(token string) (Candidate, bool) {
