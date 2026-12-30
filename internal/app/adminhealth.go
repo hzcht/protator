@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // healthView builds the payload that /health, /ready and the WebSocket share.

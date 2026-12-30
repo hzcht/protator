@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // startBackgroundLoops launches the periodic housekeeping goroutines:

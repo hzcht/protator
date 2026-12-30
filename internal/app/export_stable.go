@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // stableWindow is wider than the default storage.revalidate_interval (15m):

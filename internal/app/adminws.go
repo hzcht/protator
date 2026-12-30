@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hzcht/protator/proxy"
 	"golang.org/x/net/websocket"
-	"protator/proxy"
 )
 
 // wsConn is one connected admin page's writer half. The send channel is the

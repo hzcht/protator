@@ -11,8 +11,8 @@
 # kill any main.exe on the box.
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path $PSScriptRoot "main.exe"
 $root = Split-Path $PSScriptRoot -Parent
+$exe = Join-Path $root "bin/protator.exe"
 
 $procs = @(Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path -eq $exe })

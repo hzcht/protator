@@ -25,20 +25,20 @@ Protator собирает открытые списки прокси, прове
 ### Windows
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\main\start.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\main\start.ps1 -Check   # проверка конфига
-powershell -NoProfile -ExecutionPolicy Bypass -File .\main\stop.ps1           # корректная остановка
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1 -Check   # проверка конфига
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop.ps1           # корректная остановка
 ```
 
 `start.ps1` останавливает предыдущий экземпляр, при необходимости собирает бинарник (с `-tags with_utls`) и запускает его в фоне. Не запускайте скрипт через конвейер (`| Out-File`, `Tee-Object`) или фоновую оболочку с таймаутом: процесс унаследует stdout и завершится вместе с ней. Для фонового запуска используйте `Start-Process` — так и поступает сам `start.ps1`.
 
-`data/instance_err.log` — перенаправленный stderr демона; в него дублируются все файловые журналы. Перед запуском `start.ps1` вызывает `main/rotate-log.ps1`: файл больше 32 MB (`-MaxErrLogMB`) переименовывается в `.1`, хранятся два поколения (`-KeepErrLogs`).
+`data/instance_err.log` — перенаправленный stderr демона; в него дублируются все файловые журналы. Перед запуском `start.ps1` вызывает `scripts/rotate-log.ps1`: файл больше 32 MB (`-MaxErrLogMB`) переименовывается в `.1`, хранятся два поколения (`-KeepErrLogs`).
 
 ### Ручной запуск (отладка)
 
 ```powershell
-go run -tags with_utls ./main -config config/config.toml
-go run ./main -config config/config.toml -check
+go run -tags with_utls ./cmd/protator -config config/config.toml
+go run ./cmd/protator -config config/config.toml -check
 ```
 
 `-debug` включает подробные строки по сайтам, кандидатам и dial. При старте в журнале появляется `all listeners ready: http=... https=... socks5=... (queue=N)`.

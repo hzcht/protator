@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 func TestExportTokenAuth(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 func TestLocalListenAddr(t *testing.T) {

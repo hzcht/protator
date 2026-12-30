@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // alertEvent is one watchdog event. Kind is the cooldown key and the field

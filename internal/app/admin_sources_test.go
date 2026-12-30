@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // Two adds at once must not lose one of them: the editor is a read-modify-write

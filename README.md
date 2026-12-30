@@ -33,16 +33,18 @@ flowchart LR
 ## Quickstart
 
 ```bash
-go run -tags with_utls ./main -config config/config.toml
+go run -tags with_utls ./cmd/protator -config config/config.toml
+# or install the binary:
+go install github.com/hzcht/protator/cmd/protator@latest
 ```
 
 - Run from the repository root: `config/` and `data/` are relative paths.
 - `-tags with_utls` enables VLESS Vision (`xtls-rprx-vision`); without the tag, VLESS/REALITY is built without Vision.
-- `-debug` enables per-site, per-candidate and per-dial log lines (also `main\start.ps1 -Debug`).
+- `-debug` enables per-site, per-candidate and per-dial log lines (also `scripts\start.ps1 -Debug`).
 - `-check` validates the config and required files without starting listeners.
 - `-version` prints `X.Y.Z (commit, date[, dirty])`; `/health` exposes the same identity as `version`, `commit`, `build_date` and `dirty`.
 - On startup the log prints `all listeners ready: http=... https=... socks5=... (queue=N)`.
-- Operator scripts on Windows: `main/start.ps1`, `main/stop.ps1`; PowerShell and bash gates are equivalent.
+- Operator scripts on Windows: `scripts/start.ps1`, `scripts/stop.ps1`; PowerShell and bash gates are equivalent.
 
 ### Docker
 
@@ -169,7 +171,7 @@ go build ./...
 go vet ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1
-gofumpt -l main internal proxy
+gofumpt -l cmd internal proxy
 ```
 
 `proxy/pipeline_test.go` covers the path site → candidate → check through an in-test CONNECT proxy → queue → disk round-trip without internet access. `proxy/pick_bench_test.go` holds hot-path benchmarks. `deploy/` contains the systemd unit and the deploy script.

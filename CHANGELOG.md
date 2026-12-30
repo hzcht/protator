@@ -46,6 +46,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Changed
 
+- **Module path and entrypoint.** Renamed the module from `protator` to `github.com/hzcht/protator`, moved the binary entrypoint to `cmd/protator/main.go`, and moved the Windows operator scripts to `scripts/`; `go install github.com/hzcht/protator/cmd/protator@latest` now works. CI, Docker, deploy and documentation paths were updated.
 - **README landing.** Added badges, a data-flow diagram, a table of contents, a Limitations table, bash quickstart blocks and a responsible-use section; links updated for `docs/OPS.md`.
 - **Self-IP probe services.** `ip-api.com` was dropped from `checker.self_ip_urls` (45 req/min free tier answered 502/EOF under the checker rate) and replaced with `icanhazip.com`. A self-IP URL failing three consecutive races is cooled down for two minutes; a success resets the streak.
 - **Collector cycle interval** default `cycle_sleep` went from 25m to 10m: a cycle drains in 2-4 minutes and the checker then sat idle for ~20 minutes.

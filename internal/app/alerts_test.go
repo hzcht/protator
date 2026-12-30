@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 func TestWebhookNotifierSendAndCooldown(t *testing.T) {

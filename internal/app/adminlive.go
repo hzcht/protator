@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // liveWindow is how recent a proof of life must be for a proxy to be listed as

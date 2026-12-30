@@ -4,10 +4,10 @@ What changed and why (one or two sentences).
 
 ## Verification
 
-- [ ] `gofumpt -l main internal proxy` is empty
+- [ ] `gofumpt -l cmd internal proxy` is empty
 - [ ] `go build ./...` and `go vet ./...`
 - [ ] `go test ./... -count=1` and `go test -tags with_utls ./... -count=1`
-- [ ] `golangci-lint run ./...`, `gosec ./main/... ./internal/... ./proxy/...`, `govulncheck ./...`
+- [ ] `golangci-lint run ./...`, `gosec ./cmd/... ./internal/... ./proxy/...`, `govulncheck ./...`
 - [ ] Docs and `CHANGELOG.md` (`## [Unreleased]`) updated for behavior/config changes
 
 ## Notes

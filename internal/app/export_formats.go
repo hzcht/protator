@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // Export format converters: Clash/Mihomo YAML, Xray-core outbound JSON, and a

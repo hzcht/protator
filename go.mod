@@ -1,4 +1,4 @@
-module protator
+module github.com/hzcht/protator
 
 go 1.26.1
 

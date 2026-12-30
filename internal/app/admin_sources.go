@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // The site list and its telemetry: the /api/sources rows (entry + per-source

@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // checkerWorkers runs the validation pipeline's worker pool and keeps it at

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // benchExportBucket seeds n proven entries — a recent proof of life on every

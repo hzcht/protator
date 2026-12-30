@@ -1,6 +1,6 @@
 [Unit]
 Description=Periodic light load smoke through protator forward fronts
-Documentation=file:///opt/proj/main/OPS.md
+Documentation=file:///opt/proj/docs/OPS.md
 After=network-online.target protator-soak.service
 Wants=network-online.target
 

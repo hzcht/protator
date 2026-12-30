@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // fileLogSink routes every log line to a per-category file under Dir with

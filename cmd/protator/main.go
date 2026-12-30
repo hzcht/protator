@@ -2,7 +2,7 @@
 // internal/app so this directory contains only the executable stub.
 package main
 
-import "protator/internal/app"
+import "github.com/hzcht/protator/internal/app"
 
 func main() {
 	app.Run()

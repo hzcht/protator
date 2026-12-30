@@ -36,7 +36,9 @@ flowchart LR
 Запускать из корня репозитория: пути `config/` и `data/` считаются относительными.
 
 ```powershell
-go run -tags with_utls ./main -config config/config.toml
+go run -tags with_utls ./cmd/protator -config config/config.toml
+# или установить бинарник:
+go install github.com/hzcht/protator/cmd/protator@latest
 ```
 
 ### Ключи запуска
@@ -44,7 +46,7 @@ go run -tags with_utls ./main -config config/config.toml
 | Ключ | Назначение |
 |---|---|
 | `-tags with_utls` | Включает поддержку VLESS Vision (`xtls-rprx-vision`). Без этого тега VLESS/REALITY собирается без Vision. |
-| `-debug` | Подробные логи по сайтам, кандидатам и `dial`. То же самое даёт `main\start.ps1 -Debug`. |
+| `-debug` | Подробные логи по сайтам, кандидатам и `dial`. То же самое даёт `scripts\start.ps1 -Debug`. |
 | `-check` | Проверяет конфигурацию и обязательные файлы, не поднимая слушатели. |
 | `-version` | Печатает версию в формате `X.Y.Z (commit, date[, dirty])`. Эндпоинт `/health` возвращает те же поля: `version`, `commit`, `build_date`, `dirty`. |
 
@@ -509,7 +511,7 @@ go build ./...
 go vet ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1
-gofumpt -l main internal proxy
+gofumpt -l cmd internal proxy
 ```
 
 ### Тесты

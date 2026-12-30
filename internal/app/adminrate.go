@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // adminMaxBodyBytes bounds JSON bodies on mutating admin routes. The handlers

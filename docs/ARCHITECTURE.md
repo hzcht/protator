@@ -1,6 +1,6 @@
 # Architecture
 
-The entrypoint is `main/main.go`, which calls `internal/app.Run`. Service wiring and listeners live in `internal/app/`; all proxy logic lives in `proxy/`.
+The entrypoint is `cmd/protator/main.go`, which calls `internal/app.Run`. Service wiring and listeners live in `internal/app/`; all proxy logic lives in `proxy/`.
 
 ## 1. System overview
 
@@ -159,7 +159,7 @@ flowchart TB
 
 | Component | Files | Role |
 |---|---|---|
-| Entrypoint | `main/main.go`, `internal/app/proxy.go` | `main` calls `app.Run`, which handles flags, config load/check, pipeline startup, the worker supervisor, and shutdown. |
+| Entrypoint | `cmd/protator/main.go`, `internal/app/proxy.go` | `main` calls `app.Run`, which handles flags, config load/check, pipeline startup, the worker supervisor, and shutdown. |
 | ForwardDialer | `proxy/upstream.go`, `upstream_conn.go`, `upstream_serve.go` | Picks an upstream, dials with failover, and feeds health feedback. The `loop` set avoids self-loops. Supervises CONNECT and relays; `eofDataConn` normalizes QUIC EOF-with-data. |
 | ProxyTransport | `proxy/transport.go` | Handles plain-HTTP request failover, body rewind, and interstitial/block-page detection within `serve_sniff_timeout`. |
 | Sticky sessions | `proxy/sticky.go` | `PinPool` with TTL and reverse index; remaps pins when a proxy dies; exposes `pin_*` counters. |

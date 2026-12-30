@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 func TestExportCountryASNFilters(t *testing.T) {

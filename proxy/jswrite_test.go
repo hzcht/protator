@@ -66,7 +66,7 @@ func TestExtractProxynovaStylePage(t *testing.T) {
 	  <td align="left" title="2,100,264"><script>document.write("3.82.951.15".split("").reverse().join("").concat(atob("OQ==")))</script></td>
 	  <td align="left"><a href="/proxy-server-list/port-79/" title="Port 79 proxies">79</a></td>
 	</tr>`)
-	// Same shape as the entries in main/regexp.txt.
+	// Same shape as the entries in config/regexp.txt.
 	e, err := NewExtractor([]string{
 		`<td[^>]*>\s*(?:<script[^>]*>\s*)?([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s*(?:</script>\s*)?</td>\s*<td[^>]*>\s*<a[^>]*>\s*([0-9]{1,5})\s*</a>`,
 	})

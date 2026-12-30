@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hzcht/protator/proxy"
 	"golang.org/x/net/websocket"
-	"protator/proxy"
 )
 
 // benchAdmin is newTestAdminBucket for benchmarks: that helper takes a

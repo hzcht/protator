@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/internal/logx"
+	"github.com/hzcht/protator/internal/logx"
 )
 
 // RevalidateLoop periodically re-checks every live proxy and drops the dead ones.

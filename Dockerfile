@@ -8,7 +8,7 @@ COPY go.mod go.sum ./
 COPY third_party ./third_party
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -tags with_utls -trimpath -o /out/protator ./main \
+RUN CGO_ENABLED=0 go build -tags with_utls -trimpath -o /out/protator ./cmd/protator \
     && mkdir -p /out/app/config /out/app/data \
     && cp -r config/. /out/app/config/
 

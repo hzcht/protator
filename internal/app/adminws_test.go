@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 
 	"golang.org/x/net/websocket"
 )

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // The proxy-facing admin endpoints: the paged list with its text/csv/jsonl

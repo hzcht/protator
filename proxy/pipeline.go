@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"protator/internal/logx"
+	"github.com/hzcht/protator/internal/logx"
 )
 
 // ExitReason reports why RunCheckLoop returned. The supervisor in main needs

@@ -6,15 +6,15 @@
 go build ./...
 go test ./... -count=1
 go test -tags with_utls ./... -count=1   # VLESS Vision over uTLS
-gofumpt -l main internal proxy     # must print nothing
-go run -tags with_utls ./main -config config/config.toml
+gofumpt -l cmd internal proxy     # must print nothing
+go run -tags with_utls ./cmd/protator -config config/config.toml
 ```
 
-Run from the repository root: `config/` and `data/` are relative paths. `go run ./main -config config/config.toml -check` validates the configuration and the required files without starting any listeners.
+Run from the repository root: `config/` and `data/` are relative paths. `go run ./cmd/protator -config config/config.toml -check` validates the configuration and the required files without starting any listeners.
 
 ## Project structure
 
-- `main/main.go` — executable stub (`app.Run`). `main/start.ps1`, `main/stop.ps1` and `main/rotate-log.ps1` (stderr log rotation) are operator scripts, and `docs/OPS.md` is the Russian runbook.
+- `cmd/protator/main.go` — executable stub (`app.Run`). `scripts/start.ps1`, `scripts/stop.ps1` and `scripts/rotate-log.ps1` (stderr log rotation) are operator scripts, and `docs/OPS.md` is the Russian runbook.
 - `internal/app/` — wiring and service layer:
   - `proxy.go` — flags, the config check, pipeline startup and shutdown; `servers.go` — HTTP/HTTPS/SOCKS5 fronts and goproxy rules (auth middleware, ACL, block/waste rules, ConnectHijack); `admin*.go` + `adminweb/` — admin listener, API, WebSocket, embedded UI; `loops.go` — save/stats loops and watchdogs; `export.go` — read-only list service; `export_stable.go` — stable filter/ranking and sing-box outbound renderer; `alerts.go` — webhook notifier; `beats.go` — subsystem heartbeats and exposure warnings; `logging.go` / `logfiles.go` — noise filter and rotating logs; `smoke.go` — periodic serving self-smoke through local fronts; `workers.go` — checker worker supervisor.
 - `internal/logx/` — `-debug` gate (`SetDebug`, `Debugf`).
@@ -75,7 +75,7 @@ rsync -az --delete --exclude 'bk/' --exclude '.opencode/' --exclude 'data/' \
 ssh go-srv 'cd /opt/proj && go test -tags with_utls -race ./... -count=1'
 ```
 
-The module cache is under `/home/serge/go/pkg/mod`; run `go mod verify`, `golangci-lint run`, `gosec ./main/... ./internal/... ./proxy/...`, `govulncheck ./...` there.
+The module cache is under `/home/serge/go/pkg/mod`; run `go mod verify`, `golangci-lint run`, `gosec ./cmd/... ./internal/... ./proxy/...`, `govulncheck ./...` there.
 
 ### Live tests (opt-in, skipped by default)
 
@@ -115,7 +115,7 @@ WSL has an older Go (`/usr/local/go`); use `go1.27.5` from the server or ensure 
 
 - `test-race`: `go test -tags with_utls ./... -race -count=1`, plus a `-count=2` pass on the race-sensitive tests (`TestServeConnect`, `TestFrontTunnelsConnect`, `TestSocks5`, `TestSOCKS5`, `TestSocksSettle`, `TestCandidatePool`, `TestPinPool`, `TestProxyTransport`, `TestDialTrojan`, `TestDialVLESS`).
 - `quality`: changelog section check (no duplicate `###` type per release), `go mod verify`, `golangci-lint` v2.15.0, `gosec` over `main internal proxy`, `govulncheck`.
-- `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l main internal proxy`.
+- `build-windows`: build, vet, plain and `with_utls` tests, `gofumpt -l cmd internal proxy`.
 - `release` (on `v*` tags): checks tag/`protatorVersion`/CHANGELOG agreement, builds `linux/amd64` and `windows/amd64` with `-tags with_utls`, publishes `SHA256SUMS` and creates the GitHub release from the CHANGELOG section. Tags containing `-` are marked prerelease.
 
 ## Logging
@@ -163,7 +163,7 @@ static_links_file = ""
 
 | Pitfall | Consequence | Fix |
 |---|---|---|
-| Run from `main/` | `config/` and `data/` resolve to the wrong place | Run from the repo root; `warnNestedLayout` logs a warning |
+| Run from `cmd/protator/` | `config/` and `data/` resolve to the wrong place | Run from the repo root; `warnNestedLayout` logs a warning |
 | Add a mutex to `Proxy` | Serving-path contention | Keep health fields atomic |
 | Make collector `emit` drop candidates | Candidates are lost under load | Plain candidates are archived to the pool once the channel holds 1/8 of capacity; encrypted sends stay blocking |
 | `pick_fresh_window` shorter than `revalidate_interval` | The picker falls back to the unproven queue | Keep the fresh window longer; `fillDefaults` logs a warning |
@@ -256,14 +256,14 @@ All of the following must hold on the exact commit being tagged:
    in CI, plus the local commands:
 
    ```powershell
-   gofumpt -l main internal proxy   # empty
+   gofumpt -l cmd internal proxy   # empty
    go build ./...
    go vet ./...
    go test ./... -count=1
    go test -tags with_utls ./... -count=1
    go test -tags with_utls -race ./... -count=1   # on go-srv or WSL
    golangci-lint run
-   gosec ./main/... ./internal/... ./proxy/...
+   gosec ./cmd/... ./internal/... ./proxy/...
    govulncheck ./...
    go mod verify
    ```
@@ -325,6 +325,6 @@ VCS metadata embedded at build time; `/health` exposes `version`, `commit`,
 go test ./proxy/ -run TestName -v
 go test -run '^$' -bench 'BenchmarkPickHealthy' -benchtime 1s -cpu=1 ./proxy
 curl -s "http://127.0.0.1:9090/api/metrics?format=text"
-go run ./main -config config/config.toml -check
+go run ./cmd/protator -config config/config.toml -check
 wsl -d OracleLinux_7_9 -u root -- bash -lc 'cd /mnt/i/proj/protator && go test -race ./proxy/ -run TestName -count=1'
 ```

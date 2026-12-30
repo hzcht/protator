@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // The two control-header helpers are the only place where a client-supplied

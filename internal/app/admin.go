@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hzcht/protator/proxy"
 	"golang.org/x/net/websocket"
-	"protator/proxy"
 )
 
 // peekConn replays bytes that were read while deciding what a connection was.

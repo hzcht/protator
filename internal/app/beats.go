@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // beats records the last time each long-running subsystem made progress.

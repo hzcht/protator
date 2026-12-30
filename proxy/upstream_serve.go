@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/internal/logx"
+	"github.com/hzcht/protator/internal/logx"
 )
 
 // ServeConnect establishes a CONNECT tunnel with request-level failover on top

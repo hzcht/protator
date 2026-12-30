@@ -32,7 +32,7 @@ fi
 mkdir -p bin
 tmp="bin/.protator.$$"
 trap 'rm -f "$tmp"' EXIT
-go build -tags with_utls -o "$tmp" ./main
+go build -tags with_utls -o "$tmp" ./cmd/protator
 chmod 0755 "$tmp"
 mv -f "$tmp" bin/protator
 trap - EXIT

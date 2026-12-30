@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 const (

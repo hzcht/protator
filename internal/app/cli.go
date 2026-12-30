@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // cliAction selects one of the operator subcommands that talk to a running

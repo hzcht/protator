@@ -15,12 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"protator/internal/logx"
-	"protator/proxy"
+	"github.com/hzcht/protator/internal/logx"
+	"github.com/hzcht/protator/proxy"
 )
 
 // warnNestedLayout catches the stale-duplicate layout: running the binary from
-// main/ instead of the repository root resolves config/ and data/ inside the
+// cmd/protator/ instead of the repository root resolves config/ and data/ inside the
 // subdirectory, so the service silently reads old files. A .git in the current
 // directory means the expected root; a .git only in an ancestor means a
 // subdirectory of a checkout.
@@ -436,7 +436,7 @@ func warnRevalCapacity(cfg *proxy.Config, bucket *proxy.Bucket) {
 }
 
 // startCollector launches the scraper; it emits candidates into the
-// validation pipeline (see main/sites.txt). It returns the collector (so the
+// validation pipeline (see config/sites.txt). It returns the collector (so the
 // admin page can report per-source telemetry) and the wake channel that
 // background loops use to kick an emergency cycle when the queue is empty.
 func startCollector(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, pool *proxy.CandidatePool, candidates chan<- proxy.Candidate, seedDone <-chan struct{}, wg *sync.WaitGroup) (*proxy.Collector, chan<- struct{}, error) {

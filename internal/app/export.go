@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // The list distribution service: one more channel for handing out proxies,

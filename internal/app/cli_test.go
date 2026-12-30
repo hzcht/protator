@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 func TestResolveAdminBase(t *testing.T) {

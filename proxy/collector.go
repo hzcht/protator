@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/internal/logx"
+	"github.com/hzcht/protator/internal/logx"
 )
 
 // Collector scrapes proxy-list pages (HTTP first, browser as fallback) and

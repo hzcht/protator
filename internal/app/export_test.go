@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // exportTestSnapshot builds a fixed three-row snapshot: one plain http, one

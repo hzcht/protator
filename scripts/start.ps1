@@ -3,7 +3,7 @@
 # restart. Useful for ops:
 #   .\start.ps1               normal start
 #   .\start.ps1 -Config alt   different config file
-#   .\start.ps1 -NoBuild      use the existing main.exe as-is
+#   .\start.ps1 -NoBuild      use the existing bin/protator.exe as-is
 #   .\start.ps1 -Check        validate config + files, then exit (no daemon)
 # data/instance_err.log (the daemon's stderr) is rotated on start when it
 # exceeds -MaxErrLogMB (default 32, -KeepErrLogs generations, default 2).
@@ -18,8 +18,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path $PSScriptRoot "main.exe"
 $root = Split-Path $PSScriptRoot -Parent
+$exe = Join-Path $root "bin/protator.exe"
 
 # Stop the old instance BEFORE building: Windows denies writing a running
 # exe, so build-first broke every restart by default. Match by path, not
@@ -48,10 +48,11 @@ if ($old) {
 # symptom is a fix that looks like it did nothing (e.g. an admin page that
 # never got its new routes).
 if (-not $Check -and -not $NoBuild) {
-    Push-Location $PSScriptRoot
+    New-Item -ItemType Directory -Force -Path (Join-Path $root "bin") | Out-Null
+        Push-Location $root
     try {
         Write-Host "building..."
-        & go build -tags with_utls -o main.exe .
+        & go build -tags with_utls -o $exe ./cmd/protator
         if ($LASTEXITCODE -ne 0) {
             Write-Error "go build failed (exit $LASTEXITCODE)"
             exit 1
@@ -62,7 +63,7 @@ if (-not $Check -and -not $NoBuild) {
 }
 
 if (-not (Test-Path $exe)) {
-    Write-Error "main.exe not found in $PSScriptRoot (run 'go build -o main.exe .' first)"
+    Write-Error "protator.exe not found in bin (run 'go build -tags with_utls -o bin/protator.exe ./cmd/protator' first)"
     exit 1
 }
 if (-not (Test-Path (Join-Path $root $Config))) {

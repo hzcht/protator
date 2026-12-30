@@ -28,8 +28,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hzcht/protator/proxy"
 	"golang.org/x/net/websocket"
-	"protator/proxy"
 )
 
 func freeAddr(t *testing.T) string {

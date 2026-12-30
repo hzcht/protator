@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"protator/proxy"
+	"github.com/hzcht/protator/proxy"
 )
 
 // admin holds the live handles the HTTP surface reads from. Everything here
