@@ -1,0 +1,27 @@
+# Container quickstart. Create a .env file next to this file with:
+#   PROTATOR_PROXY_AUTH=user:pass
+#   PROTATOR_ADMIN_TOKEN=change-me
+# Optionally set PROTATOR_GEOIP_DB / PROTATOR_GEOIP_ASN_DB to paths under
+# ./geoip (mounted read-only at /geoip) to enable country/ASN filters.
+services:
+  protator:
+    image: ghcr.io/hzcht/protator:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:1080:1080"
+      - "127.0.0.1:9090:9090"
+    environment:
+      PROTATOR_HTTP_LISTEN: "0.0.0.0:8888"
+      PROTATOR_SOCKS5_LISTEN: "0.0.0.0:1080"
+      PROTATOR_ADMIN_LISTEN: "0.0.0.0:9090"
+      PROTATOR_PROXY_AUTH: "${PROTATOR_PROXY_AUTH:?set PROTATOR_PROXY_AUTH=user:pass}"
+      PROTATOR_ADMIN_TOKEN: "${PROTATOR_ADMIN_TOKEN:?set PROTATOR_ADMIN_TOKEN}"
+      PROTATOR_GEOIP_DB: "${PROTATOR_GEOIP_DB:-}"
+      PROTATOR_GEOIP_ASN_DB: "${PROTATOR_GEOIP_ASN_DB:-}"
+    volumes:
+      - protator-data:/app/data
+      - ./geoip:/geoip:ro
+
+volumes:
+  protator-data:

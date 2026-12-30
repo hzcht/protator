@@ -49,12 +49,19 @@ go install github.com/hzcht/protator/cmd/protator@latest
 ### Docker
 
 ```bash
-docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:9090:9090 \
-  -v "$PWD/config:/app/config:ro" -v protator-data:/app/data \
-  ghcr.io/hzcht/protator:latest -config /app/config/config.toml
+docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
+  -e PROTATOR_HTTP_LISTEN=0.0.0.0:8888 \
+  -e PROTATOR_SOCKS5_LISTEN=0.0.0.0:1080 \
+  -e PROTATOR_ADMIN_LISTEN=0.0.0.0:9090 \
+  -e PROTATOR_PROXY_AUTH=user:pass \
+  -e PROTATOR_ADMIN_TOKEN=change-me \
+  -v protator-data:/app/data \
+  ghcr.io/hzcht/protator:latest
 ```
 
-Images are published to GHCR for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, without a browser/Playwright (`use_browser` stays off). Inside the container bind listeners to `0.0.0.0` (and keep `proxy_auth`/`admin_token` set) to expose them through `-p`; state lives in `/app/data`.
+Or with the bundled compose file: copy `deploy/docker-compose.yml`, create `.env` with `PROTATOR_PROXY_AUTH=user:pass` and `PROTATOR_ADMIN_TOKEN=change-me`, and run `docker compose up -d`.
+
+Images are published to GHCR for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, without a browser/Playwright (`use_browser` stays off). The narrow env override set is `PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH` (comma-separated `user:pass`), `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB` and `PROTATOR_GEOIP_ASN_DB`; everything else stays in `config/config.toml`. Mount GeoIP databases at `/geoip` and point the two GeoIP env vars at them to enable country/ASN filters; state lives in `/app/data`.
 
 ## Listeners (defaults)
 

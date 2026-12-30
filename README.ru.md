@@ -555,12 +555,17 @@ gofumpt -l cmd internal proxy
 Образ публикуется в GHCR для `linux/amd64`, `linux/arm64` и `linux/arm/v7` без браузера/Playwright (`use_browser` выключен):
 
 ```bash
-docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:9090:9090 \
-  -v "$PWD/config:/app/config:ro" -v protator-data:/app/data \
-  ghcr.io/hzcht/protator:latest -config /app/config/config.toml
+docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
+  -e PROTATOR_HTTP_LISTEN=0.0.0.0:8888 \
+  -e PROTATOR_SOCKS5_LISTEN=0.0.0.0:1080 \
+  -e PROTATOR_ADMIN_LISTEN=0.0.0.0:9090 \
+  -e PROTATOR_PROXY_AUTH=user:pass \
+  -e PROTATOR_ADMIN_TOKEN=change-me \
+  -v protator-data:/app/data \
+  ghcr.io/hzcht/protator:latest
 ```
 
-Внутри контейнера слушатели должны быть привязаны к `0.0.0.0` (с `proxy_auth`/`admin_token`), данные лежат в `/app/data`. `GET /proxy.pac` на export-листенере отдаёт PAC-файл для HTTP-прокси (`export.pac_proxy` задаёт адрес явно, иначе берётся `server.listen` и host запроса). `deploy/grafana-dashboard.json` — готовый дашборд Grafana для `deploy/prometheus.yml`.
+Или через `deploy/docker-compose.yml`: создайте рядом `.env` с `PROTATOR_PROXY_AUTH=user:pass` и `PROTATOR_ADMIN_TOKEN=change-me`, затем `docker compose up -d`. Узкий набор env-переопределений: `PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH` (через запятую `user:pass`), `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB`, `PROTATOR_GEOIP_ASN_DB`; остальное — в `config/config.toml`. Для country/ASN-фильтров смонтируйте GeoIP-базы в `/geoip` и укажите пути в env; данные лежат в `/app/data`. `GET /proxy.pac` на export-листенере отдаёт PAC-файл для HTTP-прокси (`export.pac_proxy` задаёт адрес явно, иначе берётся `server.listen` и host запроса). `deploy/grafana-dashboard.json` — готовый дашборд Grafana для `deploy/prometheus.yml`.
 
 ## Публикация анонимных прокси (опционально)
 

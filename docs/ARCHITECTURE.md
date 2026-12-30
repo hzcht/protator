@@ -473,6 +473,10 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `webhook_cooldown` | `15m` | Minimum interval per event kind |
 | `webhook_timeout` | `5s` | Single POST timeout |
 
+### Environment overrides
+
+For containers, `internal/app/envconfig.go` layers a narrow env set over the loaded TOML before `-check` and startup: `PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH` (comma-separated `user:pass`), `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB`, `PROTATOR_GEOIP_ASN_DB`. Everything else remains file-only.
+
 ### `[export]`
 
 | Key | Default | Description |

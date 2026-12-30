@@ -105,6 +105,7 @@ func Run() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	applyEnvOverrides(cfg)
 	if opts.checkOnly {
 		if err := checkConfig(cfg); err != nil {
 			log.Fatalf("check: %v", err)
