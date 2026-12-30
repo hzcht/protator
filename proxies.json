@@ -4,8 +4,8 @@
     "host": "43.213.27.38",
     "port": 41333,
     "country": "",
-    "latency_ms": 5220,
-    "proof_age_s": 469
+    "latency_ms": 5781,
+    "proof_age_s": 405
   },
   {
     "schema": "https",
@@ -13,7 +13,7 @@
     "port": 443,
     "country": "",
     "latency_ms": 4377,
-    "proof_age_s": 175
+    "proof_age_s": 593
   },
   {
     "schema": "https",
@@ -21,15 +21,7 @@
     "port": 443,
     "country": "",
     "latency_ms": 6097,
-    "proof_age_s": 465
-  },
-  {
-    "schema": "socks4",
-    "host": "15.160.16.245",
-    "port": 12089,
-    "country": "",
-    "latency_ms": 4946,
-    "proof_age_s": 438
+    "proof_age_s": 883
   },
   {
     "schema": "socks5",
@@ -37,6 +29,6 @@
     "port": 43307,
     "country": "",
     "latency_ms": 9167,
-    "proof_age_s": 298
+    "proof_age_s": 716
   }
 ]
