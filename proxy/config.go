@@ -247,6 +247,12 @@ type PrivateConfig struct {
 	Mode               string `toml:"mode"` // fallback | priority
 	MinPublicProven    int    `toml:"min_public_proven"`
 	ResumePublicProven int    `toml:"resume_public_proven"`
+	// MonthlyQuota caps checks + serving dial attempts through private proxies
+	// per UTC calendar month (0 = unlimited). On exhaustion private entries
+	// are excluded from picks (public fallback) and one alert is emitted.
+	MonthlyQuota int `toml:"monthly_quota"`
+	// QuotaFile persists the monthly usage across restarts.
+	QuotaFile string `toml:"quota_file"`
 }
 
 // CheckerConfig controls proxy validation.

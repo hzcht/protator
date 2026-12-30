@@ -73,6 +73,14 @@ type Checker struct {
 
 	// dataset is the optional opt-in JSONL outcome log (checker.dataset_file).
 	dataset *datasetWriter
+	// privateQuota is the optional monthly budget for operator-owned proxies.
+	privateQuota *PrivateQuota
+}
+
+// SetPrivateQuota attaches the private/paid proxy monthly quota to checks and
+// revalidations. nil leaves private checks unbilled and unlimited.
+func (c *Checker) SetPrivateQuota(q *PrivateQuota) {
+	c.privateQuota = q
 }
 
 var reAnyIP = regexp.MustCompile(`([0-9]{1,3}(?:\.[0-9]{1,3}){3})`)
@@ -285,6 +293,14 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 }
 
 func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
+	privateCand := cand.Private || strings.HasPrefix(cand.Source, "private://")
+	if privateCand {
+		if q := c.privateQuota; q != nil && !q.ChargeCheck() {
+			Stats.PrivateQuotaBlocked.Add(1)
+			return nil, ErrPrivateQuotaExhausted
+		}
+		Stats.PrivateChecks.Add(1)
+	}
 	start := time.Now()
 	// Measurement only: the named results let one defer see every exit path,
 	// so no future branch can quietly fall out of the cost histogram.
@@ -305,6 +321,9 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 				Stats.ReprobeChecksPassed.Add(1)
 			} else {
 				Stats.FreshChecksPassed.Add(1)
+			}
+			if privateCand {
+				Stats.PrivateChecksPassed.Add(1)
 			}
 		}
 		if cand.HasCredentials() {
@@ -467,6 +486,13 @@ func preferFirst(order []string, pref string) []string {
 // and the old total_timeout (230s in production) let a single revalidation
 // occupy a worker for four minutes while the pool starved.
 func (c *Checker) Revalidate(p *Proxy) (err error) {
+	if p.IsPrivate() {
+		if q := c.privateQuota; q != nil && !q.ChargeCheck() {
+			Stats.PrivateQuotaBlocked.Add(1)
+			return ErrPrivateQuotaExhausted
+		}
+		Stats.PrivateChecks.Add(1)
+	}
 	// Stage only, no duration: revalidation skips the protocol loop, and its
 	// throughput is already counted as reval_checked_total.
 	defer func() { recordCheckFail(err) }()

@@ -47,6 +47,8 @@ const (
 	tmpPatternSiteStats = ".site-stats-*.tmp"
 	// Private/paid proxy URL list (SavePrivateListAtomic).
 	tmpPatternPrivate = ".private-*.tmp"
+	// Private monthly quota state (PrivateQuota.Save).
+	tmpPatternPrivateQuota = ".private-quota-*.tmp"
 	// Debug proxy list (debugproxies.go writeLocked). Fixed prefix so the
 	// sweep finds it whatever filename the operator configured.
 	tmpPatternDebug = ".debug-*.tmp"
@@ -110,7 +112,7 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 func SweepOrphanTMP(dirs ...string) {
 	patterns := []string{
 		tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood,
-		tmpPatternSiteStats, tmpPatternDebug, tmpPatternPrivate, "debug_proxies.txt.tmp*",
+		tmpPatternSiteStats, tmpPatternDebug, tmpPatternPrivate, tmpPatternPrivateQuota, "debug_proxies.txt.tmp*",
 	}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {

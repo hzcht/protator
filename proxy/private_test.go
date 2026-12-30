@@ -15,8 +15,14 @@ func TestPrivateDefaultsAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Private.File != "config/private.txt" || cfg.Private.ListFile != "data/private.lst" ||
-		cfg.Private.Mode != "fallback" || cfg.Private.MinPublicProven != 40 || cfg.Private.ResumePublicProven != 80 {
+		cfg.Private.Mode != "fallback" || cfg.Private.MinPublicProven != 40 || cfg.Private.ResumePublicProven != 80 ||
+		cfg.Private.QuotaFile != "data/private_quota.json" || cfg.Private.MonthlyQuota != 0 {
 		t.Fatalf("private defaults = %+v", cfg.Private)
+	}
+	neg := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	neg.Private.MonthlyQuota = -1
+	if err := neg.fillDefaults(); err == nil {
+		t.Fatal("negative private.monthly_quota accepted")
 	}
 	bad := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
 	bad.Private.Mode = "sometimes"

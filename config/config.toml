@@ -562,6 +562,12 @@ list_file = "data/private.lst"
 mode = "fallback"
 min_public_proven = 40
 resume_public_proven = 80
+# Monthly budget for private proxies in checks + serving dial attempts across a
+# UTC calendar month (0 = unlimited). On exhaustion private entries are
+# excluded from picks (public fallback) and one alert is logged/sent.
+monthly_quota = 0
+# Persisted monthly usage (JSON) survives restarts.
+quota_file = "data/private_quota.json"
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:

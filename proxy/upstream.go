@@ -226,6 +226,16 @@ func (d *ForwardDialer) DialContext(ctx context.Context, network, addr string) (
 		if err != nil {
 			return nil, err
 		}
+		if p.IsPrivate() {
+			if q := d.bucket.PrivateQuota(); q != nil && !q.ChargeServe() {
+				Stats.PrivateQuotaBlocked.Add(1)
+				skip[p.Key()] = struct{}{}
+				continue
+			}
+			Stats.PrivateServed.Add(1)
+		} else {
+			Stats.PublicServed.Add(1)
+		}
 		skip[p.Key()] = struct{}{}
 		st.dial(p)
 		start := time.Now()
@@ -299,7 +309,8 @@ func (d *ForwardDialer) pickProxy(ctx context.Context, skip map[string]struct{},
 				// proof that created it, and serving through it would be the
 				// unvalidated-proxy outcome the flag forbids. A stale pin is
 				// dropped so the pick below remaps to fresh proof.
-				if (d.bucket.requireProven && !d.bucket.IsProven(p)) || !d.bucket.CountryAllowed(p) {
+				if (d.bucket.requireProven && !d.bucket.IsProven(p)) || !d.bucket.CountryAllowed(p) ||
+					(p.IsPrivate() && d.bucket.PrivateQuotaExhausted()) {
 					d.pins.Del(pinKey)
 				} else {
 					return p, nil

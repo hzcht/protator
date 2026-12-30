@@ -129,7 +129,7 @@ Sources may also be client-config subscriptions: Xray/V2Ray JSON (a single confi
 
 ## Private and paid proxies
 
-`[private]` loads operator-owned proxies from `config/private.txt` (same share-link/subscription formats as `collector.static_links_file`) under source `private://<path>`. They are validated, revalidated and health-tracked like public entries, but are **never exported or published**: `rebuild()`, `stableSample()` and the publication allowlist skip them, and the private class is sticky by proxy key (a URL present in both public and private is treated as private). The class persists across restarts via `private.list_file` (`data/private.lst`) and is protected from `max_proxies` capacity eviction and from the SLO plain-intake pause. `private.mode = "fallback"` uses private proxies only while the public proven count is below `min_public_proven` and switches back at `resume_public_proven`; `"priority"` tries private first.
+`[private]` loads operator-owned proxies from `config/private.txt` (same share-link/subscription formats as `collector.static_links_file`) under source `private://<path>`. They are validated, revalidated and health-tracked like public entries, but are **never exported or published**: `rebuild()`, `stableSample()` and the publication allowlist skip them, and the private class is sticky by proxy key (a URL present in both public and private is treated as private). The class persists across restarts via `private.list_file` (`data/private.lst`) and is protected from `max_proxies` capacity eviction and from the SLO plain-intake pause. `private.mode = "fallback"` uses private proxies only while the public proven count is below `min_public_proven` and switches back at `resume_public_proven`; `"priority"` tries private first. `private.monthly_quota` (0 = unlimited) caps validation checks plus serving dial attempts per UTC calendar month: once spent, private entries are excluded from picks (public fallback), checks/revalidations pause without dropping them, and one `private_quota` alert fires; usage persists in `data/private_quota.json`. Per-class traffic counters (`private_served_total`/`public_served_total`, `private_checks_total`, `private_quota_blocked_total`) are exposed in `/api/metrics`.
 
 ```toml
 [private]
@@ -139,6 +139,8 @@ list_file = "data/private.lst"
 mode = "fallback"
 min_public_proven = 40
 resume_public_proven = 80
+monthly_quota = 0
+quota_file = "data/private_quota.json"
 ```
 
 ## 🛡 Security

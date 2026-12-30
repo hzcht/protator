@@ -486,6 +486,8 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `mode` | `"fallback"` | `fallback` (private while public proven below `min_public_proven`, back at `resume_public_proven`) or `priority` |
 | `min_public_proven` | 40 | Fallback switch-on threshold (public proven count) |
 | `resume_public_proven` | 80 | Fallback switch-back threshold (hysteresis) |
+| `monthly_quota` | 0 | Monthly budget for private proxies counted in validation checks + serving dial attempts (UTC calendar month; 0 = unlimited). Counters: `private_checks_total`, `private_checks_passed_total`, `private_served_total` vs `public_served_total`, `private_quota_blocked_total`, gauge `private_quota_exhausted`. On exhaustion private entries are excluded from picks (public fallback), checks/revalidations skip without dropping the entry, and one `private_quota` alert is emitted per month |
+| `quota_file` | `data/private_quota.json` | Persisted monthly quota usage (JSON, atomic write, rolled over at UTC month boundary) |
 
 Private candidates bypass the SLO plain-intake pause, are protected from `max_proxies` capacity eviction, and the class is sticky by proxy key: the same URL from a public source keeps the private flag. `exportService.rebuild`/`stableSample` and the publication allowlist skip private entries; picker masks keep them out of public picks while fallback is inactive.
 

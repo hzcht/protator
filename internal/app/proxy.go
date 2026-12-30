@@ -219,6 +219,7 @@ func sweepOrphanTemps(cfg *proxy.Config) {
 		filepath.Dir(cfg.Collector.StateFile),
 		filepath.Dir(cfg.Storage.DebugProxiesFile),
 		filepath.Dir(cfg.Private.ListFile),
+		filepath.Dir(cfg.Private.QuotaFile),
 	)
 }
 
@@ -366,8 +367,11 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	log.Printf("queue: pick windows serve=%s fresh=%s (revalidate_interval=%s)",
 		cfg.Server.PickServeWindow.Duration, cfg.Server.PickFreshWindow.Duration,
 		cfg.Storage.RevalidateInterval.Duration)
+	var privateQuota *proxy.PrivateQuota
 	if cfg.Private.Enabled {
 		bucket.SetPrivatePolicy(cfg.Private.Mode, cfg.Private.MinPublicProven, cfg.Private.ResumePublicProven)
+		privateQuota = proxy.NewPrivateQuota(cfg.Private.QuotaFile, int64(cfg.Private.MonthlyQuota))
+		bucket.SetPrivateQuota(privateQuota)
 	}
 	privKeys := make(map[string]struct{})
 	if cfg.Private.Enabled && cfg.Private.ListFile != "" {
@@ -421,6 +425,7 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	if err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("checker: %w", err)
 	}
+	checker.SetPrivateQuota(privateQuota)
 	log.Printf("checker: self IP %s", checker.SelfIP())
 
 	// Persisted candidate pool: candidates that fail validation are stored

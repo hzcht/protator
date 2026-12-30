@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -255,6 +256,11 @@ func revalidateOne(ctx context.Context, checker *Checker, bucket *Bucket, debug 
 		// removing the entry for it threw away a healthy proxy at every
 		// reload.
 		if ctx.Err() != nil {
+			return nil
+		}
+		// Private quota exhausted is not a health verdict: keep the entry
+		// untouched until the next month's budget allows revalidation.
+		if errors.Is(err, ErrPrivateQuotaExhausted) {
 			return nil
 		}
 		limit := demoteAfter(checker)

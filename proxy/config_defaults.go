@@ -280,6 +280,12 @@ func (c *Config) fillPrivateDefaults() error {
 	if c.Private.ListFile == "" {
 		c.Private.ListFile = "data/private.lst"
 	}
+	if c.Private.QuotaFile == "" {
+		c.Private.QuotaFile = "data/private_quota.json"
+	}
+	if c.Private.MonthlyQuota < 0 {
+		return fmt.Errorf("private.monthly_quota must be >= 0")
+	}
 	if c.Private.Mode == "" {
 		c.Private.Mode = "fallback"
 	}

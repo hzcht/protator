@@ -85,6 +85,7 @@ type Bucket struct {
 	privateMin    int
 	privateResume int
 	privateActive atomic.Bool
+	privateQuota  *PrivateQuota
 
 	// changeMu guards subs. Subscribers are a list, not a single slot: the
 	// forward dialer (loop set, pin release) and the admin page (WebSocket
@@ -222,6 +223,26 @@ func (b *Bucket) SetPrivatePolicy(mode string, min, resume int) {
 	b.mu.Lock()
 	b.privateMode, b.privateMin, b.privateResume = mode, min, resume
 	b.mu.Unlock()
+}
+
+// SetPrivateQuota attaches the monthly quota of private/paid proxies.
+func (b *Bucket) SetPrivateQuota(q *PrivateQuota) {
+	b.mu.Lock()
+	b.privateQuota = q
+	b.mu.Unlock()
+}
+
+// PrivateQuota returns the configured monthly quota (may be nil).
+func (b *Bucket) PrivateQuota() *PrivateQuota {
+	b.mu.RLock()
+	q := b.privateQuota
+	b.mu.RUnlock()
+	return q
+}
+
+// PrivateQuotaExhausted reports whether the private monthly budget is used up.
+func (b *Bucket) PrivateQuotaExhausted() bool {
+	return b.PrivateQuota().Exhausted()
 }
 
 func (b *Bucket) addPrivateLocked(p *Proxy) {
@@ -736,9 +757,13 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 		}
 		wantPrivate := false
 		mask := int8(0)
+		quotaOK := true
+		if b.privateQuota != nil && b.privateQuota.Exhausted() {
+			quotaOK = false
+		}
 		if b.privateMode != "" {
 			if b.privateMode == "priority" {
-				wantPrivate = len(b.private) > 0
+				wantPrivate = quotaOK && len(b.private) > 0
 			} else {
 				pubProv := 0
 				for _, p := range proven {
@@ -753,7 +778,10 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 				} else if pubProv < b.privateMin {
 					b.privateActive.Store(true)
 				}
-				wantPrivate = b.privateActive.Load() && len(b.private) > 0
+				wantPrivate = b.privateActive.Load() && quotaOK && len(b.private) > 0
+			}
+			if !quotaOK && len(b.private) > 0 {
+				Stats.PrivateQuotaBlocked.Add(1)
 			}
 			if wantPrivate {
 				mask = 2

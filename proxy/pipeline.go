@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -124,6 +125,9 @@ func runOne(cand Candidate, checker *Checker, pool *CandidatePool, bucket *Bucke
 	}()
 	p, err := checker.Check(cand)
 	if err != nil {
+		if errors.Is(err, ErrPrivateQuotaExhausted) {
+			return nil // private entries stay in the bucket; no pooling
+		}
 		if pool.Add(cand) {
 			*persisted++
 			if cand.HasCredentials() {

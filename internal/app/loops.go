@@ -102,6 +102,7 @@ type statsState struct {
 	lastShrinkLog    time.Time
 	probe            probeGuard
 	certWatch        certGuard
+	quotaMonth       string
 }
 
 func newStatsState() *statsState {
@@ -306,12 +307,41 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			s.observeRevalDoubt(cur, notifier)
 			s.observeProbe(cur, collector, notifier)
 			certAlert(&s.certWatch, notifier, now, certNotAfter, certKnown)
+			if q := bucket.PrivateQuota(); q != nil {
+				if err := q.Save(); err != nil {
+					log.Printf("private: quota save: %v", err)
+				}
+				s.observePrivateQuota(q, notifier)
+			}
 			// All deltas are consumed above: advance the baseline here, after
 			// every watchdog that compares cur against prev.
 			s.prev = cur
 			s.observeEmpty(live, notifier, wakeCollector)
 		}
 	}
+}
+
+// observePrivateQuota updates the quota-exhausted gauge and emits one alert
+// per calendar month when the private/paid proxy budget is spent.
+func (s *statsState) observePrivateQuota(q *proxy.PrivateQuota, notifier *webhookNotifier) bool {
+	if q == nil {
+		proxy.Stats.PrivateQuotaExhausted.Store(0)
+		return false
+	}
+	month, checks, served, limit := q.Usage()
+	ex := q.Exhausted()
+	if ex {
+		proxy.Stats.PrivateQuotaExhausted.Store(1)
+	} else {
+		proxy.Stats.PrivateQuotaExhausted.Store(0)
+	}
+	if ex && month != s.quotaMonth {
+		s.quotaMonth = month
+		alertf(notifier, "private_quota", "warning",
+			"private: monthly quota %d exhausted (%d checks + %d served, month %s) - private excluded, serving public pool",
+			limit, checks, served, month)
+	}
+	return ex
 }
 
 // certVerdict is what the certificate-expiry watchdog should say on a tick.
@@ -579,6 +609,11 @@ func saveQueue(cfg *proxy.Config, bucket *proxy.Bucket) bool {
 	if cfg.Private.Enabled {
 		if err := proxy.SavePrivateListAtomic(cfg.Private.ListFile, snap); err != nil {
 			log.Printf("save: private list: %v", err)
+		}
+		if q := bucket.PrivateQuota(); q != nil {
+			if err := q.Save(); err != nil {
+				log.Printf("save: private quota: %v", err)
+			}
 		}
 	}
 	return true

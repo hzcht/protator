@@ -9,6 +9,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Private quota and per-class counters.** `private.monthly_quota` caps private checks + serving dial attempts per UTC month (persisted in `private.quota_file`), excludes private entries from picks with public fallback on exhaustion, pauses private checks/revalidation without dropping entries, and emits one `private_quota` alert; added `private_checks_total`, `private_checks_passed_total`, `private_served_total`, `public_served_total`, `private_quota_blocked_total` and `private_quota_exhausted`.
 - **ASN serving allowlist.** `server.serve_asns` restricts serving picks to proxies whose GeoIP exit ASN is in the list (`AS12345` or bare number), combined with `serve_countries` (AND), hot-reloadable like the country list.
 - **Publication on orphan branch.** `deploy/publish_proxies.py` now publishes to the orphan `proxies` branch (files at the branch root; `LIST_BRANCH`/`LIST_FOLDER`/`LIST_REMOTE` override, the branch is created orphan on first run) instead of `master/protator-proxies/`; master keeps only a stub `protator-proxies/README.md`.
 - **Private/paid proxy pool.** `[private]` loads operator-owned proxies from a local share-link/subscription file under `private://<path>`: validated like public entries, persistent class (`data/private.lst`), sticky by key (private wins on public collision), protected from capacity eviction and SLO pause, never exported or published, with `fallback` hysteresis or `priority` picker mode.
