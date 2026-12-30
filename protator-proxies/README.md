@@ -2,29 +2,29 @@
 
 > Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included.
 
-Updated (UTC): 2026-12-30T10:40:01Z
+Updated (UTC): 2026-12-30T10:41:54Z
 
 ## Download
 
 - [all.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/all.txt)
-- [http.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/http.txt) — 4 proxies
-- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 3 proxies
-- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks4.txt) — 5 proxies
-- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks5.txt) — 4 proxies
+- [http.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/http.txt) — 10 proxies
+- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 6 proxies
+- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks4.txt) — 14 proxies
+- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks5.txt) — 6 proxies
 
 One `host:port` per line. `stats.json` carries counts and the stale flag.
 
 | Protocol | Proxies |
 | --- | ---: |
-| http | 4 |
-| https | 3 |
-| socks4 | 5 |
-| socks5 | 4 |
-| **Total** | **16** |
+| http | 10 |
+| https | 6 |
+| socks4 | 14 |
+| socks5 | 6 |
+| **Total** | **36** |
 
 ## Validation
 
-Entries come only from public sources listed in protator's `sites.txt` (never local files or subscription imports) and contain no credentials. Selection: proof of life within 30 minutes, at least 2 successful checks, zero serving failure streaks, latency within budget, ranked by successful checks then latency, capped per protocol.
+Entries come only from public sources listed in protator's `sites.txt` (never local files or subscription imports) and contain no credentials. Selection: proof of life within 30 minutes, at least 1 successful check with zero serving failure streaks, latency within budget, ranked by successful checks then latency, capped per protocol.
 
 Built by [protator](https://github.com/hzcht/protator), a self-hosted rotating proxy collector and forward proxy.
 
