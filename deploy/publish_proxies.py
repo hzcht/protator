@@ -422,9 +422,12 @@ def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
         )
 
         def run(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            # Before the clone the repository directory does not exist yet;
+            # run that first git command from the temporary work directory.
+            cwd = repo_dir if repo_dir.exists() else work
             return subprocess.run(
                 args,
-                cwd=repo_dir,
+                cwd=cwd,
                 env=env,
                 check=check,
                 text=True,
