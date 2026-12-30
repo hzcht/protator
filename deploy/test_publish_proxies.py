@@ -87,6 +87,105 @@ class PublishScriptTest(unittest.TestCase):
             (out / "README.md").write_text(mod.render_readme(now, counts, True))
             self.assertIn("STALE", (out / "README.md").read_text())
 
+    def test_readme_raw_urls_for_orphan_root(self):
+        now = datetime(2026, 12, 30, 12, 0, 0, tzinfo=timezone.utc)
+        counts = {"http": 1, "https": 0, "socks4": 0, "socks5": 0}
+        old_branch, old_folder = mod.LIST_BRANCH, mod.REPO_FOLDER
+        try:
+            mod.LIST_BRANCH, mod.REPO_FOLDER = "proxies", ""
+            text = mod.render_readme(now, counts, False)
+            self.assertIn(
+                "https://raw.githubusercontent.com/hzcht/protator/proxies/all.txt",
+                text,
+            )
+            self.assertNotIn("//all.txt", text)
+            mod.LIST_BRANCH, mod.REPO_FOLDER = "master", "protator-proxies"
+            nested = mod.render_readme(now, counts, False)
+            self.assertIn(
+                "https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/all.txt",
+                nested,
+            )
+        finally:
+            mod.LIST_BRANCH, mod.REPO_FOLDER = old_branch, old_folder
+
+    def test_push_creates_and_updates_orphan_branch_at_root(self):
+        import os
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bare = tmp_path / "remote.git"
+            subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+            # Seed master so the orphan branch must not inherit its files.
+            seed = tmp_path / "seed"
+            subprocess.run(["git", "init", "-q", str(seed)], check=True)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "GIT_AUTHOR_NAME": "t",
+                    "GIT_AUTHOR_EMAIL": "t@example.com",
+                    "GIT_COMMITTER_NAME": "t",
+                    "GIT_COMMITTER_EMAIL": "t@example.com",
+                }
+            )
+            subprocess.run(
+                ["git", "-C", str(seed), "remote", "add", "origin", str(bare)],
+                check=True,
+            )
+            (seed / "main.txt").write_text("main\n")
+            subprocess.run(["git", "-C", str(seed), "add", "-A"], check=True, env=env)
+            subprocess.run(
+                ["git", "-C", str(seed), "commit", "-q", "-m", "seed"],
+                check=True,
+                env=env,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed), "branch", "-M", "master"], check=True
+            )
+            subprocess.run(
+                ["git", "-C", str(seed), "push", "-q", "origin", "master"],
+                check=True,
+                env=env,
+            )
+
+            out = tmp_path / "out"
+            out.mkdir()
+            (out / "all.txt").write_text("1.2.3.4:8080\n")
+            (out / "stats.json").write_text("{}\n")
+            old_remote = mod.LIST_REMOTE
+            try:
+                mod.LIST_REMOTE = str(bare)
+                self.assertTrue(mod.push_to_github(out, "tok"))
+                files = subprocess.run(
+                    [
+                        "git",
+                        "--git-dir",
+                        str(bare),
+                        "ls-tree",
+                        "--name-only",
+                        "proxies",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.split()
+                self.assertIn("all.txt", files)
+                self.assertIn("stats.json", files)
+                self.assertNotIn("main.txt", files)
+                self.assertNotIn("protator-proxies", files)
+                # Second push updates the same branch.
+                (out / "all.txt").write_text("5.6.7.8:3128\n")
+                self.assertTrue(mod.push_to_github(out, "tok"))
+                body = subprocess.run(
+                    ["git", "--git-dir", str(bare), "show", "proxies:all.txt"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+                self.assertEqual(body, "5.6.7.8:3128\n")
+            finally:
+                mod.LIST_REMOTE = old_remote
+
     def test_read_config_value(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "config.toml"

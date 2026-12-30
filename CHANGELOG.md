@@ -9,6 +9,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Publication on orphan branch.** `deploy/publish_proxies.py` now publishes to the orphan `proxies` branch (files at the branch root; `LIST_BRANCH`/`LIST_FOLDER`/`LIST_REMOTE` override, the branch is created orphan on first run) instead of `master/protator-proxies/`; master keeps only a stub `protator-proxies/README.md`.
 - **Private/paid proxy pool.** `[private]` loads operator-owned proxies from a local share-link/subscription file under `private://<path>`: validated like public entries, persistent class (`data/private.lst`), sticky by key (private wins on public collision), protected from capacity eviction and SLO pause, never exported or published, with `fallback` hysteresis or `priority` picker mode.
 - **Remote gate TLS.** Export listener supports `export.tls_cert_file` + `export.tls_key_file` (both required together); `protator-gate-sync.py` accepts `PROTATOR_EXPORT_URL=https://...`, `PROTATOR_EXPORT_TOKEN` (Bearer header) and `PROTATOR_EXPORT_CA` for certificate verification, reporting TLS verification failures separately.
 - **Checker outcome dataset.** Opt-in `checker.dataset_file` appends one JSONL row per validation outcome (schema, host, port, ASN, country, `/24` or `/48` prefix, hashed source, ok, fail stage, latency, reprobe) and rotates at 64 MiB; no credentials, URLs or raw sources are written.

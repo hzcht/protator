@@ -5,7 +5,9 @@ This is an external script on purpose: the protator binary never talks to
 GitHub and knows nothing about publication. It reads the running instance's
 admin API (scope=checked, jsonl), keeps only credential-free
 http/https/socks4/socks5 rows from public sites.txt sources, writes the
-protator-proxies/ snapshot and commits it into the same repository.
+snapshot and commits it into an orphan LIST_BRANCH (default `proxies`) of the
+same repository; files sit at the branch root (set LIST_FOLDER to nest them).
+Master only carries a stub README under protator-proxies/.
 
 Secrets (admin_token, GITHUB_TOKEN, webhook URL) are never printed.
 """
@@ -41,8 +43,9 @@ MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "500"))
 FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "2"))
 FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "2000"))
 LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
-LIST_BRANCH = os.environ.get("LIST_BRANCH", "master")
-REPO_FOLDER = os.environ.get("LIST_FOLDER", "protator-proxies")
+LIST_BRANCH = os.environ.get("LIST_BRANCH", "proxies")
+REPO_FOLDER = os.environ.get("LIST_FOLDER", "").strip("/")
+LIST_REMOTE = os.environ.get("LIST_REMOTE", "")
 PUBLISH_DIR = Path(
     os.environ.get("PUBLISH_DIR", "/opt/protator-soak/data/publish/protator-proxies")
 )
@@ -265,7 +268,9 @@ def render_readme(
     now: datetime, counts: dict[str, int], stale: bool, fast_total: int = 0
 ) -> str:
     total = sum(counts.values())
-    raw = f"https://raw.githubusercontent.com/{LIST_REPO}/{LIST_BRANCH}/{REPO_FOLDER}/"
+    raw = f"https://raw.githubusercontent.com/{LIST_REPO}/{LIST_BRANCH}/"
+    if REPO_FOLDER:
+        raw += f"{REPO_FOLDER}/"
     lines = [
         "# Free proxy list — validated anonymous HTTP, HTTPS, SOCKS4 and SOCKS5",
         "",
@@ -458,6 +463,33 @@ def send_webhook(kind: str, severity: str, message: str) -> bool:
         return False
 
 
+def repo_remote_url() -> str:
+    return LIST_REMOTE or f"https://github.com/{LIST_REPO}.git"
+
+
+def snapshot_target(repo_dir: Path) -> Path:
+    return repo_dir / REPO_FOLDER if REPO_FOLDER else repo_dir
+
+
+def sync_snapshot(out_dir: Path, target: Path) -> None:
+    """Replace the published files in target with the snapshot directory.
+
+    For a root-level orphan branch target is the repository root, so .git is
+    preserved and only published files are replaced.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    for child in list(target.iterdir()):
+        if child.name == ".git":
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    for item in sorted(out_dir.iterdir()):
+        if item.is_file() and not item.name.startswith("."):
+            shutil.copy2(item, target / item.name)
+
+
 def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
     if not token:
         print("publish: GITHUB_TOKEN is not configured, skipping push")
@@ -505,26 +537,22 @@ def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
                 stderr=subprocess.PIPE,
             )
 
-        run(
-            "git",
-            "clone",
-            "-q",
-            "--depth",
-            "1",
-            "--branch",
-            LIST_BRANCH,
-            f"https://github.com/{LIST_REPO}.git",
-            str(repo_dir),
+        run("git", "init", "-q", str(repo_dir))
+        run("git", "remote", "add", "origin", repo_remote_url())
+        fetched = run(
+            "git", "fetch", "-q", "--depth", "1", "origin", LIST_BRANCH, check=False
         )
-        target = repo_dir / REPO_FOLDER
-        shutil.rmtree(target, ignore_errors=True)
-        target.mkdir(parents=True)
-        for item in sorted(out_dir.iterdir()):
-            if item.is_file() and not item.name.startswith("."):
-                shutil.copy2(item, target / item.name)
-        run("git", "add", "-A", REPO_FOLDER)
+        if fetched.returncode == 0:
+            run("git", "checkout", "-q", "-B", LIST_BRANCH, "FETCH_HEAD")
+        else:
+            # First publish: the orphan branch does not exist yet. A shared
+            # repository history is never inherited.
+            run("git", "checkout", "-q", "--orphan", LIST_BRANCH)
+        target = snapshot_target(repo_dir)
+        sync_snapshot(out_dir, target)
+        run("git", "add", "-A")
         if run("git", "diff", "--cached", "--quiet", check=False).returncode == 0:
-            print(f"publish: {LIST_REPO}/{REPO_FOLDER} unchanged, no commit")
+            print(f"publish: {LIST_REPO}/{LIST_BRANCH} unchanged, no commit")
             return True
         run(
             "git",
@@ -538,8 +566,9 @@ def push_to_github(out_dir: Path, token: str, dry_run: bool = False) -> bool:
         except subprocess.CalledProcessError:
             run("git", "pull", "-q", "--rebase", "origin", LIST_BRANCH)
             run("git", "push", "-q", "origin", f"HEAD:{LIST_BRANCH}")
+        where = f"{REPO_FOLDER}/" if REPO_FOLDER else ""
         print(
-            f"publish: pushed {counts_files(target)} files to {LIST_REPO}/{REPO_FOLDER} ({LIST_BRANCH})"
+            f"publish: pushed {counts_files(target)} files to {LIST_REPO}@{LIST_BRANCH}/{where}"
         )
         return True
     except subprocess.CalledProcessError as exc:
