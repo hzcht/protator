@@ -372,6 +372,71 @@ func TestRevalidationSnapshotHotFirstAndColdBudget(t *testing.T) {
 	}
 }
 
+// Adaptive revalidation: a proxy with lifetime failure evidence or check
+// strikes is advanced ahead of an older but healthy entry, while equal health
+// keeps strict oldest-first ordering.
+func TestRevalPriorityAdaptive(t *testing.T) {
+	now := time.Now()
+	mk := func(host string, port int, age time.Duration, ok, fail int64, strikes int64) *Proxy {
+		p := &Proxy{Schema: "http", Host: host, Port: port, meta: &ProxyMeta{}}
+		p.keyCache = p.URL()
+		atomic.StoreInt64(&p.lastCheck, now.Add(-age).UnixNano())
+		atomic.StoreInt64(&p.okTotal, ok)
+		atomic.StoreInt64(&p.failTotal, fail)
+		for i := int64(0); i < strikes; i++ {
+			p.MarkCheckFail()
+		}
+		return p
+	}
+	stable := mk("1.1.1.1", 80, 10*time.Minute, 100, 0, 0)
+	risky := mk("1.1.1.2", 80, 5*time.Minute, 5, 10, 3)
+	if !revalPriorityBefore(risky, stable, now) {
+		t.Fatalf("risky priority %.1f should beat older stable %.1f", revalPriority(risky, now), revalPriority(stable, now))
+	}
+	older := mk("1.1.1.3", 80, 20*time.Minute, 100, 0, 0)
+	if !revalPriorityBefore(older, stable, now) {
+		t.Fatal("equal health must keep oldest-first ordering")
+	}
+	never := mk("1.1.1.4", 80, 0, 0, 0, 0)
+	atomic.StoreInt64(&never.lastCheck, 0)
+	if !revalPriorityBefore(never, risky, now) {
+		t.Fatal("never-checked entry must be first")
+	}
+}
+
+func TestRevalidationSnapshotRiskAwareColdSelection(t *testing.T) {
+	now := time.Now()
+	mk := func(host string, port int, stamp time.Time) *Proxy {
+		p := &Proxy{Schema: "http", Host: host, Port: port, meta: &ProxyMeta{}}
+		p.keyCache = p.URL()
+		p.RestoreProof(stamp.UnixNano(), stamp.UnixNano(), 0)
+		return p
+	}
+	b := NewBucket(1000)
+	// One hot proxy keeps the snapshot hot/cold split meaningful.
+	hot := mk("192.0.2.1", 20001, time.Time{})
+	hot.MarkAlive(time.Millisecond)
+	if !b.Add(hot) {
+		t.Fatal("add hot failed")
+	}
+	stable := mk("192.0.2.2", 21001, now.Add(-4*time.Hour))
+	risky := mk("192.0.2.3", 21002, now.Add(-2*time.Hour))
+	risky.MarkCheckFail()
+	risky.MarkCheckFail()
+	risky.MarkCheckFail()
+	for _, p := range []*Proxy{stable, risky} {
+		if !b.Add(p) {
+			t.Fatal("add cold failed")
+		}
+	}
+	cfg := &Config{}
+	cfg.Storage.RevalidateColdPerPass = 1
+	snap := revalidationSnapshot(cfg, b, 0)
+	if len(snap) != 2 || !containsProxy(snap, risky) || containsProxy(snap, stable) {
+		t.Fatalf("snapshot = %d entries; expected risky cold proxy ahead of older stable one", len(snap))
+	}
+}
+
 func containsProxy(list []*Proxy, want *Proxy) bool {
 	for _, p := range list {
 		if p == want {

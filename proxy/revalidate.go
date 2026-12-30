@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,59 @@ func RevalidateLoop(ctx context.Context, cfg *Config, checker *Checker, bucket *
 	}
 }
 
+// revalHazard estimates how likely a proxy is to be dead, using lifetime
+// evidence rather than age alone: a Beta-smoothed survival rate from successful
+// and failed checks/dials, plus urgency from check strikes, consecutive serving
+// failures and a slow last check. A newly discovered proxy (little evidence)
+// gets a small extra hazard because young proxies die faster.
+func revalHazard(p *Proxy) float64 {
+	ok := float64(p.OKTotal())
+	fail := float64(p.FailTotal())
+	surv := (ok + 1) / (ok + fail + 2) // survives in [0,1], 0.5 with no evidence
+	h := 1 + 2*(1-surv)
+	h += 1.5 * float64(p.CheckFails())
+	h += float64(p.ConsecFails())
+	if p.CheckIsSlow() {
+		h += 0.5
+	}
+	if ok < 3 {
+		h += 0.5
+	}
+	return h
+}
+
+// revalPriority orders the revalidation queue: effective age = time since the
+// last successful validation weighted by predicted hazard, so failing or
+// suspect entries are re-checked before older but healthy ones, while the
+// monotonic age term still rotates the whole queue. Entries never checked are
+// first.
+func revalPriority(p *Proxy, now time.Time) float64 {
+	last := p.LastCheck()
+	if last.IsZero() {
+		return math.MaxFloat64
+	}
+	age := now.Sub(last)
+	if age < 0 {
+		age = 0
+	}
+	return age.Seconds() * revalHazard(p)
+}
+
+func revalPriorityBefore(a, b *Proxy, now time.Time) bool {
+	pa, pb := revalPriority(a, now), revalPriority(b, now)
+	if pa != pb {
+		return pa > pb
+	}
+	la, lb := a.LastCheck(), b.LastCheck()
+	if !la.Equal(lb) {
+		return la.Before(lb)
+	}
+	if a.Host != b.Host {
+		return a.Host < b.Host
+	}
+	return a.Port < b.Port
+}
+
 // revalidateIntervalShare is how much of each revalidation interval one pass
 // may occupy. Below 1.0 so a pass that runs exactly to budget still leaves
 // room for the checker to serve fresh candidates and the pool re-probe, which
@@ -90,8 +144,9 @@ func revalidationSnapshot(cfg *Config, bucket *Bucket, budget int) []*Proxy {
 			cold = append(cold, p)
 		}
 	}
+	now := time.Now()
 	sort.Slice(cold, func(i, j int) bool {
-		return cold[i].LastCheck().Before(cold[j].LastCheck())
+		return revalPriorityBefore(cold[i], cold[j], now)
 	})
 	limit := cfg.Storage.RevalidateColdPerPass
 	if budget > 0 {
@@ -160,8 +215,9 @@ func RevalidateMany(ctx context.Context, checker *Checker, bucket *Bucket, snap 
 	if ctx.Err() != nil {
 		return 0
 	}
+	now = time.Now()
 	sort.Slice(snap, func(i, j int) bool {
-		return snap[i].LastCheck().Before(snap[j].LastCheck())
+		return revalPriorityBefore(snap[i], snap[j], now)
 	})
 	// Per-pass budget: re-check the oldest (stalest) up to the cap so every
 	// pass always converges and the tail keeps rotating. A 50k full sweep on
