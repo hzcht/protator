@@ -190,7 +190,6 @@ func runService(ctx context.Context, procCancel func(), cfg *proxy.Config) error
 	// The list distribution channel: a third kind of listener, read-only and
 	// tokenless — see export.go.
 	startExportListServer(ctx, cfg, bucket, logNoise, &wg)
-	startPublishLoop(ctx, cfg, bucket, &wg)
 	startBackgroundLoops(ctx, cfg, bucket, pool, collector, checker, debug, candidates, wakeCollector, beats, &wg)
 
 	drainAndStop(ctx, cfg, procCancel, shutdown, workers, collector, bucket, pool, &wg)
@@ -218,7 +217,6 @@ func sweepOrphanTemps(cfg *proxy.Config) {
 		filepath.Dir(cfg.Collector.SitesFile),
 		filepath.Dir(cfg.Collector.StateFile),
 		filepath.Dir(cfg.Storage.DebugProxiesFile),
-		filepath.Dir(cfg.Publish.Dir),
 	)
 }
 

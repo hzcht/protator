@@ -523,23 +523,6 @@ list_size = 1000
 # newly eligible tunnel enters the gate after the next snapshot rebuild.
 stable_size = 12
 
-[publish]
-# Hourly local snapshot of quality anonymous proxies for external publishing
-# (deploy/publish-proxies.sh pushes it to the validated-proxies branch). Only
-# credential-free http/https/socks4/socks5 entries with >=2 successful checks,
-# no check/serve failure streak, not slow and not a forged TLS exit are kept;
-# files are one host:port per line plus README.md. An empty selection keeps
-# the previous files. This loop only writes files; it does not push anything.
-enabled = true
-dir = "data/publish/validated_proxies"
-interval_minutes = 60
-# Per-schema cap, ranked by proof count then latency.
-max_per_schema = 200
-# Source URLs to exclude even if listed in sites.txt (for example subscription
-# endpoints). Entries from static:// files and unattributed sources are always
-# excluded.
-exclude_sources = []
-
 [alerts]
 # Optional external notification for the watchdogs that already log locally:
 # dying-pool, empty queue, hour-long queue shrink, zero-yield sources,

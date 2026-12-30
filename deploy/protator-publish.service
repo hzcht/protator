@@ -7,4 +7,4 @@ ConditionPathExists=/etc/protator/publish.env
 [Service]
 Type=oneshot
 EnvironmentFile=-/etc/protator/publish.env
-ExecStart=/opt/proj/deploy/publish-proxies.sh
+ExecStart=/usr/bin/python3 /opt/proj/deploy/publish_proxies.py

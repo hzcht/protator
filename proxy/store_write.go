@@ -48,8 +48,6 @@ const (
 	// Debug proxy list (debugproxies.go writeLocked). Fixed prefix so the
 	// sweep finds it whatever filename the operator configured.
 	tmpPatternDebug = ".debug-*.tmp"
-	// Hourly validated-proxy publication snapshot (internal/app/publish.go).
-	tmpPatternPublish = ".publish-*.tmp"
 )
 
 func writeFileAtomic(path string, data []byte) error {
@@ -110,7 +108,7 @@ func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) err
 func SweepOrphanTMP(dirs ...string) {
 	patterns := []string{
 		tmpPatternSites, tmpPatternQueue, tmpPatternProven, tmpPatternGood,
-		tmpPatternSiteStats, tmpPatternDebug, tmpPatternPublish, "debug_proxies.txt.tmp*",
+		tmpPatternSiteStats, tmpPatternDebug, "debug_proxies.txt.tmp*",
 	}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
