@@ -480,6 +480,7 @@ Publication is intentionally external: `deploy/publish_proxies.py` (run by `prot
 | `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
 | `pac_proxy` | `""` | Forward proxy `host:port` advertised by `GET /proxy.pac`; empty derives it from `server.listen`, replacing a wildcard host with the request `Host` name |
 | `token` | `""` | Bearer/`?token=` token required on every export request (list and PAC); redacted from `/api/config`; empty keeps the endpoint open |
+| `rate_limit_per_min` | 0 | Per-IP fixed-minute request cap on the export listener (0 = unlimited; 429 + `Retry-After`, counter `export_rate_limited_total`) |
 
 `GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. `country=<ISO>` and `asn=<substring>` apply the same GeoIP filters as the admin list. The snapshot is rebuilt every `refresh_minutes`.
 

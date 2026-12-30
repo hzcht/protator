@@ -54,6 +54,7 @@ type exportService struct {
 	pacProxy    string
 	proxyListen string
 	token       string
+	limiter     *ipRateLimiter
 
 	snap atomic.Pointer[exportSnapshot]
 }
@@ -72,6 +73,9 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 		pacProxy:    strings.TrimSpace(cfg.Export.PACProxy),
 		proxyListen: cfg.Server.Listen,
 		token:       cfg.Export.Token,
+	}
+	if cfg.Export.RateLimitPerMin > 0 {
+		svc.limiter = newIPRateLimiter(cfg.Export.RateLimitPerMin)
 	}
 	svc.rebuild()
 
@@ -175,6 +179,12 @@ type exportEntry struct {
 }
 
 func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.limiter != nil && !s.limiter.allow(clientIP(r.RemoteAddr)) {
+		proxy.Stats.ExportRateLimited.Add(1)
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many export requests from this address", http.StatusTooManyRequests)
+		return
+	}
 	if s.token != "" && !tokenMatches(tokenFromRequest(r), s.token) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="protator-export"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)

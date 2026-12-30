@@ -362,6 +362,7 @@ type Registry struct {
 	ExportRequests      atomic.Int64 // list downloads served
 	ExportProxiesServed atomic.Int64 // proxies handed out in responses
 	ExportListRebuilds  atomic.Int64 // served-list rebuilds (heartbeat source)
+	ExportRateLimited   atomic.Int64 // export requests rejected by rate limit
 
 	RecoverPanics atomic.Int64 // panics RecoverPanic logged
 }
@@ -498,6 +499,7 @@ func (r *Registry) Reset() {
 	r.ExportRequests.Store(0)
 	r.ExportProxiesServed.Store(0)
 	r.ExportListRebuilds.Store(0)
+	r.ExportRateLimited.Store(0)
 	r.RecoverPanics.Store(0)
 }
 
@@ -641,6 +643,7 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"export_requests_total":                 r.ExportRequests.Load(),
 		"export_proxies_served_total":           r.ExportProxiesServed.Load(),
 		"export_list_rebuilds_total":            r.ExportListRebuilds.Load(),
+		"export_rate_limited_total":             r.ExportRateLimited.Load(),
 		"recovered_panics_total":                r.RecoverPanics.Load(),
 		"serve_attempts_1_total":                r.ServeAttempts1.Load(),
 		"serve_attempts_2_total":                r.ServeAttempts2.Load(),

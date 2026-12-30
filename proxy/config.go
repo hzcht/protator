@@ -220,6 +220,10 @@ type ExportConfig struct {
 	// Authorization: Bearer <token> or ?token=<token>. It is redacted from
 	// /api/config. Empty keeps the endpoint open (loopback default).
 	Token string `toml:"token"`
+	// RateLimitPerMin caps export requests per client IP per fixed minute
+	// window (0 disables it). Tokens protect content; the limiter protects
+	// the loopback/hosted listener from runaway consumers and scanners.
+	RateLimitPerMin int `toml:"rate_limit_per_min"`
 }
 
 // CheckerConfig controls proxy validation.

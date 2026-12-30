@@ -530,6 +530,8 @@ pac_proxy = ""
 # (list and /proxy.pac). Empty leaves the listener open; keep loopback unless
 # a token is set. Redacted from /api/config.
 token = ""
+# Per-client-IP request budget per fixed minute window (0 = unlimited).
+rate_limit_per_min = 0
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:
