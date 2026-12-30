@@ -205,8 +205,13 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	if _, err := conn.Write([]byte{0x05, wantMethod}); err != nil {
 		return
 	}
-	if wantMethod == 0x02 && !s.handleUserPassAuth(conn) {
-		return
+	authUser := ""
+	if wantMethod == 0x02 {
+		var ok bool
+		authUser, ok = s.handleUserPassAuth(conn)
+		if !ok {
+			return
+		}
 	}
 
 	// ---- request ----
@@ -269,6 +274,13 @@ func (s *Socks5Server) handle(conn net.Conn) {
 	// the config's stickiness promise did not cover this front.
 	if key := s.pinBy.PinKey(conn.RemoteAddr().String()); key != "" {
 		ctx = WithConnKey(ctx, key)
+	}
+	// RFC 1929 username doubles as a stream-isolation/session key, like Tor:
+	// connections that authenticate with the same username share a pinned
+	// upstream across connection churn (distinct proxy_auth users get
+	// distinct sticky sessions).
+	if authUser != "" {
+		ctx = WithSessionKey(ctx, "u="+authUser)
 	}
 	up, err := s.dialer.DialContext(ctx, "tcp", target)
 	cancel()
@@ -379,36 +391,36 @@ func readTarget(conn net.Conn, atyp byte) (string, error) {
 // handleUserPassAuth runs the RFC 1929 username/password subnegotiation and
 // writes the status reply. Any malformed frame or wrong credential closes the
 // session after a failure reply; failures are counted.
-func (s *Socks5Server) handleUserPassAuth(conn net.Conn) bool {
+func (s *Socks5Server) handleUserPassAuth(conn net.Conn) (string, bool) {
 	var ver [2]byte
 	if _, err := io.ReadFull(conn, ver[:]); err != nil || ver[0] != 1 {
 		Stats.FrontAuthFailures.Add(1)
-		return false
+		return "", false
 	}
 	user := make([]byte, int(ver[1]))
 	if _, err := io.ReadFull(conn, user); err != nil {
 		Stats.FrontAuthFailures.Add(1)
-		return false
+		return "", false
 	}
 	var plen [1]byte
 	if _, err := io.ReadFull(conn, plen[:]); err != nil {
 		Stats.FrontAuthFailures.Add(1)
-		return false
+		return "", false
 	}
 	pass := make([]byte, int(plen[0]))
 	if _, err := io.ReadFull(conn, pass); err != nil {
 		Stats.FrontAuthFailures.Add(1)
-		return false
+		return "", false
 	}
 	if !ProxyAuthAllowed(s.authUsers, string(user), string(pass)) {
 		Stats.FrontAuthFailures.Add(1)
 		_, _ = conn.Write([]byte{0x01, 0x01})
-		return false
+		return "", false
 	}
 	if _, err := conn.Write([]byte{0x01, 0x00}); err != nil {
-		return false
+		return "", false
 	}
-	return true
+	return string(user), true
 }
 
 func (s *Socks5Server) reply(conn net.Conn, code byte) {

@@ -70,6 +70,11 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           govulncheck ./...
+      - name: coverage summary
+        run: |
+          go test -tags with_utls ./... -coverprofile=coverage.out -count=1
+          total=$(go tool cover -func=coverage.out | awk '/^total:/{print $3}')
+          echo "### Go coverage: $total" >> "$GITHUB_STEP_SUMMARY"
 
   # Mirror of the local gate commands (docs/DEVELOPER.md) on the platform the
   # project actually develops on. bash keeps the three commands identical to
@@ -116,6 +121,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -149,6 +156,10 @@ jobs:
           done
           (cd dist && sha256sum protator-* > SHA256SUMS)
           ls -l dist
+      - name: attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/protator-*
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}

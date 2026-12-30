@@ -144,3 +144,63 @@ func FuzzExtractShareLinks(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParseSubscription(f *testing.F) {
+	for _, seed := range []string{
+		`{"outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"1.2.3.4","port":443,"users":[{"id":"d342d11e-d424-4583-b36e-524ab1f0afa4"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}`,
+		`{"type":"vless","server":"6.7.8.9","server_port":443,"uuid":"d342d11e-d424-4583-b36e-524ab1f0afa4","transport":{"type":"ws"}}`,
+		"proxies:\n  - name: vmess-1\n    type: vmess\n    server: 1.2.3.4\n",
+		"proxies:\n  - name: ss1\n    type: ss\n    server: 1.2.3.4\n    port: 8388\n    cipher: aes-256-gcm\n    password: pw\n",
+		`{"data":[{"ip":"1.2.3.4","port":8080,"protocol":"http"}]}`,
+		"not a subscription",
+		"",
+		"null",
+		"[]",
+		strings.Repeat("{", 1024),
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		if len(body) > 64<<10 {
+			t.Skip()
+		}
+		cands, ok := ParseSubscription(body)
+		if !ok && len(cands) != 0 {
+			t.Fatal("ParseSubscription rejected a document but returned candidates")
+		}
+		for _, c := range cands {
+			if c.Host == "" || c.Port < 1 || c.Port > 65535 {
+				t.Fatal("subscription candidate with invalid endpoint")
+			}
+			if c.key() == "" {
+				t.Fatal("subscription candidate with empty identity")
+			}
+		}
+	})
+}
+
+func FuzzExtractPasses(f *testing.F) {
+	for _, seed := range []string{
+		`document.write("1.2.3.4:"+(a^b)+"."+(c^d))`,
+		`<script>var a=1,b=9,c=2,d=7;document.write('<b>1.2.3.4:</b>'+((a^b)+(c^d)))</script>`,
+		`<script>document.write(unescape('%31%2e%32%2e%33%2e%34%3a%38%30%38%30'))</script>`,
+		strings.Repeat("A", 300) + "==",
+		`<script>var _0x1='1.2.3.4',_0x2='8080';</script>`,
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, text string) {
+		if len(text) > 64<<10 {
+			t.Skip()
+		}
+		_ = decodeJSWrites(text)
+		_ = tryBase64Text([]byte(text))
+		extractSpys(text, func(c Candidate) bool {
+			if c.Host == "" || c.Port < 1 || c.Port > 65535 || c.key() == "" {
+				t.Fatal("extractSpys emitted invalid candidate")
+			}
+			return true
+		})
+	})
+}

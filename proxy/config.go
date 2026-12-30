@@ -216,6 +216,10 @@ type ExportConfig struct {
 	// HTTP proxy. Empty derives it from server.listen, replacing a wildcard
 	// bind host with the request's Host name.
 	PACProxy string `toml:"pac_proxy"`
+	// Token, when set, gates every export request (list and PAC) via
+	// Authorization: Bearer <token> or ?token=<token>. It is redacted from
+	// /api/config. Empty keeps the endpoint open (loopback default).
+	Token string `toml:"token"`
 }
 
 // CheckerConfig controls proxy validation.

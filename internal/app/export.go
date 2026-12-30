@@ -53,6 +53,7 @@ type exportService struct {
 	// proxyListen (server.listen) is the fallback when it is empty.
 	pacProxy    string
 	proxyListen string
+	token       string
 
 	snap atomic.Pointer[exportSnapshot]
 }
@@ -70,6 +71,7 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 		stableSize:  cfg.Export.StableSize,
 		pacProxy:    strings.TrimSpace(cfg.Export.PACProxy),
 		proxyListen: cfg.Server.Listen,
+		token:       cfg.Export.Token,
 	}
 	svc.rebuild()
 
@@ -173,6 +175,11 @@ type exportEntry struct {
 }
 
 func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.token != "" && !tokenMatches(tokenFromRequest(r), s.token) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="protator-export"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "list service answers GET only", http.StatusMethodNotAllowed)

@@ -526,6 +526,10 @@ stable_size = 12
 # "192.168.1.10:8888"). Empty derives it from server.listen, using the
 # request host name when server.listen binds a wildcard address.
 pac_proxy = ""
+# Optional bearer/query token ("?token=...") required on every export request
+# (list and /proxy.pac). Empty leaves the listener open; keep loopback unless
+# a token is set. Redacted from /api/config.
+token = ""
 
 [alerts]
 # Optional external notification for the watchdogs that already log locally:

@@ -1,0 +1,22 @@
+name: Nightly fuzz
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+      - name: short fuzz pass per target
+        run: |
+          for f in FuzzParseProxyLine FuzzSplitCredentialColumns FuzzExtractShareLinks FuzzParseSubscription FuzzExtractPasses; do
+            echo "== $f =="
+            go test ./proxy -run=^$ -fuzz="^${f}$" -fuzztime=30s -count=1
+          done
