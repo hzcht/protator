@@ -2,13 +2,13 @@
 
 > Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included.
 
-Updated (UTC): 2026-12-30T08:10:19Z
+Updated (UTC): 2026-12-30T08:20:01Z
 
 ## Download
 
 - [all.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/all.txt)
 - [http.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/http.txt) — 4 proxies
-- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 16 proxies
+- [https.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/https.txt) — 14 proxies
 - [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks4.txt) — 0 proxies
 - [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/master/protator-proxies/socks5.txt) — 4 proxies
 
@@ -17,10 +17,10 @@ One `host:port` per line. `stats.json` carries counts and the stale flag.
 | Protocol | Proxies |
 | --- | ---: |
 | http | 4 |
-| https | 16 |
+| https | 14 |
 | socks4 | 0 |
 | socks5 | 4 |
-| **Total** | **24** |
+| **Total** | **22** |
 
 ## Validation
 
