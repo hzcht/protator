@@ -18,18 +18,19 @@ import (
 // or raw source URL: the source is a salted hash and only a network prefix
 // (never the full host) is kept alongside the port.
 type datasetRecord struct {
-	TS        string `json:"ts"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Schema    string `json:"schema"`
-	ASN       string `json:"asn,omitempty"`
-	Country   string `json:"country,omitempty"`
-	Prefix    string `json:"prefix,omitempty"`
-	Source    string `json:"source_hash,omitempty"`
-	OK        bool   `json:"ok"`
-	Stage     string `json:"fail_stage,omitempty"`
-	LatencyMs int64  `json:"latency_ms"`
-	Reprobe   bool   `json:"reprobe,omitempty"`
+	TS        string  `json:"ts"`
+	Host      string  `json:"host"`
+	Port      int     `json:"port"`
+	Schema    string  `json:"schema"`
+	ASN       string  `json:"asn,omitempty"`
+	Country   string  `json:"country,omitempty"`
+	Prefix    string  `json:"prefix,omitempty"`
+	Source    string  `json:"source_hash,omitempty"`
+	OK        bool    `json:"ok"`
+	Stage     string  `json:"fail_stage,omitempty"`
+	LatencyMs int64   `json:"latency_ms"`
+	Reprobe   bool    `json:"reprobe,omitempty"`
+	ShadowP   float64 `json:"shadow_p,omitempty"`
 }
 
 type datasetWriter struct {
@@ -60,7 +61,7 @@ func newDatasetWriter(path string, maxBytes int64) (*datasetWriter, error) {
 	return &datasetWriter{path: path, maxBytes: maxBytes, size: info.Size(), f: f}, nil
 }
 
-func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapsed time.Duration) {
+func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapsed time.Duration, shadowP float64) {
 	rec := datasetRecord{
 		TS:        time.Now().UTC().Format(time.RFC3339Nano),
 		Host:      cand.Host,
@@ -71,6 +72,7 @@ func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapse
 		OK:        checkErr == nil,
 		LatencyMs: elapsed.Milliseconds(),
 		Reprobe:   cand.reprobe,
+		ShadowP:   shadowP,
 	}
 	if found != nil {
 		rec.Schema = found.Schema

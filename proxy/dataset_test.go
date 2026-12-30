@@ -21,8 +21,8 @@ func TestDatasetWriterAndRotation(t *testing.T) {
 	cand := Candidate{Host: "1.2.3.4", Port: 8080, Schema: "http", Source: "https://secret.example/list.txt"}
 	found := &Proxy{Schema: "http", Host: "1.2.3.4", Port: 8080, meta: &ProxyMeta{}}
 	found.SetGeoIP("DE", "AS64500 Example")
-	w.Log(cand, found, nil, 250*time.Millisecond)
-	w.Log(cand, nil, stageErr(stagePredial, errors.New("dead")), 100*time.Millisecond)
+	w.Log(cand, found, nil, 250*time.Millisecond, 0.75)
+	w.Log(cand, nil, stageErr(stagePredial, errors.New("dead")), 100*time.Millisecond, 0.25)
 
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -37,7 +37,7 @@ func TestDatasetWriterAndRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !rec.OK || rec.Country != "DE" || rec.ASN != "AS64500 Example" || rec.Prefix != "1.2.3.0/24" ||
-		rec.Schema != "http" || rec.Source == "" || strings.Contains(string(raw), "secret.example") {
+		rec.Schema != "http" || rec.Source == "" || rec.ShadowP != 0.75 || strings.Contains(string(raw), "secret.example") {
 		t.Fatalf("record = %+v raw=%s", rec, raw)
 	}
 	if rec.Source == cand.Source {
@@ -57,7 +57,7 @@ func TestDatasetWriterAndRotation(t *testing.T) {
 	}
 	defer rw.Close()
 	for i := 0; i < 5; i++ {
-		rw.Log(cand, found, nil, 10*time.Millisecond)
+		rw.Log(cand, found, nil, 10*time.Millisecond, 0)
 	}
 	if _, err := os.Stat(rotPath + ".1"); err != nil {
 		t.Fatalf("rotation file missing: %v", err)

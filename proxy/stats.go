@@ -298,6 +298,11 @@ type Registry struct {
 	PublicServed          atomic.Int64 // serving dial attempts through public proxies
 	PrivateQuotaBlocked   atomic.Int64 // private operations skipped because the monthly quota is spent
 	PrivateQuotaExhausted atomic.Int64 // gauge: 1 while the current month's quota is exhausted
+	// Shadow check-outcome predictor calibration (checker.shadow_scoring):
+	// predictions and summed Brier score in thousandths (baseline 0.5 = 250
+	// milli per prediction).
+	ShadowPredictions atomic.Int64
+	ShadowBrierMilli  atomic.Int64
 	// Webhook sends of alert events (best-effort notification path).
 	WebhookSends    atomic.Int64
 	WebhookFailures atomic.Int64
@@ -545,6 +550,8 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"public_served_total":                   r.PublicServed.Load(),
 		"private_quota_blocked_total":           r.PrivateQuotaBlocked.Load(),
 		"private_quota_exhausted":               r.PrivateQuotaExhausted.Load(),
+		"shadow_predictions_total":              r.ShadowPredictions.Load(),
+		"shadow_brier_milli_total":              r.ShadowBrierMilli.Load(),
 		"dial_attempts_total":                   r.DialAttempts.Load(),
 		"dial_failures_total":                   r.DialFailures.Load(),
 		"dial_ok_total":                         r.DialOK.Load(),

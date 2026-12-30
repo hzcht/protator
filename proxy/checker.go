@@ -75,6 +75,9 @@ type Checker struct {
 	dataset *datasetWriter
 	// privateQuota is the optional monthly budget for operator-owned proxies.
 	privateQuota *PrivateQuota
+	// shadow is the opt-in shadow check-outcome predictor (never used for
+	// selection; see shadow.go).
+	shadow *shadowScorer
 }
 
 // SetPrivateQuota attaches the private/paid proxy monthly quota to checks and
@@ -117,6 +120,9 @@ func NewChecker(cfg *Config) (*Checker, error) {
 		} else {
 			c.dataset = w
 		}
+	}
+	if cfg.Checker.ShadowScoring {
+		c.shadow = newShadowScorer()
 	}
 
 	// Exit-honesty probe target: "host", "host:port", or "off".
@@ -301,11 +307,21 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 		}
 		Stats.PrivateChecks.Add(1)
 	}
+	shadowP := 0.0
+	if c.shadow != nil {
+		shadowP = c.shadow.Predict(cand)
+	}
 	start := time.Now()
 	// Measurement only: the named results let one defer see every exit path,
 	// so no future branch can quietly fall out of the cost histogram.
 	defer func() {
 		d := time.Since(start)
+		if c.shadow != nil {
+			ok := err == nil
+			c.shadow.Observe(cand, ok)
+			Stats.ShadowPredictions.Add(1)
+			Stats.ShadowBrierMilli.Add(shadowBrierMilli(shadowP, ok))
+		}
 		recordCheckDuration(d)
 		if err == nil {
 			recordCheckPassDuration(d)
@@ -333,7 +349,7 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 			}
 		}
 		if c.dataset != nil {
-			c.dataset.Log(cand, found, err, d)
+			c.dataset.Log(cand, found, err, d, shadowP)
 		}
 	}()
 	Stats.Checks.Add(1)
