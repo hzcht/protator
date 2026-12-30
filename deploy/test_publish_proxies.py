@@ -36,9 +36,9 @@ def row(schema="http", host="1.2.3.4", port=8080, **kw):
 class PublishScriptTest(unittest.TestCase):
     def test_filter_quality_credentials_and_sources(self):
         rows = [
-            row(host="1.1.1.1", ok_total=1),
+            row(host="1.1.1.1", ok_total=0),
             row(host="1.1.1.2", consec_fails=1),
-            row(host="1.1.1.3", latency_ms=9000),
+            row(host="1.1.1.3", latency_ms=12000),
             row(host="1.1.1.4", proof_age_s=4000),
             row(host="1.1.1.5", source="static://local.txt"),
             row(host="1.1.1.6", source="https://other.example/list.txt"),

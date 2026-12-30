@@ -35,8 +35,9 @@ except ImportError:  # Windows dev/test runners have no fcntl; the timer runs on
 SCHEMAS = ("http", "https", "socks4", "socks5")
 FRESH_SECONDS = 30 * 60
 MAX_HOLD_SECONDS = 6 * 3600
-MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "5000"))
-MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "200"))
+MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "10000"))
+MIN_OK_TOTAL = int(os.environ.get("PUBLISH_MIN_OK", "1"))
+MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "500"))
 LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
 LIST_BRANCH = os.environ.get("LIST_BRANCH", "master")
 REPO_FOLDER = os.environ.get("LIST_FOLDER", "protator-proxies")
@@ -204,7 +205,7 @@ def eligible_row(row: dict, allowed: set[str], now: float | None = None) -> bool
         age = float(row.get("proof_age_s", 1e9))
     except (TypeError, ValueError):
         return False
-    if ok_total < 2 or consec != 0:
+    if ok_total < MIN_OK_TOTAL or consec != 0:
         return False
     if age > FRESH_SECONDS:
         return False
@@ -282,7 +283,7 @@ def render_readme(now: datetime, counts: dict[str, int], stale: bool) -> str:
         "",
         "## Validation",
         "",
-        "Entries come only from public sources listed in protator's `sites.txt` (never local files or subscription imports) and contain no credentials. Selection: proof of life within 30 minutes, at least 2 successful checks, zero serving failure streaks, latency within budget, ranked by successful checks then latency, capped per protocol.",
+        "Entries come only from public sources listed in protator's `sites.txt` (never local files or subscription imports) and contain no credentials. Selection: proof of life within 30 minutes, at least 1 successful check with zero serving failure streaks, latency within budget, ranked by successful checks then latency, capped per protocol.",
         "",
         "Built by [protator](https://github.com/hzcht/protator), a self-hosted rotating proxy collector and forward proxy.",
         "",
