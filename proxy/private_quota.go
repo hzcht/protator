@@ -53,7 +53,7 @@ func NewPrivateQuota(path string, limit int64) *PrivateQuota {
 		month: time.Now().UTC().Format("2006-01"),
 	}
 	if path != "" {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 -- path comes from trusted operator config (private.quota_file)
 		if err == nil {
 			var st privateQuotaState
 			if err := json.Unmarshal(raw, &st); err == nil && st.Month == q.month {

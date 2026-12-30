@@ -45,10 +45,10 @@ func newDatasetWriter(path string, maxBytes int64) (*datasetWriter, error) {
 	if maxBytes <= 0 {
 		maxBytes = 64 << 20
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- path comes from trusted operator config (checker.dataset_file)
 	if err != nil {
 		return nil, err
 	}
