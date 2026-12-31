@@ -28,8 +28,10 @@ type shadowScorer struct {
 
 const (
 	shadowBuckets = 1 << 16
-	shadowLR      = 0.1
-	shadowL2      = 1e-5
+	// Tuned offline on the checker dataset (chronological split): lr 0.3 with
+	// light L2 gives Brier ~8.5 milli vs ~23.4 prevalence baseline.
+	shadowLR = 0.3
+	shadowL2 = 1e-6
 )
 
 func newShadowScorer() *shadowScorer {
