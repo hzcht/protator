@@ -341,6 +341,8 @@ type probeKeyT struct{}
 
 var keyProbe = probeKeyT{}
 
+// Dial implements net.Dialer's Dial method with the configured upstream dial
+// timeout; it is kept for callers that need a net.Dialer-compatible function.
 func (d *ForwardDialer) Dial(network, addr string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d.dialTimeout)
 	defer cancel()

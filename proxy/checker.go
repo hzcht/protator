@@ -88,8 +88,6 @@ func (c *Checker) SetPrivateQuota(q *PrivateQuota) {
 
 var reAnyIP = regexp.MustCompile(`([0-9]{1,3}(?:\.[0-9]{1,3}){3})`)
 
-// NewChecker builds a Checker, resolving our own public IP first and loading
-// the content-test templates.
 // config returns the active configuration snapshot.
 func (c *Checker) config() *Config {
 	if p := c.cfgPtr.Load(); p != nil {
@@ -105,6 +103,8 @@ func (c *Checker) SetConfig(cfg *Config) {
 	}
 }
 
+// NewChecker builds a Checker from cfg, opening the configured GeoIP
+// databases and tests file, and resolving our public IP for anonymity checks.
 func NewChecker(cfg *Config) (*Checker, error) {
 	c := &Checker{cfg: cfg, ipRe: reAnyIP, transportCacheMax: 1000, selfIPHealth: newSelfIPHealth()}
 	c.cfgPtr.Store(cfg)
@@ -298,6 +298,9 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 	return p
 }
 
+// Check validates one candidate end to end (pre-dial, anonymity, leak,
+// content and tunnel probes, optionally trying each protocol) and returns the
+// validated proxy. A failed check is returned with an error carrying its stage.
 func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	privateCand := cand.Private || strings.HasPrefix(cand.Source, "private://")
 	if privateCand {

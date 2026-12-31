@@ -7,7 +7,7 @@
 [![Docker image](https://img.shields.io/badge/ghcr.io-hzcht%2Fprotator-2496ED?logo=docker&logoColor=white)](https://github.com/hzcht/protator/pkgs/container/protator)
 [![Security policy](https://img.shields.io/badge/security-policy-2ea44f?logo=github&logoColor=white)](SECURITY.md)
 [![Go Reference](https://pkg.go.dev/badge/github.com/hzcht/protator/proxy.svg)](https://pkg.go.dev/github.com/hzcht/protator/proxy)
-[![Coverage](https://codecov.io/gh/hzcht/protator/graph/badge.svg)](https://app.codecov.io/gh/hzcht/protator)
+[![Coverage](https://img.shields.io/codecov/c/github/hzcht/protator)](https://app.codecov.io/gh/hzcht/protator)
 
 Protator обеспечивает **стабильный ротируемый прокси-канал** целиком: собирает открытые списки и подписки, проверяет каждого кандидата, непрерывно контролирует рабочий пул и выдаёт его клиентам через HTTP-, HTTPS/CONNECT- и SOCKS5-прокси.
 
