@@ -397,7 +397,7 @@ The SOCKS5 front supports CONNECT and UDP ASSOCIATE (RFC 1928). UDP datagrams ar
 | `geoip_db_path` | `""` | MaxMind City database (country) |
 | `geoip_asn_db_path` | `""` | MaxMind ASN database (`AS12345 Provider`) |
 | `dataset_file` | `""` | Opt-in JSONL per-check outcome log (schema/host/port/ASN/country/`/24` or `/48` prefix/hashed source/ok/stage/latency/reprobe/`shadow_p`; no credentials or raw sources); rotates at 64 MiB to `.1` |
-| `shadow_scoring` | false | Opt-in online Bayesian shadow predictor of check success (source hash/prefix/port/schema Beta posteriors). Never ranks candidates, never touches the serving path; records `shadow_p` in the dataset and `shadow_predictions_total`/`shadow_brier_milli_total` (baseline 0.5 = 250). Promotion criterion: Brier on an unseen dataset slice clearly below 250 milli with exploration quota retained |
+| `shadow_scoring` | false | Opt-in online logistic-regression shadow predictor of check success (FNV-hashed schema/port/reprobe/source hash/prefix/host features, SGD). Never ranks candidates, never touches the serving path; records `shadow_p` in the dataset and `shadow_predictions_total`/`shadow_brier_milli_total`. Promotion criterion: on an unseen chronological dataset slice the average Brier must clearly beat the prevalence baseline `p(1-p)` of that slice (Brier skill score > 0) while exploration stays in place |
 
 ### `[collector]`
 

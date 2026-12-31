@@ -292,8 +292,9 @@ tls_probe_host = "api.ipify.org:443"
 # Opt-in per-check outcome dataset (JSONL, no credentials/URLs; /24 or /48
 # prefix + hashed source, rotates at 64 MiB keeping one .1). Empty = off.
 # dataset_file = "data/checker_dataset.jsonl"
-# Opt-in shadow predictor of check success (online Bayesian features). Never
-# affects checks or serving; writes shadow_p to the dataset and Brier counters.
+# Opt-in shadow predictor of check success (online hashed logistic regression).
+# Never affects checks or serving; writes shadow_p to the dataset and Brier
+# calibration counters.
 shadow_scoring = false
 
 [collector]

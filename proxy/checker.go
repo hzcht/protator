@@ -318,7 +318,7 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 		d := time.Since(start)
 		if c.shadow != nil {
 			ok := err == nil
-			c.shadow.Observe(cand, ok)
+			c.shadow.Observe(cand, ok, shadowP)
 			Stats.ShadowPredictions.Add(1)
 			Stats.ShadowBrierMilli.Add(shadowBrierMilli(shadowP, ok))
 		}

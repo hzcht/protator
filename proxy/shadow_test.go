@@ -11,7 +11,8 @@ func TestShadowScorerPredictsAndLearns(t *testing.T) {
 		t.Fatalf("prior prediction = %v, want 0.5", p)
 	}
 	for i := 0; i < 20; i++ {
-		s.Observe(cand, true)
+		p := s.Predict(cand)
+		s.Observe(cand, true, p)
 	}
 	good := s.Predict(cand)
 	if good <= 0.6 {
@@ -25,7 +26,8 @@ func TestShadowScorerPredictsAndLearns(t *testing.T) {
 	}
 	bad := Candidate{Host: "9.9.9.9", Port: 1080, Schema: "socks5", Source: "https://bad.example/list.txt"}
 	for i := 0; i < 20; i++ {
-		s.Observe(bad, false)
+		p := s.Predict(bad)
+		s.Observe(bad, false, p)
 	}
 	if p := s.Predict(bad); p >= 0.4 {
 		t.Fatalf("prediction after failures = %v, want < 0.4", p)
@@ -38,15 +40,18 @@ func TestShadowScorerPredictsAndLearns(t *testing.T) {
 	}
 }
 
-func TestShadowScorerIsBounded(t *testing.T) {
+func TestShadowScorerHashAndWeightsStable(t *testing.T) {
 	s := newShadowScorer()
-	s.maxKeys = 3
-	for i := 0; i < 10; i++ {
-		c := Candidate{Host: "1.2." + string(rune('0'+i)) + ".4", Port: 1000 + i, Schema: "http", Source: "https://s.example/" + string(rune('a'+i))}
-		s.Observe(c, true)
+	if len(s.w) != shadowBuckets {
+		t.Fatalf("weight table = %d, want %d", len(s.w), shadowBuckets)
 	}
-	if len(s.sources) > 3 || len(s.prefix) > 3 || len(s.ports) > 3 || len(s.schemas) > 3 {
-		t.Fatalf("shadow maps exceeded cap: %d/%d/%d/%d", len(s.sources), len(s.prefix), len(s.ports), len(s.schemas))
+	c := Candidate{Host: "1.2.3.4", Port: 8080, Schema: "http", Source: "https://public.example/list.txt"}
+	first := s.Predict(c)
+	if again := s.Predict(c); again != first {
+		t.Fatalf("prediction changed without observation: %v -> %v", first, again)
+	}
+	if first < 0 || first > 1 {
+		t.Fatalf("prediction out of range: %v", first)
 	}
 }
 

@@ -7,113 +7,123 @@ import (
 	"sync"
 )
 
-// ShadowScorer is the opt-in online Bayesian predictor for candidate check
-// success (checker.shadow_scoring). It is a shadow plugin by design: it never
-// ranks candidates, never influences retries or the serving path, and its only
-// outputs are dataset rows (shadow_p) and calibration counters
-// (shadow_predictions_total, shadow_brier_milli_total). Promotion criterion is
-// documented in docs/ARCHITECTURE.md: evaluate on an unseen dataset slice; a
-// promotion needs a clear Brier improvement over the 0.5 baseline (250 milli)
-// and the exploration quota must stay in place.
+// ShadowScorer is the opt-in online logistic-regression predictor for
+// candidate check success (checker.shadow_scoring). It is a shadow plugin by
+// design: it never ranks candidates, never influences retries or the serving
+// path, and its only outputs are dataset rows (shadow_p) and calibration
+// counters (shadow_predictions_total, shadow_brier_milli_total).
 //
-// Features are cheap, pre-check-observable buckets: source hash, /24 or /48
-// host prefix, port and schema. Each is a Beta(1,1) posterior (Laplace
-// smoothed), combined with fixed weights so a missing feature stays at 0.5.
+// Features are pre-check-observable and hashed into a fixed table with FNV-1a:
+// schema, port, reprobe flag, source hash, /24 or /48 host prefix and host
+// name. Weights start at zero (p=0.5) and are updated with online SGD after
+// every check outcome, so the model adapts to the live pool without a training
+// step. Promotion criterion is documented in docs/ARCHITECTURE.md: Brier must
+// clearly beat the online prevalence baseline on an unseen dataset slice, with
+// exploration retained.
 type shadowScorer struct {
-	mu      sync.Mutex
-	maxKeys int
-	sources map[string]*shadowBucket
-	prefix  map[string]*shadowBucket
-	ports   map[string]*shadowBucket
-	schemas map[string]*shadowBucket
+	mu   sync.Mutex
+	w    []float64
+	bias float64
 }
 
-type shadowBucket struct {
-	ok, total int64
-}
-
-const shadowMaxKeys = 20000
+const (
+	shadowBuckets = 1 << 16
+	shadowLR      = 0.1
+	shadowL2      = 1e-5
+)
 
 func newShadowScorer() *shadowScorer {
-	return &shadowScorer{
-		maxKeys: shadowMaxKeys,
-		sources: make(map[string]*shadowBucket),
-		prefix:  make(map[string]*shadowBucket),
-		ports:   make(map[string]*shadowBucket),
-		schemas: make(map[string]*shadowBucket),
+	return &shadowScorer{w: make([]float64, shadowBuckets)}
+}
+
+// shadowTokens builds the hashed feature tokens for one candidate.
+func shadowTokens(cand Candidate) []string {
+	schema := strings.ToLower(cand.Schema)
+	rep := "0"
+	if cand.reprobe {
+		rep = "1"
 	}
-}
-
-func shadowMean(b *shadowBucket) float64 {
-	if b == nil {
-		return 0.5
+	src := "none"
+	if cand.Source != "" {
+		src = sourceHash(cand.Source)
 	}
-	return float64(b.ok+1) / float64(b.total+2)
-}
-
-func (s *shadowScorer) sourceKey(cand Candidate) string {
-	if cand.Source == "" {
-		return ""
+	pref := hostPrefix(cand.Host)
+	if pref == "" {
+		pref = "none"
 	}
-	return sourceHash(cand.Source)
+	tokens := []string{
+		"s:" + schema,
+		"port:" + strconv.Itoa(cand.Port),
+		"rep:" + rep,
+		"src:" + src,
+		"pref:" + pref,
+	}
+	if host := strings.ToLower(strings.TrimSpace(cand.Host)); host != "" {
+		tokens = append(tokens, "host:"+host)
+	}
+	return tokens
 }
 
-func (s *shadowScorer) portKey(cand Candidate) string {
-	return strconv.Itoa(cand.Port)
+func shadowHash(token string) uint64 {
+	const (
+		offset = uint64(1469598103934665603)
+		prime  = uint64(1099511628211)
+	)
+	h := offset
+	for i := 0; i < len(token); i++ {
+		h ^= uint64(token[i])
+		h *= prime
+	}
+	return h
 }
 
-// Predict returns the predicted probability that cand validates, in [0,1].
+func shadowSigmoid(z float64) float64 {
+	if z > 30 {
+		z = 30
+	}
+	if z < -30 {
+		z = -30
+	}
+	return 1 / (1 + math.Exp(-z))
+}
+
+// Predict returns the predicted probability that cand validates, in (0,1).
 func (s *shadowScorer) Predict(cand Candidate) float64 {
 	if s == nil {
 		return 0.5
 	}
+	idxs := make([]int, 0, 6)
+	for _, tok := range shadowTokens(cand) {
+		idxs = append(idxs, int(shadowHash(tok)%shadowBuckets))
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	src := shadowMean(s.sources[s.sourceKey(cand)])
-	pre := 0.5
-	if p := hostPrefix(cand.Host); p != "" {
-		pre = shadowMean(s.prefix[p])
+	z := s.bias
+	for _, i := range idxs {
+		z += s.w[i]
 	}
-	port := shadowMean(s.ports[s.portKey(cand)])
-	schema := shadowMean(s.schemas[strings.ToLower(cand.Schema)])
-	p := 0.40*src + 0.30*pre + 0.20*port + 0.10*schema
-	if p < 0 { // #nosec G602 -- weights sum to 1, clamp stays defensive
-		return 0
-	}
-	if p > 1 {
-		return 1
-	}
-	return math.Round(p*10000) / 10000
+	s.mu.Unlock()
+	p := shadowSigmoid(z)
+	return math.Round(p*1e6) / 1e6
 }
 
-// Observe folds one real check outcome into the feature posteriors.
-func (s *shadowScorer) Observe(cand Candidate, ok bool) {
+// Observe folds one real check outcome into the online model. p is the
+// prediction returned by Predict for this same check before the outcome.
+func (s *shadowScorer) Observe(cand Candidate, ok bool, p float64) {
 	if s == nil {
 		return
 	}
+	y := 0.0
+	if ok {
+		y = 1.0
+	}
+	g := (y - p) * shadowLR
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	update := func(m map[string]*shadowBucket, key string) {
-		if key == "" {
-			return
-		}
-		b := m[key]
-		if b == nil {
-			if len(m) >= s.maxKeys {
-				return // bounded memory: untracked tails stay at the prior
-			}
-			b = &shadowBucket{}
-			m[key] = b
-		}
-		b.total++
-		if ok {
-			b.ok++
-		}
+	s.bias += g
+	for _, tok := range shadowTokens(cand) {
+		i := int(shadowHash(tok) % shadowBuckets)
+		s.w[i] += g - shadowL2*s.w[i]
 	}
-	update(s.sources, s.sourceKey(cand))
-	update(s.prefix, hostPrefix(cand.Host))
-	update(s.ports, s.portKey(cand))
-	update(s.schemas, strings.ToLower(cand.Schema))
 }
 
 // shadowBrierMilli returns the Brier score contribution of one prediction in

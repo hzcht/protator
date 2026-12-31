@@ -313,9 +313,9 @@ type CheckerConfig struct {
 	// checker looks up the ASN ("AS12345 Provider") for each validated
 	// proxy's exit IP. Empty = ASN stays blank (the City file has no ASN).
 	GeoIPASNDBPath string `toml:"geoip_asn_db_path"`
-	// ShadowScoring enables the online Bayesian shadow predictor for check
-	// outcomes. It never ranks or changes a check or serving pick; it only
-	// records shadow_p in the dataset and calibration counters.
+	// ShadowScoring enables the online logistic-regression shadow predictor
+	// for check outcomes. It never ranks or changes a check or serving pick;
+	// it only records shadow_p in the dataset and calibration counters.
 	ShadowScoring bool `toml:"shadow_scoring"`
 	// DatasetFile, when set, appends one JSONL row per check outcome (no
 	// credentials/URLs/raw sources; /24 or /48 prefix, hashed source) and
