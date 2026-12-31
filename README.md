@@ -2,7 +2,7 @@
 
 > Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included.
 
-Updated (UTC): 2026-12-31T19:10:01Z
+Updated (UTC): 2026-12-31T19:20:01Z
 
 ## Download
 
@@ -12,7 +12,7 @@ Updated (UTC): 2026-12-31T19:10:01Z
 - [badge.json](https://raw.githubusercontent.com/hzcht/protator/proxies/badge.json) — shields.io endpoint badge
 - [http.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/http.txt) — 22 proxies
 - [https.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/https.txt) — 1 proxies
-- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks4.txt) — 4 proxies
+- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks4.txt) — 13 proxies
 - [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks5.txt) — 5 proxies
 
 One `host:port` per line. `stats.json` carries counts and the stale flag.
@@ -21,9 +21,9 @@ One `host:port` per line. `stats.json` carries counts and the stale flag.
 | --- | ---: |
 | http | 22 |
 | https | 1 |
-| socks4 | 4 |
+| socks4 | 13 |
 | socks5 | 5 |
-| **Total** | **32** |
+| **Total** | **41** |
 | fast (≤2000 ms, ≥2 checks) | 9 |
 
 ## Validation
