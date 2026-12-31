@@ -3,7 +3,7 @@
 package server
 
 import (
-	protocol "github.com/apernet/hysteria/core/v2/internal/protocol"
+	protocol "github.com/hzcht/protator/third_party/hysteria/internal/protocol"
 	mock "github.com/stretchr/testify/mock"
 )
 

@@ -6,7 +6,7 @@ import (
 	"net/textproto"
 	"testing"
 
-	"github.com/elazarl/goproxy/internal/http1parser"
+	"github.com/hzcht/protator/third_party/goproxy/internal/http1parser"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

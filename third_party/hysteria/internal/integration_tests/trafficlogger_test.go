@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/apernet/hysteria/core/v2/client"
-	"github.com/apernet/hysteria/core/v2/internal/integration_tests/mocks"
-	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/hzcht/protator/third_party/hysteria/client"
+	"github.com/hzcht/protator/third_party/hysteria/internal/integration_tests/mocks"
+	"github.com/hzcht/protator/third_party/hysteria/server"
 )
 
 // TestClientServerTrafficLoggerTCP tests that the traffic logger is correctly called for TCP connections,

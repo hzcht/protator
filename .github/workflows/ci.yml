@@ -75,6 +75,13 @@ jobs:
           go test -tags with_utls ./... -coverprofile=coverage.out -count=1
           total=$(go tool cover -func=coverage.out | awk '/^total:/{print $3}')
           echo "### Go coverage: $total" >> "$GITHUB_STEP_SUMMARY"
+      - name: upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./coverage.out
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # Mirror of the local gate commands (docs/DEVELOPER.md) on the platform the
   # project actually develops on. bash keeps the three commands identical to

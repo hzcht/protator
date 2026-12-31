@@ -5,7 +5,7 @@ import (
 	"io"
 	"net"
 
-	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/hzcht/protator/third_party/hysteria/server"
 )
 
 // This file provides utilities for the integration tests.

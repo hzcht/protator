@@ -1,4 +1,4 @@
-module github.com/elazarl/goproxy
+module github.com/hzcht/protator/third_party/goproxy
 
 go 1.24.0
 

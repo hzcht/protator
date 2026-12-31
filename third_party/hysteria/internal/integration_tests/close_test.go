@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/apernet/hysteria/core/v2/client"
-	"github.com/apernet/hysteria/core/v2/errors"
-	"github.com/apernet/hysteria/core/v2/internal/integration_tests/mocks"
-	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/hzcht/protator/third_party/hysteria/client"
+	"github.com/hzcht/protator/third_party/hysteria/errors"
+	"github.com/hzcht/protator/third_party/hysteria/internal/integration_tests/mocks"
+	"github.com/hzcht/protator/third_party/hysteria/server"
 )
 
 // TestClientServerTCPClose tests whether the client/server propagates the close of a connection correctly.

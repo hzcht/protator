@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/apernet/hysteria/core/v2/errors"
+	"github.com/hzcht/protator/third_party/hysteria/errors"
 
 	"github.com/apernet/quic-go/quicvarint"
 )

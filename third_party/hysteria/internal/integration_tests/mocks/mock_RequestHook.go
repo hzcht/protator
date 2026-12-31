@@ -3,7 +3,7 @@
 package mocks
 
 import (
-	server "github.com/apernet/hysteria/core/v2/server"
+	server "github.com/hzcht/protator/third_party/hysteria/server"
 	mock "github.com/stretchr/testify/mock"
 )
 

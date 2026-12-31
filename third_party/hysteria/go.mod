@@ -1,4 +1,4 @@
-module github.com/apernet/hysteria/core/v2
+module github.com/hzcht/protator/third_party/hysteria
 
 go 1.26.0
 

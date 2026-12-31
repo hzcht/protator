@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/apernet/hysteria/core/v2/internal/protocol"
+	"github.com/hzcht/protator/third_party/hysteria/internal/protocol"
 )
 
 func TestFragUDPMessage(t *testing.T) {

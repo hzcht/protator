@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elazarl/goproxy"
+	"github.com/hzcht/protator/third_party/goproxy"
 )
 
 func TestIsLocalHost(t *testing.T) {

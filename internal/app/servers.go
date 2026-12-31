@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elazarl/goproxy"
 	"github.com/hzcht/protator/proxy"
+	"github.com/hzcht/protator/third_party/goproxy"
 )
 
 // startServers launches the HTTP, HTTPS and (optionally) SOCKS5 forward

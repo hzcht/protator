@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/apernet/hysteria/core/v2/internal/integration_tests/mocks"
-	"github.com/apernet/hysteria/core/v2/internal/protocol"
-	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/hzcht/protator/third_party/hysteria/internal/integration_tests/mocks"
+	"github.com/hzcht/protator/third_party/hysteria/internal/protocol"
+	"github.com/hzcht/protator/third_party/hysteria/server"
 
 	"github.com/apernet/quic-go"
 	"github.com/apernet/quic-go/http3"

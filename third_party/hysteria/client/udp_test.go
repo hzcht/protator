@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"go.uber.org/goleak"
 
-	coreErrs "github.com/apernet/hysteria/core/v2/errors"
-	"github.com/apernet/hysteria/core/v2/internal/protocol"
+	coreErrs "github.com/hzcht/protator/third_party/hysteria/errors"
+	"github.com/hzcht/protator/third_party/hysteria/internal/protocol"
 )
 
 func TestUDPSessionManager(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"net"
 	"time"
 
-	"github.com/apernet/hysteria/core/v2/errors"
-	"github.com/apernet/hysteria/core/v2/internal/congestion"
-	"github.com/apernet/hysteria/core/v2/internal/pmtud"
+	"github.com/hzcht/protator/third_party/hysteria/errors"
+	"github.com/hzcht/protator/third_party/hysteria/internal/congestion"
+	"github.com/hzcht/protator/third_party/hysteria/internal/pmtud"
 )
 
 const (

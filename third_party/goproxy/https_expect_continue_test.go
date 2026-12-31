@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elazarl/goproxy"
+	"github.com/hzcht/protator/third_party/goproxy"
 	"github.com/stretchr/testify/require"
 )
 

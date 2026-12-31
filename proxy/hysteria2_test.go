@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	hy2server "github.com/apernet/hysteria/core/v2/server"
+	hy2server "github.com/hzcht/protator/third_party/hysteria/server"
 )
 
 func TestParseHysteria2URL(t *testing.T) {

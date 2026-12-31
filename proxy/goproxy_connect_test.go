@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elazarl/goproxy"
+	"github.com/hzcht/protator/third_party/goproxy"
 )
 
 // buildTestGoproxy mirrors main.buildGoproxy: block rules (empty here) then

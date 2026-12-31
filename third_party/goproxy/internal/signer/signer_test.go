@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elazarl/goproxy"
-	"github.com/elazarl/goproxy/internal/signer"
+	"github.com/hzcht/protator/third_party/goproxy"
+	"github.com/hzcht/protator/third_party/goproxy/internal/signer"
 )
 
 func orFatal(t *testing.T, msg string, err error) {

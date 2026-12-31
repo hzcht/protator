@@ -9,6 +9,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ### Added
 
+- **Module packaging for `go install` / pkg.go.dev.** The vendored `goproxy` and `hysteria` forks are now nested Go modules referenced by module path and tag (`github.com/hzcht/protator/third_party/...`) instead of local `replace` directories stripped from the published module zip; added pkg.go.dev and Codecov badges/links plus Codecov upload in CI.
 - **Shadow check-outcome predictor.** Opt-in `checker.shadow_scoring` runs an online hashed logistic-regression predictor (schema, port, reprobe flag, source hash, `/24`/`/48` prefix and host features, SGD with L2) in parallel with each check; it never affects check selection or the serving path, emits `shadow_p` into the dataset and exposes calibration counters (`shadow_predictions_total`, `shadow_brier_milli_total`).
 - **Source attribution across restarts.** `data/proxy.lst` lines now carry the optional `\t<source>` suffix (parsed back by `ReadQueue`, class marked private for `private://`); previously a restart dropped the `sites.txt` origin of seeded proxies, which starved the public publication feed and per-source counters.
 - **Adaptive revalidation.** Revalidation ordering (hot/cold snapshot and pass queue) now weights the age of the last successful check by predicted hazard from lifetime ok/fail survival, check strikes, serving failure streaks, slow checks and young-proxy uncertainty instead of sorting by timestamp alone; equal health keeps oldest-first rotation.

@@ -9,10 +9,10 @@ import (
 	"net/url"
 	"time"
 
-	coreErrs "github.com/apernet/hysteria/core/v2/errors"
-	"github.com/apernet/hysteria/core/v2/internal/congestion"
-	"github.com/apernet/hysteria/core/v2/internal/protocol"
-	"github.com/apernet/hysteria/core/v2/internal/utils"
+	coreErrs "github.com/hzcht/protator/third_party/hysteria/errors"
+	"github.com/hzcht/protator/third_party/hysteria/internal/congestion"
+	"github.com/hzcht/protator/third_party/hysteria/internal/protocol"
+	"github.com/hzcht/protator/third_party/hysteria/internal/utils"
 
 	"github.com/apernet/quic-go"
 	"github.com/apernet/quic-go/http3"

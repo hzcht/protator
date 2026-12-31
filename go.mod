@@ -6,8 +6,8 @@ toolchain go1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/apernet/hysteria/core/v2 v2.14.0
-	github.com/elazarl/goproxy v1.9.4
+	github.com/hzcht/protator/third_party/goproxy v1.9.4-protator.1
+	github.com/hzcht/protator/third_party/hysteria v1.0.0-protator.1
 	github.com/metacubex/utls v1.8.7
 	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/oschwald/geoip2-golang v1.13.0
@@ -40,7 +40,3 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
-
-replace github.com/apernet/hysteria/core/v2 => ./third_party/hysteria
-
-replace github.com/elazarl/goproxy => ./third_party/goproxy

@@ -10,7 +10,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/elazarl/goproxy/internal/signer"
+	"github.com/hzcht/protator/third_party/goproxy/internal/signer"
 )
 
 type RandSeedReader struct {

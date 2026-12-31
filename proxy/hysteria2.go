@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	hy2client "github.com/apernet/hysteria/core/v2/client"
+	hy2client "github.com/hzcht/protator/third_party/hysteria/client"
 )
 
 // hy2Schema is the canonical schema; hysteria2 is accepted as an input alias.

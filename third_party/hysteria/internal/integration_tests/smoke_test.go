@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	"github.com/apernet/hysteria/core/v2/client"
-	coreErrs "github.com/apernet/hysteria/core/v2/errors"
-	"github.com/apernet/hysteria/core/v2/internal/integration_tests/mocks"
-	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/hzcht/protator/third_party/hysteria/client"
+	coreErrs "github.com/hzcht/protator/third_party/hysteria/errors"
+	"github.com/hzcht/protator/third_party/hysteria/internal/integration_tests/mocks"
+	"github.com/hzcht/protator/third_party/hysteria/server"
 )
 
 // Smoke tests that act as a sanity check for client & server to ensure they can talk to each other correctly.

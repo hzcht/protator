@@ -8,9 +8,9 @@ import (
 
 	"github.com/apernet/quic-go"
 
-	"github.com/apernet/hysteria/core/v2/internal/frag"
-	"github.com/apernet/hysteria/core/v2/internal/protocol"
-	"github.com/apernet/hysteria/core/v2/internal/utils"
+	"github.com/hzcht/protator/third_party/hysteria/internal/frag"
+	"github.com/hzcht/protator/third_party/hysteria/internal/protocol"
+	"github.com/hzcht/protator/third_party/hysteria/internal/utils"
 )
 
 const (

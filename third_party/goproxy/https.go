@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/elazarl/goproxy/internal/http1parser"
-	"github.com/elazarl/goproxy/internal/signer"
+	"github.com/hzcht/protator/third_party/goproxy/internal/http1parser"
+	"github.com/hzcht/protator/third_party/goproxy/internal/signer"
 	"golang.org/x/net/http2"
 )
 
