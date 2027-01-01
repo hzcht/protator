@@ -10,6 +10,7 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 ### Added
 
 - **Export caching and subscription UX.** The export list service now answers `HEAD`, compresses with gzip (`Accept-Encoding: gzip`, ETag over the compressed representation), supports conditional requests (`ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since` → `304`, `Cache-Control: no-cache`), and sends subscription headers (`profile-update-interval`, base64 `profile-title`, `Content-Disposition` with format and stable flag); `format=clash` doubles as a Clash/Mihomo proxy-provider payload.
+- **Fast publication tier floor.** `publish_proxies.py` now defaults `PUBLISH_FAST_MIN_OK=1` and `PUBLISH_FAST_MAX_LATENCY_MS=3000` (both env-overridable) so `fast.txt` does not collapse to zero while free proxies churn between revalidation passes; the generated README text uses the configured values.
 - **PAC host trust on protected listeners.** When `export.token` is set and `server.listen` binds a wildcard address, `GET /proxy.pac` no longer embeds the client-supplied `Host` header; set `export.pac_proxy` explicitly for remote PAC consumers.
 - **Export CORS allowlist.** Opt-in `export.cors_origins` (explicit origins only; empty = no CORS headers, `*` never matches) adds `Access-Control-Allow-Origin`/`Vary: Origin`, preflight `OPTIONS` 204 for allowed origins, and keeps preflights out of the token gate.
 

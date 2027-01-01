@@ -40,8 +40,8 @@ MAX_HOLD_SECONDS = 6 * 3600
 MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "10000"))
 MIN_OK_TOTAL = int(os.environ.get("PUBLISH_MIN_OK", "1"))
 MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "500"))
-FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "2"))
-FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "2000"))
+FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "1"))
+FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "3000"))
 LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
 LIST_BRANCH = os.environ.get("LIST_BRANCH", "proxies")
 REPO_FOLDER = os.environ.get("LIST_FOLDER", "").strip("/")
@@ -292,7 +292,8 @@ def render_readme(
     ]
     lines.append(f"- [all.txt]({raw}all.txt)")
     lines.append(
-        f"- [fast.txt]({raw}fast.txt) — {fast_total} proxies (2+ successful checks, latency ≤ 2s)"
+        f"- [fast.txt]({raw}fast.txt) — {fast_total} proxies "
+        f"({FAST_MIN_OK}+ successful checks, latency ≤ {FAST_MAX_LATENCY_MS} ms)"
     )
     lines.append(
         f"- [proxies.json]({raw}proxies.json) — schema/host/port/country/latency metadata"
