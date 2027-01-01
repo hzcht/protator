@@ -7,9 +7,12 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.5.0-rc.2] - 2027-01-01
+
 ### Added
 
 - **Standalone release binary and public Go API.** The default `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded (`github.com/hzcht/protator/config`), and `LoadConfig`/`LoadSites`/`LoadRegexLines`/`LoadTests` fall back to them when the shipped default files are absent, so a downloaded release binary runs in an empty directory; `writeFileAtomicTo` creates missing parent data directories. Added `proxy.DefaultConfig`, `proxy.Validate`, `proxy.DialThrough`, `CheckResult`, and the runnable example `examples/validate/main.go`.
+- **Admin dashboard preview.** Added `docs/assets/dashboard.gif` to README.md and README.ru.md; `.gitattributes` marks image assets binary.
 
 ## [0.5.0-rc.1] - 2027-01-01
 

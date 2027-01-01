@@ -14,6 +14,8 @@
 
 Protator keeps a **stable rotating proxy channel** end to end: it collects public proxy lists and subscriptions, validates every candidate, continuously controls the live pool, and serves it to clients as HTTP, HTTPS/CONNECT and SOCKS5 forward proxies. Each client connection stays pinned to one upstream until it goes idle; `X-Sticky-Session` pins across connections, failed dials retry through another proxy, and dead entries are evicted.
 
+![Protator admin dashboard](docs/assets/dashboard.gif)
+
 ```mermaid
 flowchart LR
     subgraph CHANNEL["Stable proxy channel"]

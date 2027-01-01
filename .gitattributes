@@ -7,3 +7,5 @@
 # run while build and vet — both CRLF-tolerant — passed. Pinning the checkout
 # EOL here fixes the cause instead of loosening the gate.
 * text=auto eol=lf
+*.gif binary
+*.png binary
