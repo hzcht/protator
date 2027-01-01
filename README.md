@@ -231,6 +231,8 @@ gofumpt -l cmd internal proxy
 - [Extractor and regexes](docs/REGEX.md) — input formats and pattern contract
 - [Operator manual](docs/OPS.md) — Russian runbook: startup, ports, config, troubleshooting
 - [Changelog](CHANGELOG.md) — releases and changes
+- [Roadmap](ROADMAP.md) — current focus, v0.6 direction and non-goals
+- [Docs site](https://hzcht.github.io/protator/) — static landing page
 - [Russian README](README.ru.md) — полное руководство на русском
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 

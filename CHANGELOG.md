@@ -7,6 +7,10 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Docs landing, roadmap and installer.** Added the static GitHub Pages landing (`docs/index.html`), `ROADMAP.md`, a checksum-verifying `scripts/install.sh`, dynamic live-proxy count badges in both READMEs, and roadmap/docs-site links.
+
 ## [0.5.0-rc.2] - 2027-01-01
 
 ### Added
