@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Protator — self-hosted rotating proxy collector &amp; forward proxy</title>
+  <meta name="description" content="Self-hosted rotating HTTP/HTTPS/SOCKS5 forward proxy with proxy collection, validation, sticky sessions, failover, exports and a web dashboard.">
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --green:#3fb950; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--bg); color:var(--fg); }
+    a { color:var(--accent); text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    .wrap { max-width:1040px; margin:0 auto; padding:32px 20px 64px; }
+    header h1 { font-size:2.2rem; margin:0 0 8px; letter-spacing:-0.02em; }
+    header p.lead { font-size:1.15rem; color:var(--muted); max-width:760px; }
+    .badges { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 24px; }
+    .badges img { display:block; }
+    .cta { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0 28px; }
+    .btn { display:inline-block; padding:10px 18px; border:1px solid var(--border); border-radius:8px; background:var(--panel); color:var(--fg); font-weight:600; }
+    .btn.primary { background:#238636; border-color:#2ea043; color:#fff; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:20px; margin:16px 0; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; margin:20px 0; }
+    .grid h3 { margin:0 0 6px; font-size:1rem; }
+    .grid p { margin:0; color:var(--muted); font-size:.95rem; }
+    pre { background:#010409; border:1px solid var(--border); border-radius:8px; padding:14px; overflow:auto; }
+    code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.92em; }
+    img.shot { width:100%; border:1px solid var(--border); border-radius:10px; margin:20px 0; }
+    h2 { margin-top:36px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    .muted { color:var(--muted); }
+    footer { margin-top:48px; padding-top:20px; border-top:1px solid var(--border); color:var(--muted); font-size:.9rem; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Protator</h1>
+    <p class="lead">Self-hosted rotating proxy server: collects public proxy lists and subscriptions, validates every candidate, keeps a live health-checked pool, and serves it as HTTP / HTTPS (CONNECT) / SOCKS5 with sticky sessions, failover and a web dashboard.</p>
+    <div class="badges">
+      <a href="https://github.com/hzcht/protator/releases"><img src="https://img.shields.io/github/v/release/hzcht/protator?label=release&color=blue" alt="release"></a>
+      <a href="https://github.com/hzcht/protator/tree/proxies"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fhzcht%2Fprotator%2Fproxies%2Fstats.json&query=%24.total&label=live%20proxies&color=brightgreen" alt="live proxies"></a>
+      <a href="https://github.com/hzcht/protator/blob/master/LICENSE"><img src="https://img.shields.io/github/license/hzcht/protator" alt="license"></a>
+      <a href="https://pkg.go.dev/github.com/hzcht/protator/proxy"><img src="https://pkg.go.dev/badge/github.com/hzcht/protator/proxy.svg" alt="Go Reference"></a>
+    </div>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/hzcht/protator/releases/latest">Download release</a>
+      <a class="btn" href="https://github.com/hzcht/protator#quickstart">Quickstart</a>
+      <a class="btn" href="https://github.com/hzcht/protator/tree/proxies">Live proxy lists</a>
+      <a class="btn" href="https://github.com/hzcht/protator">GitHub repository</a>
+    </div>
+  </header>
+
+  <img class="shot" src="assets/dashboard.gif" alt="Protator admin dashboard">
+
+  <h2>Features</h2>
+  <div class="grid">
+    <div><h3>Collect &amp; validate</h3><p><code>sites.txt</code> sources, subscriptions, share links (VLESS/REALITY, Trojan, VMess, Shadowsocks, Hysteria2, TUIC, HTTP/SOCKS); TCP pre-dial, anonymity, content and tunnel probes.</p></div>
+    <div><h3>Live pool &amp; failover</h3><p>Hot/proven tiers, adaptive hazard-weighted revalidation, weighted picker, sticky pins, retry with distinct upstream and health eviction.</p></div>
+    <div><h3>Private paid proxies</h3><p>Operator-owned <code>private://</code> source with priority/fallback hysteresis, independent monthly check/serve quotas and strict export/publish exclusion.</p></div>
+    <div><h3>Export channels</h3><p>Token-gated list service: txt/json, Clash, Xray, v2rayN, sing-box stable slice for a home gate, PAC and Prometheus metrics.</p></div>
+    <div><h3>Observability</h3><p>Admin UI, JSON API, WebSocket live deltas, 24h history, health/ready endpoints, webhook watchdogs and Grafana dashboard.</p></div>
+    <div><h3>Deploy anywhere</h3><p>Single self-contained binary (embedded defaults), Docker/Compose with env overrides, systemd units, automated encrypted backups.</p></div>
+  </div>
+
+  <h2>Quickstart</h2>
+<pre><code># Docker
+docker run -d -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
+  -e PROTATOR_PROXY_AUTH=user:pass -e PROTATOR_ADMIN_TOKEN=change-me \
+  -v protator-data:/app/data ghcr.io/hzcht/protator:latest
+
+# Or standalone release binary (no checkout needed)
+tar xzf protator-v0.5.0-linux-amd64.tar.gz && ./protator -check && ./protator</code></pre>
+  <p class="muted">Then open <code>http://127.0.0.1:9090/</code> and point clients at <code>127.0.0.1:8888</code> (HTTP) or <code>127.0.0.1:1080</code> (SOCKS5).</p>
+
+  <h2>Live proxy lists</h2>
+  <p>Public, anonymous and credential-free proxies from <code>sites.txt</code>, refreshed every 10 minutes on the orphan <code>proxies</code> branch: <a href="https://raw.githubusercontent.com/hzcht/protator/proxies/all.txt">all.txt</a>, <a href="https://raw.githubusercontent.com/hzcht/protator/proxies/fast.txt">fast.txt</a>, <a href="https://raw.githubusercontent.com/hzcht/protator/proxies/proxies.json">proxies.json</a>, per-protocol files and a shields badge.</p>
+
+  <h2>Documentation</h2>
+  <p>
+    <a href="https://github.com/hzcht/protator/blob/master/README.md">README</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/README.ru.md">README (RU)</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/docs/OPS.md">Operator manual</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/docs/DEVELOPER.md">Developer guide</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/docs/REGEX.md">Extractor &amp; regexes</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/CHANGELOG.md">Changelog</a> ·
+    <a href="https://pkg.go.dev/github.com/hzcht/protator/proxy">Go API reference</a> ·
+    <a href="https://github.com/hzcht/protator/blob/master/SECURITY.md">Security</a>
+  </p>
+
+  <footer>
+    MIT licensed · <a href="https://github.com/hzcht/protator">hzcht/protator</a> · Use only for testing, research and personal use; respect applicable laws and third-party terms.
+  </footer>
+</div>
+</body>
+</html>
