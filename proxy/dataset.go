@@ -148,6 +148,9 @@ func hostPrefix(host string) string {
 	return netip.PrefixFrom(addr, bits).Masked().String()
 }
 
+// sourceHash is a fixed-salt digest for joining a source across dataset rows.
+// The salt is public and source URLs are listed in public sites.txt, so this is
+// pseudonymization for grouping, not anonymization of the source identity.
 func sourceHash(source string) string {
 	if source == "" {
 		return ""

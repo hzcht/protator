@@ -130,7 +130,7 @@ func TestProxyHelpersCoverage(t *testing.T) {
 		t.Fatalf("CheckFails after MarkCheckOK = %d", p.CheckFails())
 	}
 	q7 := NewPrivateQuota("", 7, 9)
-	if got := q7.Limit(); got != 7 || q7.LimitCheck() != 9 {
+	if got := q7.LimitServe(); got != 7 || q7.LimitCheck() != 9 {
 		t.Fatalf("quota limits = %d/%d, want 7/9", got, q7.LimitCheck())
 	}
 	qNeg := NewPrivateQuota("", -3, -4)

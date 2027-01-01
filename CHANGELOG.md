@@ -7,8 +7,17 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Export caching and subscription UX.** The export list service now answers `HEAD`, compresses with gzip (`Accept-Encoding: gzip`, ETag over the compressed representation), supports conditional requests (`ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since` → `304`, `Cache-Control: no-cache`), and sends subscription headers (`profile-update-interval`, base64 `profile-title`, `Content-Disposition` with format and stable flag); `format=clash` doubles as a Clash/Mihomo proxy-provider payload.
+- **PAC host trust on protected listeners.** When `export.token` is set and `server.listen` binds a wildcard address, `GET /proxy.pac` no longer embeds the client-supplied `Host` header; set `export.pac_proxy` explicitly for remote PAC consumers.
+- **Export CORS allowlist.** Opt-in `export.cors_origins` (explicit origins only; empty = no CORS headers, `*` never matches) adds `Access-Control-Allow-Origin`/`Vary: Origin`, preflight `OPTIONS` 204 for allowed origins, and keeps preflights out of the token gate.
+
 ### Fixed
 
+- **Private revalidation budget when check quota is exhausted.** `revalidationSnapshot` now drops private entries before slicing the pass budget when `private.monthly_check_quota` is used up, so no-op private revalidations cannot displace cold public work or skew the measured pass rate; covered by `TestRevalidationSnapshotDropsPrivateWhenCheckQuotaExhausted`.
+- **Picker public-proven count.** `freshPool` now caches the number of non-private proven entries during its rebuild and returns it with the snapshot, replacing the per-pick scan of the proven slice in fallback private mode.
+- **Quota API cleanup.** Removed the duplicate `PrivateQuota.Limit()` accessor (`LimitServe()` is the single reader), and documented that the dataset `source_hash` is a fixed-salt join key, not anonymization.
 - **Gate-sync VMess/transport acceptance.** `deploy/gate/protator-gate-sync.py` now accepts `vmess` outbounds (with TLS, UUID, security/alter_id checks) and WebSocket `transport` objects (`type=ws`, path, Host header) that the export stable slice can emit, and allows `utls` on VMess; previously any VMess entry failed validation with `unsupported type`/`unsupported field` and put the gate in hold.
 
 ## [0.5.0-rc.3] - 2027-01-02

@@ -543,7 +543,8 @@ list_size = 1000
 stable_size = 12
 # Forward proxy host:port written into GET /proxy.pac (for example
 # "192.168.1.10:8888"). Empty derives it from server.listen, using the
-# request host name when server.listen binds a wildcard address.
+# request host name when server.listen binds a wildcard address (not when a
+# token is set: set pac_proxy explicitly for a protected wildcard listener).
 pac_proxy = ""
 # Optional bearer/query token ("?token=...") required on every export request
 # (list and /proxy.pac). Empty leaves the listener open; keep loopback unless
@@ -551,6 +552,9 @@ pac_proxy = ""
 token = ""
 # Per-client-IP request budget per fixed minute window (0 = unlimited).
 rate_limit_per_min = 0
+# Explicit CORS origin allowlist for browser consumers (for example
+# "http://localhost:3000"). Empty = no CORS headers; "*" is not a wildcard.
+# cors_origins = []
 # Optional TLS pair for a remote gate-sync/consumer (both together; one alone
 # is a startup error). Leave empty for plain HTTP on loopback.
 tls_cert_file = ""

@@ -42,4 +42,23 @@ func TestExportPAC(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405", rec.Code)
 	}
+
+	// With a token protected wildcard listener, the request Host header is not
+	// trusted for the PAC address; an explicit pac_proxy must be configured.
+	svc.token = "secret"
+	req = httptest.NewRequest(http.MethodGet, "http://attacker.example:8899/proxy.pac", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	svc.ServeHTTP(rec, req)
+	if strings.Contains(rec.Body.String(), "attacker.example") {
+		t.Fatalf("PAC trusted Host with token set: %q", rec.Body.String())
+	}
+	svc.pacProxy = "10.0.0.2:3128"
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "http://attacker.example:8899/proxy.pac", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	svc.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "PROXY 10.0.0.2:3128; DIRECT") {
+		t.Fatalf("explicit PAC with token = %q", rec.Body.String())
+	}
 }

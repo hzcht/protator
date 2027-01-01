@@ -122,6 +122,35 @@ func TestBucketPrivateQuotaExcludesAndFallsBack(t *testing.T) {
 	}
 }
 
+func TestRevalidationSnapshotDropsPrivateWhenCheckQuotaExhausted(t *testing.T) {
+	b := NewBucket(10)
+	b.SetFreshnessWindows(time.Hour, time.Hour)
+	priv := &Proxy{Schema: "http", Host: "2.2.2.2", Port: 80}
+	priv.SetPrivate(true)
+	priv.MarkAlive(10 * time.Millisecond)
+	pub := &Proxy{Schema: "http", Host: "1.1.1.1", Port: 80}
+	pub.MarkAlive(10 * time.Millisecond)
+	b.Add(priv)
+	b.Add(pub)
+
+	q := NewPrivateQuota("", 100, 1)
+	if !q.ChargeCheck() {
+		t.Fatal("first check charge refused")
+	}
+	b.SetPrivateQuota(q)
+	cfg := &Config{}
+	snap := revalidationSnapshot(cfg, b, 10)
+	if len(snap) != 1 || snap[0] != pub {
+		t.Fatalf("snapshot = %v, want only the public proxy", snap)
+	}
+	// With check quota available, both entries stay in the snapshot.
+	q2 := NewPrivateQuota("", 100, 10)
+	b.SetPrivateQuota(q2)
+	if snap := revalidationSnapshot(cfg, b, 10); len(snap) != 2 {
+		t.Fatalf("snapshot with quota = %d entries, want 2", len(snap))
+	}
+}
+
 func TestCheckerPrivateQuotaBlocksChecksAndRevalidation(t *testing.T) {
 	q := NewPrivateQuota("", 100, 1)
 	if !q.ChargeCheck() {

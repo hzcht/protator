@@ -59,6 +59,10 @@ type Bucket struct {
 	// *result* stays a fresh allocation, exactly because of the recycled
 	// storage bug this replaced.
 	freshScratch []*Proxy
+	// freshPublic counts non-private entries in b.fresh, computed in the same
+	// rebuild pass and returned with the snapshot so the picker does not rescan
+	// the proven slice on every serving request. Guarded by freshMu.
+	freshPublic int
 
 	// Proof-of-life windows used by freshnessRank. Set once at startup from
 	// the config; see SetFreshnessWindows.
@@ -156,10 +160,15 @@ func (b *Bucket) Subscribe(fn func(p *Proxy, added bool)) func() {
 // every rebuild allocates a NEW slice: previously it recycled the storage
 // under a read lock, writing into a slice that pickers were iterating.
 func (b *Bucket) freshPool(now time.Time) []*Proxy {
+	pool, _ := b.freshPoolWithPublic(now)
+	return pool
+}
+
+func (b *Bucket) freshPoolWithPublic(now time.Time) ([]*Proxy, int) {
 	b.freshMu.Lock()
 	defer b.freshMu.Unlock()
 	if !b.freshAt.IsZero() && now.Sub(b.freshAt) < freshRebuildInterval {
-		return b.fresh
+		return b.fresh, b.freshPublic
 	}
 	nowNanos := now.UnixNano()
 	// Pointer copy under the read lock; the rank filter runs outside it.
@@ -176,13 +185,17 @@ func (b *Bucket) freshPool(now time.Time) []*Proxy {
 	copy(cp, b.proxies)
 	b.mu.RUnlock()
 	out := make([]*Proxy, 0, 256)
+	public := 0
 	for _, p := range cp {
 		if b.freshnessRank(nowNanos, p) != freshStale {
 			out = append(out, p)
+			if !p.IsPrivate() {
+				public++
+			}
 		}
 	}
-	b.fresh, b.freshAt = out, now
-	return out
+	b.fresh, b.freshAt, b.freshPublic = out, now, public
+	return out, public
 }
 
 // hotMax caps the curated proving tail. A few hundred recently-proven proxies
@@ -715,7 +728,7 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 		// could wedge against a concurrent Add/Remove. The snapshot is a
 		// pointer, and reheating it is a freshMu fast path, so this is cheap;
 		// the caller below only pays for the scan once per rebuild interval.
-		proven := b.freshPool(time.Now())
+		proven, publicProven := b.freshPoolWithPublic(time.Now())
 		b.mu.RLock()
 		// The real queue decides whether there is anything to serve: a stale
 		// proven/hot snapshot must not keep serving entries that are already
@@ -766,12 +779,7 @@ func (b *Bucket) PickHealthy(ctx context.Context, probes int, skip map[string]st
 			if b.privateMode == "priority" {
 				wantPrivate = quotaOK && len(b.private) > 0
 			} else {
-				pubProv := 0
-				for _, p := range proven {
-					if !p.IsPrivate() {
-						pubProv++
-					}
-				}
+				pubProv := publicProven
 				if b.privateActive.Load() {
 					if pubProv >= b.privateResume {
 						b.privateActive.Store(false)
