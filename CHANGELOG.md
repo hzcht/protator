@@ -7,6 +7,15 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.5.0-rc.1] - 2027-01-01
+
+### Highlights
+
+- Private/paid proxy pool (`[private]`) with independent monthly serve/check quotas, per-class metrics and public fallback.
+- Remote gate TLS with export certificate watchdog and distinct `gate_tls` alerts; public list on the orphan `proxies` branch.
+- Checker outcome dataset plus online hashed logistic-regression shadow scorer (measurement-only), adaptive revalidation, ASN allowlist and container onboarding.
+- Nested-module packaging makes `go install` and pkg.go.dev work; release pipeline validates a clean `go install @tag`.
+
 ### Added
 
 - **Release and trust hardening.** Export TLS certificate is covered by the cert watchdog (`export_cert_expiry`); gate-sync reports TLS verification failures as a distinct `gate_tls` webhook kind; CI checks nested module tags against `go.mod` and a release job runs a clean `go install @tag`; shadow scorer has an invariant test against wiring into the picker/dial path; Grafana dashboard has a private-class traffic/quota panel.
