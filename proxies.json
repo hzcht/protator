@@ -4,128 +4,120 @@
     "host": "16.146.109.84",
     "port": 6743,
     "country": "",
-    "latency_ms": 6200,
-    "proof_age_s": 516
+    "latency_ms": 5720,
+    "proof_age_s": 222
   },
   {
     "schema": "http",
     "host": "54.253.183.151",
     "port": 22213,
     "country": "",
-    "latency_ms": 6594,
-    "proof_age_s": 518
-  },
-  {
-    "schema": "http",
-    "host": "34.156.237.86",
-    "port": 8888,
-    "country": "",
-    "latency_ms": 7261,
-    "proof_age_s": 494
+    "latency_ms": 6275,
+    "proof_age_s": 221
   },
   {
     "schema": "http",
     "host": "35.43.85.195",
     "port": 35917,
     "country": "",
-    "latency_ms": 5729,
-    "proof_age_s": 537
+    "latency_ms": 5135,
+    "proof_age_s": 229
   },
   {
     "schema": "http",
     "host": "114.79.168.18",
     "port": 8080,
     "country": "",
-    "latency_ms": 7489,
-    "proof_age_s": 532
+    "latency_ms": 8107,
+    "proof_age_s": 216
   },
   {
     "schema": "http",
     "host": "35.43.85.195",
     "port": 54051,
     "country": "",
-    "latency_ms": 1196,
-    "proof_age_s": 508
+    "latency_ms": 1316,
+    "proof_age_s": 229
   },
   {
     "schema": "http",
-    "host": "18.217.248.118",
-    "port": 18422,
+    "host": "43.213.79.120",
+    "port": 54497,
     "country": "",
-    "latency_ms": 2632,
-    "proof_age_s": 544
-  },
-  {
-    "schema": "http",
-    "host": "13.203.226.116",
-    "port": 5520,
-    "country": "",
-    "latency_ms": 3578,
-    "proof_age_s": 503
+    "latency_ms": 6426,
+    "proof_age_s": 237
   },
   {
     "schema": "http",
     "host": "43.213.72.152",
-    "port": 58236,
+    "port": 9560,
     "country": "",
-    "latency_ms": 5673,
-    "proof_age_s": 533
-  },
-  {
-    "schema": "http",
-    "host": "13.203.226.116",
-    "port": 56510,
-    "country": "",
-    "latency_ms": 6892,
-    "proof_age_s": 533
-  },
-  {
-    "schema": "http",
-    "host": "35.43.246.3",
-    "port": 37223,
-    "country": "",
-    "latency_ms": 1236,
-    "proof_age_s": 874
-  },
-  {
-    "schema": "http",
-    "host": "35.43.246.3",
-    "port": 46916,
-    "country": "",
-    "latency_ms": 1400,
-    "proof_age_s": 874
-  },
-  {
-    "schema": "http",
-    "host": "13.203.208.22",
-    "port": 52599,
-    "country": "",
-    "latency_ms": 2674,
-    "proof_age_s": 874
+    "latency_ms": 9887,
+    "proof_age_s": 235
   },
   {
     "schema": "http",
     "host": "18.246.73.120",
     "port": 3128,
     "country": "",
-    "latency_ms": 2748,
-    "proof_age_s": 140
+    "latency_ms": 2745,
+    "proof_age_s": 217
   },
   {
     "schema": "http",
     "host": "181.209.194.254",
     "port": 8080,
     "country": "",
-    "latency_ms": 3424,
-    "proof_age_s": 140
+    "latency_ms": 3505,
+    "proof_age_s": 215
   },
   {
     "schema": "http",
-    "host": "13.203.208.22",
-    "port": 8087,
+    "host": "43.213.46.8",
+    "port": 1768,
     "country": "",
-    "latency_ms": 3574,
-    "proof_age_s": 873
+    "latency_ms": 4248,
+    "proof_age_s": 251
+  },
+  {
+    "schema": "http",
+    "host": "43.213.79.120",
+    "port": 18439,
+    "country": "",
+    "latency_ms": 4708,
+    "proof_age_s": 232
+  },
+  {
+    "schema": "http",
+    "host": "113.193.6.122",
+    "port": 8080,
+    "country": "",
+    "latency_ms": 5246,
+    "proof_age_s": 214
+  },
+  {
+    "schema": "http",
+    "host": "43.213.46.8",
+    "port": 24632,
+    "country": "",
+    "latency_ms": 6681,
+    "proof_age_s": 251
+  },
+  {
+    "schema": "http",
+    "host": "3.106.248.225",
+    "port": 18762,
+    "country": "",
+    "latency_ms": 7699,
+    "proof_age_s": 249
+  },
+  {
+    "schema": "http",
+    "host": "35.43.85.195",
+    "port": 53088,
+    "country": "",
+    "latency_ms": 2264,
+    "proof_age_s": 441
   },
   {
     "schema": "http",
@@ -133,167 +125,95 @@
     "port": 28088,
     "country": "",
     "latency_ms": 3902,
-    "proof_age_s": 139
+    "proof_age_s": 739
   },
   {
     "schema": "http",
-    "host": "78.12.246.254",
-    "port": 37422,
+    "host": "13.203.226.116",
+    "port": 28765,
     "country": "",
-    "latency_ms": 4026,
-    "proof_age_s": 871
+    "latency_ms": 4085,
+    "proof_age_s": 439
   },
   {
     "schema": "http",
-    "host": "54.253.183.151",
-    "port": 443,
+    "host": "18.217.248.118",
+    "port": 9351,
     "country": "",
-    "latency_ms": 4161,
-    "proof_age_s": 872
-  },
-  {
-    "schema": "http",
-    "host": "43.213.79.120",
-    "port": 18439,
-    "country": "",
-    "latency_ms": 4672,
-    "proof_age_s": 870
-  },
-  {
-    "schema": "http",
-    "host": "113.193.6.122",
-    "port": 8080,
-    "country": "",
-    "latency_ms": 5372,
-    "proof_age_s": 121
-  },
-  {
-    "schema": "http",
-    "host": "43.213.46.8",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 7819,
-    "proof_age_s": 856
+    "latency_ms": 5492,
+    "proof_age_s": 568
   },
   {
     "schema": "https",
     "host": "63.181.33.254",
     "port": 443,
     "country": "",
-    "latency_ms": 3864,
-    "proof_age_s": 523
+    "latency_ms": 3518,
+    "proof_age_s": 225
   },
   {
     "schema": "https",
     "host": "212.83.153.26",
     "port": 443,
     "country": "",
-    "latency_ms": 4831,
-    "proof_age_s": 520
+    "latency_ms": 4467,
+    "proof_age_s": 223
   },
   {
     "schema": "https",
     "host": "212.86.126.192",
     "port": 443,
     "country": "",
-    "latency_ms": 5896,
-    "proof_age_s": 509
-  },
-  {
-    "schema": "https",
-    "host": "51.15.185.53",
-    "port": 443,
-    "country": "",
-    "latency_ms": 6709,
-    "proof_age_s": 520
-  },
-  {
-    "schema": "https",
-    "host": "195.154.29.175",
-    "port": 443,
-    "country": "",
-    "latency_ms": 9409,
-    "proof_age_s": 798
+    "latency_ms": 5322,
+    "proof_age_s": 221
   },
   {
     "schema": "https",
     "host": "185.254.199.61",
     "port": 443,
     "country": "",
-    "latency_ms": 5715,
-    "proof_age_s": 529
-  },
-  {
-    "schema": "https",
-    "host": "91.107.179.13",
-    "port": 2053,
-    "country": "",
-    "latency_ms": 7963,
-    "proof_age_s": 538
+    "latency_ms": 5195,
+    "proof_age_s": 227
   },
   {
     "schema": "https",
     "host": "45.11.56.133",
     "port": 443,
     "country": "",
-    "latency_ms": 9701,
-    "proof_age_s": 495
+    "latency_ms": 8669,
+    "proof_age_s": 225
   },
   {
     "schema": "socks4",
-    "host": "82.132.19.108",
-    "port": 4153,
-    "country": "",
-    "latency_ms": 2703,
-    "proof_age_s": 530
-  },
-  {
-    "schema": "socks4",
-    "host": "217.14.192.183",
+    "host": "194.158.213.84",
     "port": 1080,
     "country": "",
-    "latency_ms": 6387,
-    "proof_age_s": 879
-  },
-  {
-    "schema": "socks4",
-    "host": "201.165.187.252",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 6910,
-    "proof_age_s": 550
-  },
-  {
-    "schema": "socks4",
-    "host": "103.136.0.76",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 8432,
-    "proof_age_s": 538
+    "latency_ms": 5800,
+    "proof_age_s": 236
   },
   {
     "schema": "socks4",
     "host": "89.250.148.154",
     "port": 4145,
     "country": "",
-    "latency_ms": 1540,
-    "proof_age_s": 876
+    "latency_ms": 2096,
+    "proof_age_s": 231
   },
   {
     "schema": "socks4",
     "host": "182.160.101.193",
     "port": 9090,
     "country": "",
-    "latency_ms": 6321,
-    "proof_age_s": 120
+    "latency_ms": 6505,
+    "proof_age_s": 211
   },
   {
     "schema": "socks4",
-    "host": "43.134.48.140",
-    "port": 443,
+    "host": "91.211.100.35",
+    "port": 44744,
     "country": "",
-    "latency_ms": 7496,
-    "proof_age_s": 881
+    "latency_ms": 7606,
+    "proof_age_s": 242
   },
   {
     "schema": "socks4",
@@ -301,15 +221,7 @@
     "port": 51459,
     "country": "",
     "latency_ms": 8568,
-    "proof_age_s": 127
-  },
-  {
-    "schema": "socks4",
-    "host": "103.180.241.252",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 8760,
-    "proof_age_s": 867
+    "proof_age_s": 727
   },
   {
     "schema": "socks4",
@@ -317,54 +229,46 @@
     "port": 1080,
     "country": "",
     "latency_ms": 9100,
-    "proof_age_s": 134
+    "proof_age_s": 734
   },
   {
     "schema": "socks5",
     "host": "145.220.227.13",
     "port": 1081,
     "country": "",
-    "latency_ms": 2339,
-    "proof_age_s": 521
+    "latency_ms": 2229,
+    "proof_age_s": 224
   },
   {
     "schema": "socks5",
     "host": "145.220.227.38",
     "port": 1080,
     "country": "",
-    "latency_ms": 3082,
-    "proof_age_s": 523
-  },
-  {
-    "schema": "socks5",
-    "host": "49.207.7.77",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 9294,
-    "proof_age_s": 499
-  },
-  {
-    "schema": "socks5",
-    "host": "145.220.227.23",
-    "port": 1080,
-    "country": "",
-    "latency_ms": 1961,
-    "proof_age_s": 531
+    "latency_ms": 2879,
+    "proof_age_s": 229
   },
   {
     "schema": "socks5",
     "host": "145.220.227.14",
     "port": 3128,
     "country": "",
-    "latency_ms": 2922,
-    "proof_age_s": 531
+    "latency_ms": 2743,
+    "proof_age_s": 228
   },
   {
     "schema": "socks5",
     "host": "54.253.183.151",
     "port": 58294,
     "country": "",
-    "latency_ms": 6184,
-    "proof_age_s": 525
+    "latency_ms": 6232,
+    "proof_age_s": 222
+  },
+  {
+    "schema": "socks5",
+    "host": "178.164.155.92",
+    "port": 1080,
+    "country": "",
+    "latency_ms": 4222,
+    "proof_age_s": 250
   }
 ]

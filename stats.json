@@ -1,12 +1,12 @@
 {
-  "updated_at": "2027-01-01T22:00:01Z",
+  "updated_at": "2027-01-01T22:10:01Z",
   "stale": false,
-  "total": 46,
-  "fast_total": 2,
+  "total": 34,
+  "fast_total": 1,
   "protocols": {
-    "http": 22,
-    "https": 8,
-    "socks4": 10,
-    "socks5": 6
+    "http": 18,
+    "https": 5,
+    "socks4": 6,
+    "socks5": 5
   }
 }
