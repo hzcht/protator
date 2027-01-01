@@ -7,6 +7,10 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gate-sync VMess/transport acceptance.** `deploy/gate/protator-gate-sync.py` now accepts `vmess` outbounds (with TLS, UUID, security/alter_id checks) and WebSocket `transport` objects (`type=ws`, path, Host header) that the export stable slice can emit, and allows `utls` on VMess; previously any VMess entry failed validation with `unsupported type`/`unsupported field` and put the gate in hold.
+
 ## [0.5.0-rc.3] - 2027-01-02
 
 ### Added

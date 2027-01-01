@@ -58,10 +58,21 @@ DIRECT_TAG = "direct"
 BLOCK_TAG = "block"
 URLTEST_URL = "http://connectivitycheck.gstatic.com/generate_204"
 
-ALLOWED_TYPES = {"vless", "trojan", "shadowsocks", "hysteria2", "tuic"}
+ALLOWED_TYPES = {"vless", "trojan", "vmess", "shadowsocks", "hysteria2", "tuic"}
 TYPE_KEYS = {
-    "vless": {"type", "tag", "server", "server_port", "uuid", "flow", "tls"},
-    "trojan": {"type", "tag", "server", "server_port", "password", "tls"},
+    "vless": {"type", "tag", "server", "server_port", "uuid", "flow", "tls", "transport"},
+    "trojan": {"type", "tag", "server", "server_port", "password", "tls", "transport"},
+    "vmess": {
+        "type",
+        "tag",
+        "server",
+        "server_port",
+        "uuid",
+        "security",
+        "alter_id",
+        "tls",
+        "transport",
+    },
     "shadowsocks": {"type", "tag", "server", "server_port", "method", "password"},
     "hysteria2": {"type", "tag", "server", "server_port", "password", "tls"},
     "tuic": {
@@ -81,6 +92,8 @@ TYPE_KEYS = {
 TLS_KEYS = {"enabled", "server_name", "insecure", "utls", "reality", "alpn"}
 UTLS_KEYS = {"enabled", "fingerprint"}
 REALITY_KEYS = {"enabled", "public_key", "short_id"}
+TRANSPORT_KEYS = {"type", "path", "headers"}
+TRANSPORT_HEADER_KEYS = {"Host"}
 RESERVED_TAGS = {AUTO_TAG, DIRECT_TAG, BLOCK_TAG}
 TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 USER_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -182,7 +195,7 @@ def _check_tls(ob_type: str, tls: object, where: str) -> None:
         if tls["insecure"] and ob_type in {"hysteria2", "tuic"}:
             raise SyncError(f"{where}: insecure TLS is not allowed for {ob_type}")
     if "utls" in tls:
-        if ob_type not in {"vless", "trojan"}:
+        if ob_type not in {"vless", "trojan", "vmess"}:
             raise SyncError(f"{where}: unsupported utls")
         utls = tls["utls"]
         if not isinstance(utls, dict) or set(utls) - UTLS_KEYS:
@@ -217,6 +230,23 @@ def _check_tls(ob_type: str, tls: object, where: str) -> None:
             or not all(_is_safe_text(item, 64) for item in alpn)
         ):
             raise SyncError(f"{where}: bad tls.alpn")
+
+
+def _check_transport(transport: object, where: str) -> None:
+    if not isinstance(transport, dict):
+        raise SyncError(f"{where}: transport must be an object")
+    if set(transport) - TRANSPORT_KEYS:
+        raise SyncError(f"{where}: unsupported transport field")
+    if transport.get("type") != "ws":
+        raise SyncError(f"{where}: unsupported transport type")
+    if "path" in transport and not _is_safe_text(transport["path"], 512):
+        raise SyncError(f"{where}: bad transport path")
+    if "headers" in transport:
+        headers = transport["headers"]
+        if not isinstance(headers, dict) or set(headers) - TRANSPORT_HEADER_KEYS:
+            raise SyncError(f"{where}: bad transport headers")
+        if not _is_safe_text(headers.get("Host"), 253):
+            raise SyncError(f"{where}: bad transport host header")
 
 
 def validate_outbounds(doc: list) -> list[dict]:
@@ -270,6 +300,22 @@ def validate_outbounds(doc: list) -> list[dict]:
             if "tls" not in raw:
                 raise SyncError(f"{where}: trojan requires tls")
             _check_tls(ob_type, raw["tls"], where)
+        elif ob_type == "vmess":
+            if not isinstance(raw.get("uuid"), str) or not UUID_RE.fullmatch(
+                raw["uuid"]
+            ):
+                raise SyncError(f"{where}: invalid vmess uuid")
+            if "security" in raw and not _is_safe_text(raw["security"], 64):
+                raise SyncError(f"{where}: invalid vmess security")
+            if "alter_id" in raw and (
+                not isinstance(raw["alter_id"], int)
+                or isinstance(raw["alter_id"], bool)
+                or not 0 <= raw["alter_id"] <= 65535
+            ):
+                raise SyncError(f"{where}: invalid vmess alter_id")
+            if "tls" not in raw:
+                raise SyncError(f"{where}: vmess requires tls")
+            _check_tls(ob_type, raw["tls"], where)
         elif ob_type == "shadowsocks":
             if not _is_safe_text(raw.get("method"), 64) or not _is_safe_text(
                 raw.get("password"), 512
@@ -301,6 +347,8 @@ def validate_outbounds(doc: list) -> list[dict]:
             if "tls" not in raw:
                 raise SyncError(f"{where}: tuic requires tls")
             _check_tls(ob_type, raw["tls"], where)
+        if "transport" in raw:
+            _check_transport(raw["transport"], where)
         out.append(raw)
     # Sort so ordering-only export changes do not churn the gate config.
     return sorted(out, key=lambda item: item["tag"])

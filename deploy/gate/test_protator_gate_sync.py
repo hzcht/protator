@@ -168,5 +168,65 @@ class GateHoldAlertTest(unittest.TestCase):
         self.mod.HOLD_STATE_PATH.unlink()
 
 
+class GateOutboundValidationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_module()
+
+    def test_vmess_with_ws_transport_is_accepted(self):
+        doc = [
+            {
+                "type": "vmess",
+                "tag": "pt-abc1234567",
+                "server": "198.51.100.10",
+                "server_port": 443,
+                "uuid": "11111111-2222-3333-4444-555555555555",
+                "security": "auto",
+                "alter_id": 0,
+                "tls": {
+                    "enabled": True,
+                    "server_name": "example.test",
+                    "insecure": True,
+                    "utls": {"enabled": True, "fingerprint": "chrome"},
+                },
+                "transport": {
+                    "type": "ws",
+                    "path": "/ws",
+                    "headers": {"Host": "example.test"},
+                },
+            }
+        ]
+        out = self.mod.validate_outbounds(doc)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["type"], "vmess")
+
+    def test_vmess_requires_tls_and_uuid(self):
+        base = {
+            "type": "vmess",
+            "tag": "pt-abc1234567",
+            "server": "198.51.100.10",
+            "server_port": 443,
+            "uuid": "11111111-2222-3333-4444-555555555555",
+        }
+        with self.assertRaises(self.mod.SyncError):
+            self.mod.validate_outbounds([base])
+        bad_uuid = dict(base, uuid="not-a-uuid", tls={"enabled": True})
+        with self.assertRaises(self.mod.SyncError):
+            self.mod.validate_outbounds([bad_uuid])
+
+    def test_transport_rejects_unknown_fields(self):
+        base = {
+            "type": "vless",
+            "tag": "pt-abc1234567",
+            "server": "198.51.100.10",
+            "server_port": 443,
+            "uuid": "11111111-2222-3333-4444-555555555555",
+            "tls": {"enabled": True, "insecure": True},
+            "transport": {"type": "ws", "path": "/ws", "headers": {"X": "bad"}},
+        }
+        with self.assertRaises(self.mod.SyncError):
+            self.mod.validate_outbounds([base])
+
+
 if __name__ == "__main__":
     unittest.main()
