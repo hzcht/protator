@@ -3,9 +3,8 @@
 FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-# go.mod replaces hysteria and goproxy with local third_party modules, so they
-# must be present before go mod download resolves the module graph.
-COPY third_party ./third_party
+# Vendored goproxy/hysteria forks are nested Go modules fetched by module path
+# and tag from proxy.golang.org; no local replace or third_party copy is needed.
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -tags with_utls -trimpath -o /out/protator ./cmd/protator \
