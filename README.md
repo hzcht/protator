@@ -40,7 +40,7 @@ go run -tags with_utls ./cmd/protator -config config/config.toml
 go install github.com/hzcht/protator/cmd/protator@latest
 ```
 
-- Run from the repository root: `config/` and `data/` are relative paths.
+- The downloaded release binary is self-contained: `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded and used when the default `config/*` files are absent, so it runs from any empty directory (state is created under `./data`). Put custom files in `./config` or pass `-config path` to override the defaults.
 - `-tags with_utls` enables VLESS Vision (`xtls-rprx-vision`); without the tag, VLESS/REALITY is built without Vision.
 - `-debug` enables per-site, per-candidate and per-dial log lines (also `scripts\start.ps1 -Debug`).
 - `-check` validates the config and required files without starting listeners.
@@ -64,6 +64,22 @@ docker run --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:
 Or with the bundled compose file: copy `deploy/docker-compose.yml`, create `.env` with `PROTATOR_PROXY_AUTH=user:pass` and `PROTATOR_ADMIN_TOKEN=change-me`, and run `docker compose up -d`.
 
 Images are published to GHCR for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, without a browser/Playwright (`use_browser` stays off). The narrow env override set is `PROTATOR_HTTP_LISTEN`, `PROTATOR_HTTPS_LISTEN`, `PROTATOR_SOCKS5_LISTEN`, `PROTATOR_ADMIN_LISTEN`, `PROTATOR_EXPORT_LISTEN`, `PROTATOR_PROXY_AUTH` (comma-separated `user:pass`), `PROTATOR_ADMIN_TOKEN`, `PROTATOR_GEOIP_DB` and `PROTATOR_GEOIP_ASN_DB`; everything else stays in `config/config.toml`. Mount GeoIP databases at `/geoip` and point the two GeoIP env vars at them to enable country/ASN filters; state lives in `/app/data`.
+
+### Go API
+
+The `proxy` package is importable for single proxies and validation without running the daemon (also see [`examples/validate/main.go`](examples/validate/main.go)):
+
+```go
+ctx := context.Background()
+for _, res := range proxy.Validate(ctx, nil, []string{"http://user:pass@proxy.example:8080"}) {
+	if res.Err == nil {
+		fmt.Println("OK", res.Proxy.Schema, res.Proxy.Host, res.Proxy.Port)
+	}
+}
+conn, err := proxy.DialThrough(ctx, "socks5://203.0.113.10:1080", "tcp", "example.com:443")
+```
+
+`proxy.Validate` accepts URLs, `host:port` or supported share links (with `cfg == nil` using the embedded defaults); `proxy.DialThrough` opens a single tunnel through any supported upstream scheme. See [`pkg.go.dev/github.com/hzcht/protator/proxy`](https://pkg.go.dev/github.com/hzcht/protator/proxy) for the full reference.
 
 ## Listeners (defaults)
 

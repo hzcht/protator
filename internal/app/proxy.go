@@ -289,6 +289,9 @@ func checkConfig(cfg *proxy.Config) error {
 	}
 	for _, f := range required {
 		if _, err := os.Stat(f.path); err != nil {
+			if os.IsNotExist(err) && proxy.IsEmbeddedDefaultPath(f.path) {
+				continue
+			}
 			return fmt.Errorf("%s file %s: %w", f.name, f.path, err)
 		}
 	}

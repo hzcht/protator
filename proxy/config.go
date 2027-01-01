@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	configembed "github.com/hzcht/protator/config"
 )
 
 // Duration is a TOML-friendly duration ("10s", "2m30s").
@@ -558,10 +560,21 @@ func validSchema(s string) bool {
 	return false
 }
 
-// LoadConfig reads and validates a TOML config file.
+// LoadConfig reads and validates a TOML config file. When the default
+// config/config.toml is absent (a standalone release binary), the embedded
+// shipped defaults are used instead.
 func LoadConfig(path string) (*Config, error) {
 	cfg := &Config{path: path}
-	md, err := toml.DecodeFile(path, cfg)
+	var md toml.MetaData
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && normalizeDefaultPath(path) == embeddedConfigPath {
+		md, err = toml.Decode(string(configembed.DefaultTOML), cfg)
+		if err == nil {
+			log.Printf("config: %s not found; using built-in defaults", path)
+		}
+	} else {
+		md, err = toml.DecodeFile(path, cfg)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("decode config %s: %w", path, err)
 	}
@@ -623,10 +636,17 @@ type TestsConfig struct {
 	Tests []ContentTest `toml:"tests"`
 }
 
-// LoadTests reads the content-test config from disk.
+// LoadTests reads the content-test config from disk; the shipped
+// config/checkers.toml falls back to the embedded copy when the file is absent.
 func LoadTests(path string) ([]ContentTest, error) {
 	tc := &TestsConfig{}
-	if _, err := toml.DecodeFile(path, tc); err != nil {
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && normalizeDefaultPath(path) == embeddedCheckersPath {
+		_, err = toml.Decode(string(configembed.DefaultCheckers), tc)
+	} else {
+		_, err = toml.DecodeFile(path, tc)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("decode tests %s: %w", path, err)
 	}
 	if len(tc.Tests) == 0 {

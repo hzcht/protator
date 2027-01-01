@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	configembed "github.com/hzcht/protator/config"
 )
 
 // LoadSites reads a list file (one URL per line), skipping comments and blank
@@ -18,7 +20,13 @@ import (
 // normalized (missing scheme, github blob -> raw) before dedup so that
 // duplicates written in different forms collapse.
 func LoadSites(path string) ([]string, error) {
-	lines, err := readLines(path)
+	var lines []string
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && normalizeDefaultPath(path) == embeddedSitesPath {
+		lines = embeddedLines(configembed.DefaultSites)
+	} else {
+		lines, err = readLines(path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -151,12 +159,18 @@ func (l *SiteList) Render() []byte {
 // is not an error: it yields an empty list, so a first-run add works.
 func LoadSiteList(path string) (*SiteList, error) {
 	l := &SiteList{Path: path}
-	lines, err := readLines(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return l, nil
+	var lines []string
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && normalizeDefaultPath(path) == embeddedSitesPath {
+		lines = embeddedLines(configembed.DefaultSites)
+	} else {
+		lines, err = readLines(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return l, nil
+			}
+			return nil, err
 		}
-		return nil, err
 	}
 	for _, raw := range lines {
 		line := strings.TrimRight(raw, "\r")
@@ -267,7 +281,13 @@ func readQueueCapped(path string, maxLines int) []*Proxy {
 
 // LoadRegexLines reads regexp.txt. Lines starting with '#' are comments.
 func LoadRegexLines(path string) ([]string, error) {
-	lines, err := readLines(path)
+	var lines []string
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && normalizeDefaultPath(path) == embeddedRegexpPath {
+		lines = embeddedLines(configembed.DefaultRegexp)
+	} else {
+		lines, err = readLines(path)
+	}
 	if err != nil {
 		return nil, err
 	}

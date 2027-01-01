@@ -159,7 +159,7 @@ func NewChecker(cfg *Config) (*Checker, error) {
 		c.geoASN = db
 	}
 
-	if cfg.Checker.TestsFile != "" && fileExists(cfg.Checker.TestsFile) {
+	if cfg.Checker.TestsFile != "" {
 		tests, err := LoadTests(cfg.Checker.TestsFile)
 		if err != nil {
 			if c.geoDB != nil {
@@ -187,14 +187,6 @@ func NewChecker(cfg *Config) (*Checker, error) {
 			c.testsRe = append(c.testsRe, compiled)
 		}
 		c.tests = tests
-	} else if cfg.Checker.TestsFile != "" {
-		if c.geoDB != nil {
-			_ = c.geoDB.Close()
-		}
-		if c.geoASN != nil {
-			_ = c.geoASN.Close()
-		}
-		return nil, fmt.Errorf("tests file %s does not exist", cfg.Checker.TestsFile)
 	}
 	return c, nil
 }

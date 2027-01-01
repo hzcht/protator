@@ -70,6 +70,9 @@ func writeFileAtomic(path string, data []byte) error {
 // On any error the temp is removed and path keeps its previous contents.
 func writeFileAtomicTo(path, pattern string, render func(w io.Writer) error) error {
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err

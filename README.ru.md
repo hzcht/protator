@@ -35,7 +35,7 @@ flowchart LR
 
 ## Быстрый старт
 
-Запускать из корня репозитория: пути `config/` и `data/` считаются относительными.
+Скачанный релизный бинарник самодостаточен: `config.toml`, `sites.txt`, `regexp.txt` и `checkers.toml` встроены и используются, если файлов `config/*` нет рядом, поэтому он запускается из любого пустого каталога (данные создаются в `./data`). Свои файлы кладите в `./config` или передайте `-config path`.
 
 ```powershell
 go run -tags with_utls ./cmd/protator -config config/config.toml
@@ -57,6 +57,21 @@ go install github.com/hzcht/protator/cmd/protator@latest
 ```text
 all listeners ready: http=... https=... socks5=... (queue=N)
 ```
+
+### Go API
+
+Пакет `proxy` можно импортировать отдельно от демона (пример — [`examples/validate/main.go`](examples/validate/main.go)):
+
+```go
+for _, res := range proxy.Validate(ctx, nil, []string{"http://user:pass@proxy.example:8080"}) {
+	if res.Err == nil {
+		fmt.Println("OK", res.Proxy.Schema, res.Proxy.Host, res.Proxy.Port)
+	}
+}
+conn, err := proxy.DialThrough(ctx, "socks5://203.0.113.10:1080", "tcp", "example.com:443")
+```
+
+`proxy.Validate` принимает URL, `host:port` или поддерживаемые share-ссылки (`cfg == nil` — встроенные настройки по умолчанию); `proxy.DialThrough` открывает одно соединение через любой поддерживаемый тип upstream. Полный справочник — [`pkg.go.dev/github.com/hzcht/protator/proxy`](https://pkg.go.dev/github.com/hzcht/protator/proxy).
 
 ## Порты по умолчанию
 
