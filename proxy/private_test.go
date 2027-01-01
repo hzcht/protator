@@ -100,6 +100,35 @@ func TestBucketPrivateStickyProtectedAndPolicy(t *testing.T) {
 	}
 }
 
+func TestEvictionRefusesPublicOverPrivate(t *testing.T) {
+	b := NewBucket(2)
+	for i, host := range []string{"2.2.2.1", "2.2.2.2"} {
+		p := &Proxy{Schema: "http", Host: host, Port: 80}
+		p.SetPrivate(true)
+		if !b.Add(p) {
+			t.Fatalf("private add %d failed", i)
+		}
+	}
+	pub := &Proxy{Schema: "http", Host: "1.1.1.1", Port: 80}
+	if b.Add(pub) {
+		t.Fatal("public proxy evicted a protected private entry")
+	}
+	if n := b.Len(); n != 2 {
+		t.Fatalf("bucket len = %d, want 2", n)
+	}
+	for _, host := range []string{"2.2.2.1", "2.2.2.2"} {
+		if p := b.Get("http://" + host + ":80"); p == nil || !p.IsPrivate() {
+			t.Fatalf("private entry %s lost", host)
+		}
+	}
+	// Same refusal when a private newcomer cannot displace a private resident.
+	extra := &Proxy{Schema: "http", Host: "3.3.3.3", Port: 80}
+	extra.SetPrivate(true)
+	if b.Add(extra) {
+		t.Fatal("private newcomer evicted a protected private entry")
+	}
+}
+
 func TestPrivateClassCollisionAndPrivateListRestart(t *testing.T) {
 	// Public first, then the same key arrives as private: private wins.
 	b := NewBucket(10)

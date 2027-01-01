@@ -293,7 +293,51 @@ func proxyForCandidate(cand Candidate, schema string) *Proxy {
 // Check validates one candidate end to end (pre-dial, anonymity, leak,
 // content and tunnel probes, optionally trying each protocol) and returns the
 // validated proxy. A failed check is returned with an error carrying its stage.
-func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
+func (c *Checker) Check(cand Candidate) (*Proxy, error) {
+	return c.check(context.Background(), cand)
+}
+
+// Close releases the resources NewChecker opened: GeoIP mmap readers and the
+// optional dataset file. Daemon callers keep the checker for process lifetime,
+// but library callers (Validate) must close it or every call leaks descriptors.
+func (c *Checker) Close() {
+	if c == nil {
+		return
+	}
+	if c.geoDB != nil {
+		_ = c.geoDB.Close()
+		c.geoDB = nil
+	}
+	if c.geoASN != nil {
+		_ = c.geoASN.Close()
+		c.geoASN = nil
+	}
+	if c.dataset != nil {
+		c.dataset.Close()
+		c.dataset = nil
+	}
+}
+
+// entryGeo resolves GeoIP for the candidate's entry address (literal IP only;
+// hostnames are not resolved here so the dataset path never adds DNS work).
+// It runs regardless of the check outcome, so failed checks carry entry
+// network information for offline analysis.
+func (c *Checker) entryGeo(host string) (country, asn string) {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return "", ""
+	}
+	return c.lookupGeoIP(ip)
+}
+
+// check is Check with the caller's context: it clips the candidate budget to
+// the context deadline and stops between attempts when the context is cancelled.
+// The network stages themselves use their own timeouts clipped to that budget.
+func (c *Checker) check(ctx context.Context, cand Candidate) (found *Proxy, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	privateCand := cand.Private || strings.HasPrefix(cand.Source, "private://")
 	if privateCand {
 		if q := c.privateQuota; q != nil && !q.ChargeCheck() {
@@ -305,6 +349,10 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	shadowP := 0.0
 	if c.shadow != nil {
 		shadowP = c.shadow.Predict(cand)
+	}
+	entryCountry, entryASN := "", ""
+	if c.dataset != nil {
+		entryCountry, entryASN = c.entryGeo(cand.Host)
 	}
 	start := time.Now()
 	// Measurement only: the named results let one defer see every exit path,
@@ -344,7 +392,7 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 			}
 		}
 		if c.dataset != nil {
-			c.dataset.Log(cand, found, err, d, shadowP)
+			c.dataset.Log(cand, found, err, d, shadowP, entryCountry, entryASN)
 		}
 	}()
 	Stats.Checks.Add(1)
@@ -367,6 +415,13 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	// ~18 minutes. A candidate now costs at most check_budget end to end, which
 	// is also the only way a worker count means anything.
 	deadline := c.checkDeadline()
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	if err := ctx.Err(); err != nil {
+		Stats.ChecksFailed.Add(1)
+		return nil, err
+	}
 	// Hysteria2 is UDP/QUIC; a TCP pre-dial would reject every valid
 	// server. Its client performs UDP QUIC + authentication instead.
 	if !isHy2Schema(cand.Schema) && !isTUICSchema(cand.Schema) {
@@ -394,6 +449,10 @@ func (c *Checker) Check(cand Candidate) (found *Proxy, err error) {
 	}
 	var lastErr error
 	for _, s := range order {
+		if err := ctx.Err(); err != nil {
+			Stats.ChecksFailed.Add(1)
+			return nil, err
+		}
 		p, err := c.attempt(cand, s, deadline)
 		if err == nil {
 			Stats.ChecksPassed.Add(1)

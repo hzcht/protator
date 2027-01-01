@@ -14,23 +14,26 @@ import (
 )
 
 // datasetRecord is one opt-in checker outcome row for offline analysis and
-// statistical/ML scoring. It deliberately carries no credentials, URL, UUID
-// or raw source URL: the source is a salted hash and only a network prefix
-// (never the full host) is kept alongside the port.
+// statistical/ML scoring. It deliberately carries no credentials, URL, UUID,
+// full host or raw source URL: the source is a salted hash and only a network
+// prefix (/24 or /48) is kept alongside the port. Geo is split into the
+// candidate's entry network (present on failures too) and the exit network
+// (only known after a successful check).
 type datasetRecord struct {
-	TS        string  `json:"ts"`
-	Host      string  `json:"host"`
-	Port      int     `json:"port"`
-	Schema    string  `json:"schema"`
-	ASN       string  `json:"asn,omitempty"`
-	Country   string  `json:"country,omitempty"`
-	Prefix    string  `json:"prefix,omitempty"`
-	Source    string  `json:"source_hash,omitempty"`
-	OK        bool    `json:"ok"`
-	Stage     string  `json:"fail_stage,omitempty"`
-	LatencyMs int64   `json:"latency_ms"`
-	Reprobe   bool    `json:"reprobe,omitempty"`
-	ShadowP   float64 `json:"shadow_p,omitempty"`
+	TS           string  `json:"ts"`
+	Port         int     `json:"port"`
+	Schema       string  `json:"schema"`
+	EntryASN     string  `json:"entry_asn,omitempty"`
+	EntryCountry string  `json:"entry_country,omitempty"`
+	ExitASN      string  `json:"exit_asn,omitempty"`
+	ExitCountry  string  `json:"exit_country,omitempty"`
+	Prefix       string  `json:"prefix,omitempty"`
+	Source       string  `json:"source_hash,omitempty"`
+	OK           bool    `json:"ok"`
+	Stage        string  `json:"fail_stage,omitempty"`
+	LatencyMs    int64   `json:"latency_ms"`
+	Reprobe      bool    `json:"reprobe,omitempty"`
+	ShadowP      float64 `json:"shadow_p,omitempty"`
 }
 
 type datasetWriter struct {
@@ -61,23 +64,24 @@ func newDatasetWriter(path string, maxBytes int64) (*datasetWriter, error) {
 	return &datasetWriter{path: path, maxBytes: maxBytes, size: info.Size(), f: f}, nil
 }
 
-func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapsed time.Duration, shadowP float64) {
+func (w *datasetWriter) Log(cand Candidate, found *Proxy, checkErr error, elapsed time.Duration, shadowP float64, entryCountry, entryASN string) {
 	rec := datasetRecord{
-		TS:        time.Now().UTC().Format(time.RFC3339Nano),
-		Host:      cand.Host,
-		Port:      cand.Port,
-		Schema:    cand.Schema,
-		Prefix:    hostPrefix(cand.Host),
-		Source:    sourceHash(cand.Source),
-		OK:        checkErr == nil,
-		LatencyMs: elapsed.Milliseconds(),
-		Reprobe:   cand.reprobe,
-		ShadowP:   shadowP,
+		TS:           time.Now().UTC().Format(time.RFC3339Nano),
+		Port:         cand.Port,
+		Schema:       cand.Schema,
+		EntryASN:     entryASN,
+		EntryCountry: entryCountry,
+		Prefix:       hostPrefix(cand.Host),
+		Source:       sourceHash(cand.Source),
+		OK:           checkErr == nil,
+		LatencyMs:    elapsed.Milliseconds(),
+		Reprobe:      cand.reprobe,
+		ShadowP:      shadowP,
 	}
 	if found != nil {
 		rec.Schema = found.Schema
-		rec.ASN = found.GetASN()
-		rec.Country = found.GetCountry()
+		rec.ExitASN = found.GetASN()
+		rec.ExitCountry = found.GetCountry()
 	}
 	if checkErr != nil {
 		rec.Stage = stageOf(checkErr).String()

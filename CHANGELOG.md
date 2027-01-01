@@ -7,9 +7,19 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+## [0.5.0-rc.3] - 2027-01-02
+
 ### Added
 
 - **Docs landing, roadmap and installer.** Added the static GitHub Pages landing (`docs/index.html`), `ROADMAP.md`, a checksum-verifying `scripts/install.sh`, dynamic live-proxy count badges in both READMEs, and roadmap/docs-site links.
+
+### Fixed
+
+- **Dataset privacy and geo coverage.** Removed the full `host` field from checker dataset rows (only `/24`/`/48` prefix, port, schema and hashed source remain) and split geo into `entry_asn`/`entry_country` (recorded for failed checks too) and `exit_asn`/`exit_country` (successful checks only); updated the `config.toml` and architecture promises.
+- **Shadow scorer documentation.** Softened the offline Brier claim to note the host-memorization caveat, required separate promotion evaluation on first-seen candidates and reprobes, and documented that weights reset at restart.
+- **Private eviction protection.** `Bucket` now refuses a newcomer when every resident entry is private instead of evicting a protected private entry; covered by `TestEvictionRefusesPublicOverPrivate`.
+- **`proxy.Validate` resources and cancellation.** `Checker.Close` now releases GeoIP readers and the dataset writer, `Validate` closes it on return, clips each check budget to the context deadline and stops between protocol attempts on cancellation; it never writes the daemon queue/audit files.
+- **Installer and landing quickstart.** `scripts/install.sh` resolves the latest stable release via `/releases/latest` (prereleases require an explicit `VERSION`), and the landing Docker example sets `PROTATOR_*_LISTEN` so published ports work.
 
 ## [0.5.0-rc.2] - 2027-01-01
 

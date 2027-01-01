@@ -44,13 +44,13 @@ curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/insta
 protator -check && protator
 ```
 
-The script resolves the latest GitHub release, downloads the matching asset and verifies it against `SHA256SUMS`. The binary is self-contained: `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded and used when the default `config/*` files are absent, so it runs from any empty directory (state is created under `./data`). Put custom files in `./config` or pass `-config path` to override the defaults.
+The script resolves the latest stable GitHub release, downloads the matching asset and verifies it against `SHA256SUMS`. The binary is self-contained: `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded and used when the default `config/*` files are absent, so it runs from any empty directory (state is created under `./data`). Put custom files in `./config` or pass `-config path` to override the defaults.
 
 ### Go install
 
 ```bash
 # pinned to the current release candidate until v0.5.0 is published (then @latest works):
-go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.2
+go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.3
 ```
 
 ### From source

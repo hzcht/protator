@@ -47,12 +47,12 @@ curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/insta
 protator -check && protator
 ```
 
-Скрипт находит последний GitHub-релиз, скачивает нужный ассет и сверяет SHA-256 по `SHA256SUMS`; бинарник самодостаточен за счёт встроенных дефолтных `config.toml`, `sites.txt`, `regexp.txt`, `checkers.toml`.
+Скрипт находит последний стабильный GitHub-релиз, скачивает нужный ассет и сверяет SHA-256 по `SHA256SUMS`; бинарник самодостаточен за счёт встроенных дефолтных `config.toml`, `sites.txt`, `regexp.txt`, `checkers.toml`.
 
 **Go install** (закреплено на текущем rc до публикации v0.5.0, затем можно `@latest`):
 
 ```bash
-go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.2
+go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.3
 ```
 
 **Из исходников:**

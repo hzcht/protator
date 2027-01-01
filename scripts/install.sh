@@ -36,9 +36,11 @@ case "$os/$arch" in
 esac
 
 if [ -z "$VERSION" ]; then
-    VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=1" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
+    # /releases/latest returns the latest stable (non-prerelease) release;
+    # pass VERSION=vX.Y.Z to install a specific tag.
+    VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
     if [ -z "$VERSION" ]; then
-        echo "install.sh: could not resolve latest release" >&2
+        echo "install.sh: could not resolve latest stable release" >&2
         exit 1
     fi
 fi

@@ -19,9 +19,13 @@ type CheckResult struct {
 
 // Validate parses each line (http/https/socks URL, host:port or supported
 // share link) and runs the full Checker validation on it sequentially,
-// preserving input order. cfg == nil uses DefaultConfig(); ctx cancels between
-// entries. It is the small ergonomic facade over ParseProxyLine and
-// NewChecker for callers that do not run the daemon.
+// preserving input order. cfg == nil uses DefaultConfig(). ctx cancels between
+// entries, clips each check's budget to its deadline, and stops between
+// protocol attempts; an in-flight network stage is bounded by its own timeout
+// clipped to that deadline, not interrupted immediately. It is the small
+// ergonomic facade over ParseProxyLine and NewChecker for callers that do not
+// run the daemon; it closes the checker on return and never writes the
+// daemon's queue/audit files.
 func Validate(ctx context.Context, cfg *Config, lines []string) []CheckResult {
 	out := make([]CheckResult, len(lines))
 	failAll := func(err error) []CheckResult {
@@ -41,6 +45,7 @@ func Validate(ctx context.Context, cfg *Config, lines []string) []CheckResult {
 	if err != nil {
 		return failAll(fmt.Errorf("checker: %w", err))
 	}
+	defer checker.Close()
 	for i, line := range lines {
 		res := CheckResult{Line: line}
 		if err := ctx.Err(); err != nil {
@@ -54,7 +59,7 @@ func Validate(ctx context.Context, cfg *Config, lines []string) []CheckResult {
 			out[i] = res
 			continue
 		}
-		found, err := checker.Check(candidateFromProxy(p, ""))
+		found, err := checker.check(ctx, candidateFromProxy(p, ""))
 		res.Proxy, res.Err = found, err
 		out[i] = res
 	}

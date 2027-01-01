@@ -341,7 +341,8 @@ func (b *Bucket) addLocked(p *Proxy) (added bool, evicted *Proxy) {
 	}
 	if len(b.proxies) >= b.max {
 		// Drop a non-private entry to make room; private proxies are protected
-		// from capacity eviction (only if every entry is private do we drop one).
+		// from capacity eviction. If every resident entry is private, refuse
+		// the newcomer instead of evicting a protected one.
 		evictIdx := -1
 		for i, q := range b.proxies {
 			if !q.IsPrivate() {
@@ -350,7 +351,7 @@ func (b *Bucket) addLocked(p *Proxy) (added bool, evicted *Proxy) {
 			}
 		}
 		if evictIdx < 0 {
-			evictIdx = 0
+			return false, nil
 		}
 		evicted = b.proxies[evictIdx]
 		delete(b.index, evicted.Key())

@@ -67,9 +67,13 @@
 curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/install.sh | bash
 protator -check &amp;&amp; protator
 
-# 2) Or run the Docker image
-docker run -d -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
-  -e PROTATOR_PROXY_AUTH=user:pass -e PROTATOR_ADMIN_TOKEN=change-me \
+# 2) Or run the Docker image (env binds listeners to 0.0.0.0 inside the container)
+docker run -d --rm -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
+  -e PROTATOR_HTTP_LISTEN=0.0.0.0:8888 \
+  -e PROTATOR_SOCKS5_LISTEN=0.0.0.0:1080 \
+  -e PROTATOR_ADMIN_LISTEN=0.0.0.0:9090 \
+  -e PROTATOR_PROXY_AUTH=user:pass \
+  -e PROTATOR_ADMIN_TOKEN=change-me \
   -v protator-data:/app/data ghcr.io/hzcht/protator:latest
 
 # 3) Or install with Go

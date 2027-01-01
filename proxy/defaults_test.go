@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -71,4 +73,51 @@ func TestValidateAndDialThroughFacade(t *testing.T) {
 	if _, err := DialThrough(context.Background(), "://bad", "tcp", "example.com:443"); err == nil {
 		t.Fatal("bad proxy URL accepted")
 	}
+}
+
+func TestValidateHonorsCanceledContext(t *testing.T) {
+	self := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("203.0.113.7"))
+	}))
+	defer self.Close()
+	cfg := &Config{}
+	cfg.Checker.SelfIPURLs = []string{self.URL}
+	cfg.Checker.TCPTimeout = Duration{Duration: 150 * time.Millisecond}
+	cfg.Checker.Budget = Duration{Duration: 500 * time.Millisecond}
+	if err := cfg.fillDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	results := Validate(ctx, cfg, []string{"127.0.0.1:1"})
+	if len(results) != 1 || !errors.Is(results[0].Err, context.Canceled) {
+		t.Fatalf("canceled validate results = %+v", results)
+	}
+}
+
+func TestCheckerCloseReleasesResources(t *testing.T) {
+	self := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("203.0.113.7"))
+	}))
+	defer self.Close()
+	cfg := &Config{}
+	cfg.Checker.SelfIPURLs = []string{self.URL}
+	cfg.Checker.DatasetFile = filepath.Join(t.TempDir(), "dataset.jsonl")
+	if err := cfg.fillDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewChecker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.dataset == nil {
+		t.Fatal("dataset writer was not opened")
+	}
+	c.Close()
+	if c.dataset != nil || c.geoDB != nil || c.geoASN != nil {
+		t.Fatal("Close left resources attached")
+	}
+	c.Close() // idempotent
+	var nilChecker *Checker
+	nilChecker.Close()
 }

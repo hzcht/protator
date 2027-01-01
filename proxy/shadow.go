@@ -28,8 +28,13 @@ type shadowScorer struct {
 
 const (
 	shadowBuckets = 1 << 16
-	// Tuned offline on the checker dataset (chronological split): lr 0.3 with
-	// light L2 gives Brier ~8.5 milli vs ~23.4 prevalence baseline.
+	// Tuned offline on an early checker dataset with a chronological split:
+	// lr 0.3 with light L2 reached Brier ~8.5 milli vs ~23.4 prevalence. That
+	// slice was dominated by re-checks of hosts already seen in training, so
+	// the gain mostly reflects host-token memorization, not generalization to
+	// new hosts. Promotion must be evaluated separately on first-seen
+	// candidates and on reprobes. Weights are in-memory only and reset to zero
+	// at every restart (no persistence).
 	shadowLR = 0.3
 	shadowL2 = 1e-6
 )
