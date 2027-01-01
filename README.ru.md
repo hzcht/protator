@@ -40,10 +40,25 @@ flowchart LR
 
 Скачанный релизный бинарник самодостаточен: `config.toml`, `sites.txt`, `regexp.txt` и `checkers.toml` встроены и используются, если файлов `config/*` нет рядом, поэтому он запускается из любого пустого каталога (данные создаются в `./data`). Свои файлы кладите в `./config` или передайте `-config path`.
 
+**Установка релизного бинарника (рекомендуется, Linux/macOS):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/install.sh | bash
+protator -check && protator
+```
+
+Скрипт находит последний GitHub-релиз, скачивает нужный ассет и сверяет SHA-256 по `SHA256SUMS`; бинарник самодостаточен за счёт встроенных дефолтных `config.toml`, `sites.txt`, `regexp.txt`, `checkers.toml`.
+
+**Go install** (закреплено на текущем rc до публикации v0.5.0, затем можно `@latest`):
+
+```bash
+go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.2
+```
+
+**Из исходников:**
+
 ```powershell
 go run -tags with_utls ./cmd/protator -config config/config.toml
-# или установить бинарник:
-go install github.com/hzcht/protator/cmd/protator@latest
 ```
 
 ### Ключи запуска

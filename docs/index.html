@@ -63,13 +63,17 @@
   </div>
 
   <h2>Quickstart</h2>
-<pre><code># Docker
+<pre><code># 1) Install the latest verified release (Linux/macOS; SHA-256 checked)
+curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/install.sh | bash
+protator -check &amp;&amp; protator
+
+# 2) Or run the Docker image
 docker run -d -p 127.0.0.1:8888:8888 -p 127.0.0.1:1080:1080 -p 127.0.0.1:9090:9090 \
   -e PROTATOR_PROXY_AUTH=user:pass -e PROTATOR_ADMIN_TOKEN=change-me \
   -v protator-data:/app/data ghcr.io/hzcht/protator:latest
 
-# Or standalone release binary (no checkout needed)
-tar xzf protator-v0.5.0-linux-amd64.tar.gz && ./protator -check && ./protator</code></pre>
+# 3) Or install with Go
+go install github.com/hzcht/protator/cmd/protator@latest</code></pre>
   <p class="muted">Then open <code>http://127.0.0.1:9090/</code> and point clients at <code>127.0.0.1:8888</code> (HTTP) or <code>127.0.0.1:1080</code> (SOCKS5).</p>
 
   <h2>Live proxy lists</h2>

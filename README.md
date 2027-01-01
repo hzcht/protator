@@ -37,15 +37,28 @@ flowchart LR
 
 ## Quickstart
 
+### Install the release binary (recommended, Linux/macOS)
+
 ```bash
-go run -tags with_utls ./cmd/protator -config config/config.toml
-# or install the binary:
-go install github.com/hzcht/protator/cmd/protator@latest
-# or download/verify a release (linux/darwin):
 curl -fsSL https://raw.githubusercontent.com/hzcht/protator/master/scripts/install.sh | bash
+protator -check && protator
 ```
 
-- The downloaded release binary is self-contained: `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded and used when the default `config/*` files are absent, so it runs from any empty directory (state is created under `./data`). Put custom files in `./config` or pass `-config path` to override the defaults.
+The script resolves the latest GitHub release, downloads the matching asset and verifies it against `SHA256SUMS`. The binary is self-contained: `config.toml`, `sites.txt`, `regexp.txt` and `checkers.toml` are embedded and used when the default `config/*` files are absent, so it runs from any empty directory (state is created under `./data`). Put custom files in `./config` or pass `-config path` to override the defaults.
+
+### Go install
+
+```bash
+# pinned to the current release candidate until v0.5.0 is published (then @latest works):
+go install github.com/hzcht/protator/cmd/protator@v0.5.0-rc.2
+```
+
+### From source
+
+```bash
+go run -tags with_utls ./cmd/protator -config config/config.toml
+```
+
 - `-tags with_utls` enables VLESS Vision (`xtls-rprx-vision`); without the tag, VLESS/REALITY is built without Vision.
 - `-debug` enables per-site, per-candidate and per-dial log lines (also `scripts\start.ps1 -Debug`).
 - `-check` validates the config and required files without starting listeners.
