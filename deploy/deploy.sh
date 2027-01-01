@@ -86,6 +86,11 @@ fi
 # Fast gate-sync after restart: give the isolated home gate the fresh stable
 # slice immediately instead of waiting up to 2 minutes for the
 # protator-gate-sync timer. Non-fatal: the timer retries on its own schedule.
+# Refresh the installed script from the checkout when running as root so a
+# deploy cannot leave an older copy of the gate-sync protocol/config parser.
+if [ "$(id -u)" = 0 ] && [ -f deploy/gate/protator-gate-sync.py ]; then
+  install -m 0755 deploy/gate/protator-gate-sync.py /usr/local/sbin/protator-gate-sync
+fi
 if command -v protator-gate-sync >/dev/null 2>&1; then
   if protator-gate-sync; then
     echo "deploy: gate-sync done"
