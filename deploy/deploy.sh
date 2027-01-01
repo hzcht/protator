@@ -92,6 +92,13 @@ if [ "$(id -u)" = 0 ] && [ -f deploy/gate/protator-gate-sync.py ]; then
   install -m 0755 deploy/gate/protator-gate-sync.py /usr/local/sbin/protator-gate-sync
 fi
 if command -v protator-gate-sync >/dev/null 2>&1; then
+  # The systemd unit loads /etc/protator/export.env via EnvironmentFile; a
+  # direct call here must do the same or a token-protected export answers 401.
+  if [ -r /etc/protator/export.env ]; then
+    set -a
+    . /etc/protator/export.env
+    set +a
+  fi
   if protator-gate-sync; then
     echo "deploy: gate-sync done"
   else
