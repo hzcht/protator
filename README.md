@@ -2,7 +2,7 @@
 
 > Updated every 10 minutes. Every entry passed anonymity and connectivity checks; no credentials are included.
 
-Updated (UTC): 2027-01-01T07:40:01Z
+Updated (UTC): 2027-01-01T07:50:01Z
 
 ## Download
 
@@ -10,20 +10,20 @@ Updated (UTC): 2027-01-01T07:40:01Z
 - [fast.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/fast.txt) — 4 proxies (2+ successful checks, latency ≤ 2s)
 - [proxies.json](https://raw.githubusercontent.com/hzcht/protator/proxies/proxies.json) — schema/host/port/country/latency metadata
 - [badge.json](https://raw.githubusercontent.com/hzcht/protator/proxies/badge.json) — shields.io endpoint badge
-- [http.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/http.txt) — 20 proxies
+- [http.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/http.txt) — 31 proxies
 - [https.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/https.txt) — 11 proxies
-- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks4.txt) — 8 proxies
-- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks5.txt) — 8 proxies
+- [socks4.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks4.txt) — 10 proxies
+- [socks5.txt](https://raw.githubusercontent.com/hzcht/protator/proxies/socks5.txt) — 10 proxies
 
 One `host:port` per line. `stats.json` carries counts and the stale flag.
 
 | Protocol | Proxies |
 | --- | ---: |
-| http | 20 |
+| http | 31 |
 | https | 11 |
-| socks4 | 8 |
-| socks5 | 8 |
-| **Total** | **47** |
+| socks4 | 10 |
+| socks5 | 10 |
+| **Total** | **62** |
 | fast (≤2000 ms, ≥2 checks) | 4 |
 
 ## Validation
