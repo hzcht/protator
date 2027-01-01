@@ -370,7 +370,7 @@ func buildPipeline(cfg *proxy.Config) (*proxy.Bucket, *proxy.Checker, *proxy.Can
 	var privateQuota *proxy.PrivateQuota
 	if cfg.Private.Enabled {
 		bucket.SetPrivatePolicy(cfg.Private.Mode, cfg.Private.MinPublicProven, cfg.Private.ResumePublicProven)
-		privateQuota = proxy.NewPrivateQuota(cfg.Private.QuotaFile, int64(cfg.Private.MonthlyQuota))
+		privateQuota = proxy.NewPrivateQuota(cfg.Private.QuotaFile, int64(cfg.Private.MonthlyServeQuota), int64(cfg.Private.MonthlyCheckQuota))
 		bucket.SetPrivateQuota(privateQuota)
 	}
 	privKeys := make(map[string]struct{})

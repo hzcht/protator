@@ -9,55 +9,68 @@ import (
 	"time"
 )
 
-func TestPrivateQuotaChargeExhaustAndRollover(t *testing.T) {
+func TestPrivateQuotaSeparateBudgetsAndRollover(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "quota.json")
-	cur := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	q := NewPrivateQuota(path, 3)
+	now0 := time.Now().UTC()
+	cur := time.Date(now0.Year(), now0.Month(), 15, 10, 0, 0, 0, time.UTC)
+	q := NewPrivateQuota(path, 2, 1) // serve limit 2, check limit 1
 	q.now = func() time.Time { return cur }
-	q.month = "2026-12"
+	q.month = cur.Format("2006-01")
 
-	if q.Exhausted() {
+	if q.Exhausted() || q.ChecksExhausted() {
 		t.Fatal("fresh quota exhausted")
 	}
-	if !q.ChargeCheck() || !q.ChargeServe() || !q.ChargeServe() {
-		t.Fatal("charges under the limit refused")
+	if !q.ChargeCheck() {
+		t.Fatal("first check charge refused")
 	}
-	if !q.Exhausted() {
-		t.Fatal("quota should be exhausted at the limit")
+	if q.ChargeCheck() || !q.ChecksExhausted() {
+		t.Fatal("check budget not exhausted after its limit")
 	}
-	if q.ChargeCheck() || q.ChargeServe() {
-		t.Fatal("charges past the limit accepted")
+	// Check exhaustion must not consume or block the serving budget.
+	if q.Exhausted() {
+		t.Fatal("serving budget exhausted by checks")
 	}
-	month, checks, served, limit := q.Usage()
-	if month != "2026-12" || checks != 1 || served != 2 || limit != 3 {
-		t.Fatalf("usage = %s %d %d %d", month, checks, served, limit)
+	if !q.ChargeServe() {
+		t.Fatal("first serve charge refused")
+	}
+	if !q.ChargeServe() {
+		t.Fatal("second serve charge refused")
+	}
+	if q.ChargeServe() || !q.Exhausted() {
+		t.Fatal("serving budget not exhausted after its limit")
+	}
+	wantMonth := cur.Format("2006-01")
+	month, checks, served, limitServe, limitCheck := q.Usage()
+	if month != wantMonth || checks != 1 || served != 2 || limitServe != 2 || limitCheck != 1 {
+		t.Fatalf("usage = %s checks=%d served=%d limits=%d/%d", month, checks, served, limitServe, limitCheck)
 	}
 	if err := q.Save(); err != nil {
 		t.Fatal(err)
 	}
 
 	// Reload in the same month: usage and exhaustion survive a restart.
-	loaded := NewPrivateQuota(path, 3)
+	loaded := NewPrivateQuota(path, 2, 1)
 	loaded.now = func() time.Time { return cur }
-	loaded.month = "2026-12"
-	if _, c, s, _ := loaded.Usage(); c != 1 || s != 2 {
+	loaded.month = wantMonth
+	if _, c, s, _, _ := loaded.Usage(); c != 1 || s != 2 {
 		t.Fatalf("reloaded usage = %d/%d, want 1/2", c, s)
 	}
-	if !loaded.Exhausted() {
+	if !loaded.Exhausted() || !loaded.ChecksExhausted() {
 		t.Fatal("reloaded quota not exhausted")
 	}
 
-	// UTC month rollover resets usage and lifts the exhausted latch.
-	cur = time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
-	if loaded.Exhausted() {
+	// UTC month rollover resets usage and lifts both exhausted latches.
+	cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 1, 0, time.UTC)
+	rolledMonth := cur.Format("2006-01")
+	if loaded.Exhausted() || loaded.ChecksExhausted() {
 		t.Fatal("quota still exhausted after month rollover")
 	}
-	month, checks, served, _ = loaded.Usage()
-	if month != "2027-01" || checks != 0 || served != 0 {
+	month, checks, served, _, _ = loaded.Usage()
+	if month != rolledMonth || checks != 0 || served != 0 {
 		t.Fatalf("rolled usage = %s %d/%d", month, checks, served)
 	}
-	if !loaded.ChargeCheck() {
-		t.Fatal("charge after rollover refused")
+	if !loaded.ChargeCheck() || !loaded.ChargeServe() {
+		t.Fatal("charges after rollover refused")
 	}
 }
 
@@ -66,17 +79,17 @@ func TestPrivateQuotaUnlimitedAndMalformedFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	q := NewPrivateQuota(path, 0)
+	q := NewPrivateQuota(path, 0, 0)
 	for i := 0; i < 50; i++ {
-		if !q.ChargeServe() {
+		if !q.ChargeServe() || !q.ChargeCheck() {
 			t.Fatal("unlimited quota refused a charge")
 		}
 	}
-	if q.Exhausted() {
+	if q.Exhausted() || q.ChecksExhausted() {
 		t.Fatal("unlimited quota reported exhausted")
 	}
-	if _, _, served, limit := q.Usage(); served != 50 || limit != 0 {
-		t.Fatalf("usage = served %d limit %d, want 50/0", served, limit)
+	if _, _, served, limit, checkLimit := q.Usage(); served != 50 || limit != 0 || checkLimit != 0 {
+		t.Fatalf("usage = served %d limits %d/%d, want 50/0/0", served, limit, checkLimit)
 	}
 }
 
@@ -93,7 +106,7 @@ func TestBucketPrivateQuotaExcludesAndFallsBack(t *testing.T) {
 	b.SetFreshnessWindows(time.Hour, time.Hour)
 	b.SetPrivatePolicy("priority", 1, 2)
 
-	q := NewPrivateQuota("", 1)
+	q := NewPrivateQuota("", 1, 100)
 	if !q.ChargeServe() {
 		t.Fatal("first charge refused")
 	}
@@ -110,9 +123,9 @@ func TestBucketPrivateQuotaExcludesAndFallsBack(t *testing.T) {
 }
 
 func TestCheckerPrivateQuotaBlocksChecksAndRevalidation(t *testing.T) {
-	q := NewPrivateQuota("", 1)
+	q := NewPrivateQuota("", 100, 1)
 	if !q.ChargeCheck() {
-		t.Fatal("first charge refused")
+		t.Fatal("first check charge refused")
 	}
 	c := &Checker{privateQuota: q}
 	before := Stats.Checks.Load()
@@ -127,5 +140,9 @@ func TestCheckerPrivateQuotaBlocksChecksAndRevalidation(t *testing.T) {
 	p.SetPrivate(true)
 	if err := c.Revalidate(p); !errors.Is(err, ErrPrivateQuotaExhausted) {
 		t.Fatalf("Revalidate err = %v, want ErrPrivateQuotaExhausted", err)
+	}
+	// Check exhaustion leaves the serving budget usable.
+	if !q.ChargeServe() {
+		t.Fatal("check exhaustion blocked serving budget")
 	}
 }

@@ -141,6 +141,63 @@ func TestCertAlertWebhook(t *testing.T) {
 	}
 }
 
+func TestExportCertAlertKindAndExpiry(t *testing.T) {
+	posts := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p struct {
+			Kind    string `json:"kind"`
+			Message string `json:"message"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Errorf("decode webhook: %v", err)
+		}
+		posts <- p.Kind + "|" + p.Message
+	}))
+	defer srv.Close()
+	notifier := newWebhookNotifier(&proxy.Config{Alerts: proxy.AlertsConfig{
+		WebhookURL:      srv.URL,
+		WebhookCooldown: proxy.Duration{Duration: time.Hour},
+		WebhookTimeout:  proxy.Duration{Duration: time.Second},
+	}})
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	var g certGuard
+	if !certAlertKind(&g, notifier, now, now.Add(5*24*time.Hour), true, "export_cert_expiry", "export tls") {
+		t.Fatal("export cert warning not emitted")
+	}
+	select {
+	case got := <-posts:
+		if !strings.Contains(got, "export_cert_expiry|") || !strings.Contains(got, "export tls") {
+			t.Fatalf("export warning = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("export warning webhook not delivered")
+	}
+}
+
+func TestExportCertExpiryFromConfig(t *testing.T) {
+	if _, ok := exportCertExpiryFromConfig(nil); ok {
+		t.Fatal("nil config reported an export expiry")
+	}
+	if _, ok := exportCertExpiryFromConfig(&proxy.Config{}); ok {
+		t.Fatal("plain HTTP export reported a certificate expiry")
+	}
+	bad := &proxy.Config{}
+	bad.Export.TLSCertFile = t.TempDir() + "/missing.pem"
+	bad.Export.TLSKeyFile = t.TempDir() + "/missing.key"
+	if _, ok := exportCertExpiryFromConfig(bad); ok {
+		t.Fatal("missing export cert pair reported an expiry")
+	}
+	dir := t.TempDir()
+	now := time.Now()
+	certPath, keyPath := writeTestCertPair(t, dir, now.Add(-time.Hour), now.Add(90*24*time.Hour))
+	cfg := &proxy.Config{}
+	cfg.Export.TLSCertFile, cfg.Export.TLSKeyFile = certPath, keyPath
+	exp, ok := exportCertExpiryFromConfig(cfg)
+	if !ok || exp.Before(now) {
+		t.Fatalf("export cert expiry = %v, %v", exp, ok)
+	}
+}
+
 func TestCertExpiryFromConfig(t *testing.T) {
 	if _, ok := certExpiryFromConfig(nil); ok {
 		t.Fatal("nil config reported a known expiry")

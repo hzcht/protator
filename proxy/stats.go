@@ -292,12 +292,13 @@ type Registry struct {
 	// their schema (socks4/vless/trojan/ss/hy2/tuic).
 	ViaProxySchemaSkipped atomic.Int64
 	// Private/paid proxy pool (private.*): per-class traffic and quota state.
-	PrivateChecks         atomic.Int64 // private validations/revalidations started
-	PrivateChecksPassed   atomic.Int64 // private validations that produced a proxy
-	PrivateServed         atomic.Int64 // serving dial attempts through private proxies
-	PublicServed          atomic.Int64 // serving dial attempts through public proxies
-	PrivateQuotaBlocked   atomic.Int64 // private operations skipped because the monthly quota is spent
-	PrivateQuotaExhausted atomic.Int64 // gauge: 1 while the current month's quota is exhausted
+	PrivateChecks               atomic.Int64 // private validations/revalidations started
+	PrivateChecksPassed         atomic.Int64 // private validations that produced a proxy
+	PrivateServed               atomic.Int64 // serving dial attempts through private proxies
+	PublicServed                atomic.Int64 // serving dial attempts through public proxies
+	PrivateQuotaBlocked         atomic.Int64 // private operations skipped because a monthly quota is spent
+	PrivateQuotaExhausted       atomic.Int64 // gauge: 1 while the serving quota is exhausted
+	PrivateQuotaChecksExhausted atomic.Int64 // gauge: 1 while the check quota is exhausted
 	// Shadow check-outcome predictor calibration (checker.shadow_scoring):
 	// predictions and summed Brier score in thousandths (baseline 0.5 = 250
 	// milli per prediction).
@@ -550,6 +551,7 @@ func (r *Registry) Snapshot() map[string]int64 {
 		"public_served_total":                   r.PublicServed.Load(),
 		"private_quota_blocked_total":           r.PrivateQuotaBlocked.Load(),
 		"private_quota_exhausted":               r.PrivateQuotaExhausted.Load(),
+		"private_quota_checks_exhausted":        r.PrivateQuotaChecksExhausted.Load(),
 		"shadow_predictions_total":              r.ShadowPredictions.Load(),
 		"shadow_brier_milli_total":              r.ShadowBrierMilli.Load(),
 		"dial_attempts_total":                   r.DialAttempts.Load(),

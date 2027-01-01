@@ -70,7 +70,7 @@ all listeners ready: http=... https=... socks5=... (queue=N)
 
 ## Приватные и платные прокси
 
-Секция `[private]` загружает операторские прокси из `config/private.txt` (те же форматы share-ссылок/подписок, что и `collector.static_links_file`) с источником `private://<path>`. Они проверяются и ревалидируются как обычные, но никогда не попадают в export/stable/publish (класс липкий по ключу прокси: одинаковый URL в публичном и приватном списке считается приватным), сохраняются между рестартами в `data/private.lst`, не вытесняются по `max_proxies` и обходят SLO-паузу plain-притока. `mode = "fallback"` включает приватные при публичном proven ниже `min_public_proven` и возвращает публичные при `resume_public_proven`; `"priority"` пробует приватные первыми. `monthly_quota` (0 — без лимита) ограничивает сумму проверок и попыток обслуживания через приватные прокси за календарный месяц UTC: после исчерпания приватные исключаются из выдачи (fallback на публичные), проверки/ревалидация пропускаются без удаления записей, отправляется один алерт `private_quota`; использование хранится в `data/private_quota.json`. Раздельные счётчики (`private_served_total`/`public_served_total`, `private_checks_total`, `private_quota_blocked_total`) видны в `/api/metrics`.
+Секция `[private]` загружает операторские прокси из `config/private.txt` (те же форматы share-ссылок/подписок, что и `collector.static_links_file`) с источником `private://<path>`. Они проверяются и ревалидируются как обычные, но никогда не попадают в export/stable/publish (класс липкий по ключу прокси: одинаковый URL в публичном и приватном списке считается приватным), сохраняются между рестартами в `data/private.lst`, не вытесняются по `max_proxies` и обходят SLO-паузу plain-притока. `mode = "fallback"` включает приватные при публичном proven ниже `min_public_proven` и возвращает публичные при `resume_public_proven`; `"priority"` пробует приватные первыми. `monthly_serve_quota` и `monthly_check_quota` (0 — без лимита) независимо ограничивают попытки обслуживания и проверки/ревалидацию приватных прокси за календарный месяц UTC, чтобы health-проверки не выедали бюджет обслуживания: исчерпание serve исключает приватные из выдачи (fallback на публичные) с алертом `private_quota`, исчерпание check ставит проверки на паузу без удаления записей и без влияния на обслуживание с алертом `private_check_quota`; использование хранится в `data/private_quota.json`. Счётчики (`private_served_total`/`public_served_total`, `private_checks_total`, `private_quota_blocked_total`, гейджи `private_quota_exhausted`/`private_quota_checks_exhausted`) видны в `/api/metrics`.
 
 ```toml
 [private]
@@ -80,7 +80,8 @@ list_file = "data/private.lst"
 mode = "fallback"
 min_public_proven = 40
 resume_public_proven = 80
-monthly_quota = 0
+monthly_serve_quota = 0
+monthly_check_quota = 0
 quota_file = "data/private_quota.json"
 ```
 

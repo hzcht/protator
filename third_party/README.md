@@ -32,3 +32,7 @@ Dependabot does not update nested modules; bumps are manual.
    verify`) before committing.
 5. After pushing the module commit, push the nested module tags too; they are
    what `proxy.golang.org` and pkg.go.dev resolve the `require` versions from.
+   CI's `nested module tags match go.mod` step checks that every
+   `third_party/...` requirement has a matching pushed tag, and the release
+   pipeline runs a clean `go install ...@tag` to catch missing tags or local
+   replaces that a checkout would hide.

@@ -109,6 +109,10 @@ class SyncError(RuntimeError):
     """Sanitized operator-facing sync failure."""
 
 
+class TLSVerifyError(SyncError):
+    """Export TLS certificate/CA verification failed (distinct alert kind)."""
+
+
 def source_url() -> str:
     base = EXPORT_BASE.rstrip("/") + "/"
     return base + "?" + EXPORT_QUERY
@@ -139,7 +143,7 @@ def fetch_stable(url: str) -> list:
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", None)
         if reason.__class__.__name__ in {"SSLCertVerificationError", "SSLError"}:
-            raise SyncError("source tls verification failed") from None
+            raise TLSVerifyError("source tls verification failed") from None
         raise SyncError("source unreachable") from None
     except (TimeoutError, OSError):
         raise SyncError("source unreachable") from None
@@ -719,12 +723,14 @@ def send_webhook(kind: str, severity: str, message: str) -> bool:
         return False
 
 
-def update_hold_state(hold: bool, now: float | None = None) -> bool:
+def update_hold_state(hold: bool, now: float | None = None, reason: str = "") -> bool:
     """Track how long the gate has been in hold and alert once past the threshold.
 
     The timer runs every 2 minutes, so the start of a hold is remembered in a
-    small state file and removed as soon as the export recovers. Returns True
-    when this run delivered the hold alert.
+    small state file and removed as soon as the export recovers. reason="tls"
+    turns the alert kind into gate_tls so a CA/certificate mismatch is
+    distinguishable from an empty stable slice. Returns True when this run
+    delivered the alert.
     """
     now = time.time() if now is None else now
     if not hold:
@@ -743,23 +749,37 @@ def update_hold_state(hold: bool, now: float | None = None) -> bool:
     # ancient epoch, and a clock jump backwards (since > now) restarts the hold.
     if isinstance(since, bool) or not isinstance(since, (int, float)) or since > now:
         since = now
+    if reason and reason != state.get("reason"):
+        state = {"since": since, "reason": reason}
+    hold_reason = state.get("reason") if isinstance(state, dict) else ""
+    if hold_reason not in ("", "tls"):
+        hold_reason = ""
     alerted = bool(isinstance(state, dict) and state.get("alerted"))
     sent = False
     if not alerted and now - since >= HOLD_ALERT_SECONDS:
-        sent = send_webhook(
-            "gate_hold",
-            "warning",
-            f"gate-sync: no fresh stable config for {int(now - since)}s "
-            "(stable slice empty or sync failing); holding last active gate config",
-        )
+        if hold_reason == "tls":
+            kind = "gate_tls"
+            message = (
+                "gate-sync: export TLS verification failed (CA/certificate mismatch) "
+                f"for {int(now - since)}s; check PROTATOR_EXPORT_CA and certificate "
+                "rotation - holding last active gate config"
+            )
+        else:
+            kind = "gate_hold"
+            message = (
+                f"gate-sync: no fresh stable config for {int(now - since)}s "
+                "(stable slice empty or sync failing); holding last active gate config"
+            )
+        sent = send_webhook(kind, "warning", message)
         if sent:
             alerted = True
     try:
         HOLD_STATE_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
         tmp = HOLD_STATE_PATH.with_name(HOLD_STATE_PATH.name + ".tmp")
-        tmp.write_text(
-            json.dumps({"since": since, "alerted": alerted}), encoding="utf-8"
-        )
+        out = {"since": since, "alerted": alerted}
+        if hold_reason:
+            out["reason"] = hold_reason
+        tmp.write_text(json.dumps(out), encoding="utf-8")
         os.replace(tmp, HOLD_STATE_PATH)
     except OSError:
         print("gate-sync: hold state write failed", file=sys.stderr, flush=True)
@@ -853,6 +873,11 @@ def main(argv: list[str]) -> int:
                 print("gate-sync: another run holds the lock", flush=True)
                 return 0
         return sync(args.dry_run)
+    except TLSVerifyError as exc:
+        print(f"gate-sync: {exc}", file=sys.stderr, flush=True)
+        if not args.dry_run:
+            update_hold_state(True, reason="tls")
+        return 1
     except SyncError as exc:
         print(f"gate-sync: {exc}", file=sys.stderr, flush=True)
         if not args.dry_run:

@@ -38,6 +38,30 @@ jobs:
         with:
           go-version: '1.27.5'
       - run: go mod verify
+      - name: nested module tags match go.mod
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+          text = open("go.mod", encoding="utf-8").read()
+          reqs = re.findall(
+              r'^\s*(github\.com/hzcht/protator/third_party/\S+)\s+(\S+)',
+              text,
+              re.M,
+          )
+          if not reqs:
+              sys.exit("no nested module requirements found in go.mod")
+          tags = subprocess.check_output(
+              ["git", "ls-remote", "--tags", "https://github.com/hzcht/protator.git"],
+              text=True,
+          )
+          for mod, ver in reqs:
+              sub = mod.removeprefix("github.com/hzcht/protator/")
+              ref = f"refs/tags/{sub}/{ver}"
+              if ref not in tags:
+                  print(f"missing nested module tag {ref} for {mod}@{ver}", file=sys.stderr)
+                  sys.exit(1)
+          print("nested module tags OK:", reqs)
+          PY
       # Keep a Changelog shape: one subsection per type under a release
       # heading. The Unreleased section once accumulated two Added and two
       # Fixed blocks because appending a new block was easier than finding
@@ -164,7 +188,7 @@ jobs:
           (cd dist && sha256sum protator-* > SHA256SUMS)
           ls -l dist
       - name: attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/protator-*
       - name: publish release
@@ -182,3 +206,27 @@ jobs:
           case "$tag" in *-*) extra="--prerelease" ;; esac
           gh release create "$tag" dist/protator-* dist/SHA256SUMS \
             --title "protator $tag" --notes-file dist/RELEASE_NOTES.md $extra
+
+  # A release is not usable if `go install github.com/hzcht/protator/cmd/protator@<tag>`
+  # fails for a consumer: CI's checkout contains third_party/ locally, which can
+  # hide a missing nested-module tag or a local replace in the tagged go.mod.
+  # Install the published tag in a clean module cache and run the binary.
+  install-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+      - name: clean GOPATH go install @tag
+        run: |
+          export GOPATH="$(mktemp -d)"
+          export GOMODCACHE="$GOPATH/pkg/mod"
+          export GOBIN="$GOPATH/bin"
+          export GOFLAGS=-mod=mod
+          export GOPROXY=https://proxy.golang.org,direct
+          tag="${GITHUB_REF_NAME}"
+          go install -tags with_utls "github.com/hzcht/protator/cmd/protator@${tag}"
+          "$GOBIN/protator" -version

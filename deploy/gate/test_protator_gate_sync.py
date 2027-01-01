@@ -97,6 +97,17 @@ class GateHoldAlertTest(unittest.TestCase):
         self.assertFalse(self.mod.update_hold_state(True, now=2200.0))
         self.assertEqual(len(calls), 1)
 
+    def test_tls_hold_uses_gate_tls_kind(self):
+        calls = []
+        self.mod.send_webhook = lambda kind, sev, msg: (
+            calls.append((kind, sev, msg)) or True
+        )
+        self.assertFalse(self.mod.update_hold_state(True, now=1000.0, reason="tls"))
+        self.assertTrue(self.mod.update_hold_state(True, now=1700.0, reason="tls"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "gate_tls")
+        self.assertIn("TLS verification", calls[0][2])
+
     def test_hold_retries_when_delivery_fails(self):
         self.mod.send_webhook = lambda kind, sev, msg: False
         self.assertFalse(self.mod.update_hold_state(True, now=1000.0))

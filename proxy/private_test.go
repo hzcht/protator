@@ -16,13 +16,18 @@ func TestPrivateDefaultsAndValidation(t *testing.T) {
 	}
 	if cfg.Private.File != "config/private.txt" || cfg.Private.ListFile != "data/private.lst" ||
 		cfg.Private.Mode != "fallback" || cfg.Private.MinPublicProven != 40 || cfg.Private.ResumePublicProven != 80 ||
-		cfg.Private.QuotaFile != "data/private_quota.json" || cfg.Private.MonthlyQuota != 0 {
+		cfg.Private.QuotaFile != "data/private_quota.json" || cfg.Private.MonthlyServeQuota != 0 || cfg.Private.MonthlyCheckQuota != 0 {
 		t.Fatalf("private defaults = %+v", cfg.Private)
 	}
 	neg := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
-	neg.Private.MonthlyQuota = -1
+	neg.Private.MonthlyServeQuota = -1
 	if err := neg.fillDefaults(); err == nil {
-		t.Fatal("negative private.monthly_quota accepted")
+		t.Fatal("negative private.monthly_serve_quota accepted")
+	}
+	neg2 := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
+	neg2.Private.MonthlyCheckQuota = -1
+	if err := neg2.fillDefaults(); err == nil {
+		t.Fatal("negative private.monthly_check_quota accepted")
 	}
 	bad := Config{Checker: CheckerConfig{SelfIPURLs: []string{"http://self.ip"}}}
 	bad.Private.Mode = "sometimes"
@@ -92,6 +97,42 @@ func TestBucketPrivateStickyProtectedAndPolicy(t *testing.T) {
 	got, err = b.PickHealthy(context.Background(), 8, nil)
 	if err != nil || got == nil || !got.IsPrivate() {
 		t.Fatalf("priority pick = %v, %v; want private", got, err)
+	}
+}
+
+func TestPrivateClassCollisionAndPrivateListRestart(t *testing.T) {
+	// Public first, then the same key arrives as private: private wins.
+	b := NewBucket(10)
+	pub := &Proxy{Schema: "http", Host: "1.1.1.1", Port: 8080}
+	if !b.Add(pub) {
+		t.Fatal("public add failed")
+	}
+	privDup := &Proxy{Schema: "http", Host: "1.1.1.1", Port: 8080}
+	privDup.SetPrivate(true)
+	if b.Add(privDup) {
+		t.Fatal("duplicate key inserted")
+	}
+	res := b.Get(pub.Key())
+	if res == nil || !res.IsPrivate() {
+		t.Fatal("private class did not stick when private copy arrived second")
+	}
+	// The private class survives a restart through private.lst: the saved key
+	// matches a queue entry and private.lst re-marks it on load.
+	dir := t.TempDir()
+	listPath := filepath.Join(dir, "private.lst")
+	if err := SavePrivateListAtomic(listPath, b.Snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	list := ReadQueue(listPath)
+	if len(list) != 1 || list[0].Key() != res.Key() {
+		t.Fatalf("private list = %+v, want key %s", list, res.Key())
+	}
+}
+
+func TestPrivateQuotaUnlimitedByDefault(t *testing.T) {
+	q := NewPrivateQuota("", 0, 0)
+	if q.Exhausted() || q.ChecksExhausted() {
+		t.Fatal("zero limits must mean unlimited")
 	}
 }
 

@@ -283,8 +283,11 @@ func (c *Config) fillPrivateDefaults() error {
 	if c.Private.QuotaFile == "" {
 		c.Private.QuotaFile = "data/private_quota.json"
 	}
-	if c.Private.MonthlyQuota < 0 {
-		return fmt.Errorf("private.monthly_quota must be >= 0")
+	if c.Private.MonthlyServeQuota < 0 {
+		return fmt.Errorf("private.monthly_serve_quota must be >= 0")
+	}
+	if c.Private.MonthlyCheckQuota < 0 {
+		return fmt.Errorf("private.monthly_check_quota must be >= 0")
 	}
 	if c.Private.Mode == "" {
 		c.Private.Mode = "fallback"

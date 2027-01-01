@@ -102,7 +102,9 @@ type statsState struct {
 	lastShrinkLog    time.Time
 	probe            probeGuard
 	certWatch        certGuard
-	quotaMonth       string
+	exportCertWatch  certGuard
+	quotaServeMonth  string
+	quotaCheckMonth  string
 }
 
 func newStatsState() *statsState {
@@ -290,6 +292,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 	defer proxy.RecoverPanic("stats loop")
 	notifier := newWebhookNotifier(cfg)
 	certNotAfter, certKnown := certExpiryFromConfig(cfg)
+	exportCertNotAfter, exportCertKnown := exportCertExpiryFromConfig(cfg)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	s := newStatsState()
@@ -307,6 +310,7 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 			s.observeRevalDoubt(cur, notifier)
 			s.observeProbe(cur, collector, notifier)
 			certAlert(&s.certWatch, notifier, now, certNotAfter, certKnown)
+			certAlertKind(&s.exportCertWatch, notifier, now, exportCertNotAfter, exportCertKnown, "export_cert_expiry", "export tls")
 			if q := bucket.PrivateQuota(); q != nil {
 				if err := q.Save(); err != nil {
 					log.Printf("private: quota save: %v", err)
@@ -321,27 +325,40 @@ func statsLoop(ctx context.Context, cfg *proxy.Config, bucket *proxy.Bucket, poo
 	}
 }
 
-// observePrivateQuota updates the quota-exhausted gauge and emits one alert
-// per calendar month when the private/paid proxy budget is spent.
+// observePrivateQuota updates the quota-exhausted gauges and emits at most one
+// alert per calendar month for each independent budget (serving and checks).
 func (s *statsState) observePrivateQuota(q *proxy.PrivateQuota, notifier *webhookNotifier) bool {
 	if q == nil {
 		proxy.Stats.PrivateQuotaExhausted.Store(0)
+		proxy.Stats.PrivateQuotaChecksExhausted.Store(0)
 		return false
 	}
-	month, checks, served, limit := q.Usage()
-	ex := q.Exhausted()
-	if ex {
+	month, checks, served, limitServe, limitCheck := q.Usage()
+	serveEx := q.Exhausted()
+	checkEx := q.ChecksExhausted()
+	if serveEx {
 		proxy.Stats.PrivateQuotaExhausted.Store(1)
 	} else {
 		proxy.Stats.PrivateQuotaExhausted.Store(0)
 	}
-	if ex && month != s.quotaMonth {
-		s.quotaMonth = month
-		alertf(notifier, "private_quota", "warning",
-			"private: monthly quota %d exhausted (%d checks + %d served, month %s) - private excluded, serving public pool",
-			limit, checks, served, month)
+	if checkEx {
+		proxy.Stats.PrivateQuotaChecksExhausted.Store(1)
+	} else {
+		proxy.Stats.PrivateQuotaChecksExhausted.Store(0)
 	}
-	return ex
+	if serveEx && month != s.quotaServeMonth {
+		s.quotaServeMonth = month
+		alertf(notifier, "private_quota", "warning",
+			"private: monthly serving quota %d exhausted (%d served, %d checks, month %s) - private excluded, serving public pool",
+			limitServe, served, checks, month)
+	}
+	if checkEx && month != s.quotaCheckMonth {
+		s.quotaCheckMonth = month
+		alertf(notifier, "private_check_quota", "warning",
+			"private: monthly check quota %d exhausted (%d checks, %d served, month %s) - private checks paused, serving unaffected",
+			limitCheck, checks, served, month)
+	}
+	return serveEx
 }
 
 // certVerdict is what the certificate-expiry watchdog should say on a tick.
@@ -389,6 +406,23 @@ func (g *certGuard) observe(now, notAfter time.Time, known bool) (certVerdict, t
 	}
 }
 
+// exportCertExpiryFromConfig loads the leaf expiry of the export listener's
+// TLS pair. No export TLS files means plain HTTP export (unknown/quiet);
+// unreadable files are reported by the listener startup and stay quiet here.
+func exportCertExpiryFromConfig(cfg *proxy.Config) (time.Time, bool) {
+	if cfg == nil || (cfg.Export.TLSCertFile == "" && cfg.Export.TLSKeyFile == "") {
+		return time.Time{}, false
+	}
+	if cfg.Export.TLSCertFile == "" || cfg.Export.TLSKeyFile == "" {
+		return time.Time{}, false
+	}
+	cert, err := proxy.LoadOrCreateTLS(cfg.Export.TLSCertFile, cfg.Export.TLSKeyFile)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return proxy.CertNotAfter(cert)
+}
+
 // certExpiryFromConfig loads the leaf expiry the HTTPS front will serve with.
 // Same source the listener uses (configured files, or the generated self-signed
 // pair); an unreadable pair leaves the expiry unknown and the watchdog quiet
@@ -408,6 +442,12 @@ func certExpiryFromConfig(cfg *proxy.Config) (time.Time, bool) {
 // through the same log+webhook path as every other watchdog. It reports
 // whether an alert was emitted. CertAlerts counts transitions, not minutes.
 func certAlert(g *certGuard, notifier *webhookNotifier, now, notAfter time.Time, known bool) bool {
+	return certAlertKind(g, notifier, now, notAfter, known, "cert_expiry", "tls")
+}
+
+// certAlertKind is certAlert with a distinct webhook kind and component label
+// for a second certificate pair (the export listener TLS).
+func certAlertKind(g *certGuard, notifier *webhookNotifier, now, notAfter time.Time, known bool, kind, label string) bool {
 	verdict, left := g.observe(now, notAfter, known)
 	switch verdict {
 	case certWarn:
@@ -415,12 +455,23 @@ func certAlert(g *certGuard, notifier *webhookNotifier, now, notAfter time.Time,
 		if left%(24*time.Hour) != 0 {
 			days++
 		}
-		alertf(notifier, "cert_expiry", "warning",
-			"tls: certificate expires in %d days - replace it before https:// upstream dials fail", days)
+		if label == "tls" {
+			alertf(notifier, kind, "warning",
+				"tls: certificate expires in %d days - replace it before https:// upstream dials fail", days)
+		} else {
+			alertf(notifier, kind, "warning",
+				"%s: certificate expires in %d days - replace it and update the client CA before connections fail", label, days)
+		}
 	case certExpired:
-		alertf(notifier, "cert_expiry", "critical",
-			"tls: CRITICAL certificate expired %s ago - https:// upstream dials will fail until it is replaced",
-			(-left).Round(time.Hour))
+		if label == "tls" {
+			alertf(notifier, kind, "critical",
+				"tls: CRITICAL certificate expired %s ago - https:// upstream dials will fail until it is replaced",
+				(-left).Round(time.Hour))
+		} else {
+			alertf(notifier, kind, "critical",
+				"%s: CRITICAL certificate expired %s ago - remote clients will fail TLS verification until it is replaced",
+				label, (-left).Round(time.Hour))
+		}
 	default:
 		return false
 	}

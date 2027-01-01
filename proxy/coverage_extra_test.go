@@ -129,11 +129,13 @@ func TestProxyHelpersCoverage(t *testing.T) {
 	if p.CheckFails() != 0 {
 		t.Fatalf("CheckFails after MarkCheckOK = %d", p.CheckFails())
 	}
-	if got := NewPrivateQuota("", 7).Limit(); got != 7 {
-		t.Fatalf("quota limit = %d, want 7", got)
+	q7 := NewPrivateQuota("", 7, 9)
+	if got := q7.Limit(); got != 7 || q7.LimitCheck() != 9 {
+		t.Fatalf("quota limits = %d/%d, want 7/9", got, q7.LimitCheck())
 	}
-	if NewPrivateQuota("", -3).Limit() != 0 {
-		t.Fatal("negative quota limit not clamped")
+	qNeg := NewPrivateQuota("", -3, -4)
+	if qNeg.LimitServe() != 0 || qNeg.LimitCheck() != 0 {
+		t.Fatal("negative quota limits not clamped")
 	}
 	deny, _ := ParseDestinationDenylist([]string{"10.0.0.0/8"})
 	d := &ForwardDialer{deny: deny}

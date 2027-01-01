@@ -125,6 +125,22 @@
       ],
       "title": "Export and collector activity",
       "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 28},
+      "id": 12,
+      "targets": [
+        {"expr": "rate(private_served_total[5m])", "legendFormat": "private served", "refId": "A"},
+        {"expr": "rate(public_served_total[5m])", "legendFormat": "public served", "refId": "B"},
+        {"expr": "rate(private_checks_total[5m])", "legendFormat": "private checks", "refId": "C"},
+        {"expr": "rate(private_quota_blocked_total[5m])", "legendFormat": "private quota blocked", "refId": "D"},
+        {"expr": "private_quota_exhausted", "legendFormat": "serve quota exhausted", "refId": "E"},
+        {"expr": "private_quota_checks_exhausted", "legendFormat": "check quota exhausted", "refId": "F"}
+      ],
+      "title": "Private class traffic and quota",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",
