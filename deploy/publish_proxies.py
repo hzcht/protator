@@ -361,13 +361,22 @@ def render_proxies_json(selected: dict[str, list[dict]]) -> str:
             hp = row_host_port(row)
             if hp is None:
                 continue
+            ok_total = int(row.get("ok_total", 0) or 0)
+            fail_total = int(row.get("fail_total", 0) or 0)
+            reliability = round((ok_total + 1) / (ok_total + fail_total + 2), 3)
             entries.append(
                 {
                     "schema": schema,
                     "host": hp[0],
                     "port": hp[1],
                     "country": str(row.get("country", "") or ""),
+                    "asn": str(row.get("asn", "") or ""),
                     "latency_ms": int(row.get("latency_ms", 0) or 0),
+                    "reliability": reliability,
+                    "ok_total": ok_total,
+                    "fail_total": fail_total,
+                    "served": bool(row.get("served", False)),
+                    "checked": bool(row.get("checked", False)),
                     "proof_age_s": int(float(row.get("proof_age_s", 0) or 0)),
                 }
             )

@@ -226,7 +226,7 @@ flowchart TB
 | `POST /api/collector/wake` | Force a collector cycle |
 | `POST /api/shutdown` | Graceful stop (drain, save, flush) |
 | `GET /api/metrics` | Counters, rates, gauges; `?format=text` flat Prometheus lines; `?format=prometheus` labeled families (per-front requests, check failure stages, dial failure classes) + histograms (`serve_dial_seconds`, `serve_ttfb_seconds`) + `protator_*` gauges; scrape example in `deploy/prometheus.yml` |
-| `GET /api/logs?category=...` | In-memory log tail (`collector`/`checker`/`serve`/`system`) |
+| `GET /api/logs?category=...&limit=...&q=...&level=warn\|error` | In-memory log tail (`collector`/`checker`/`serve`/`system`) with case-insensitive text and keyword severity filters (bounded to the tail; `level` other than `warn`/`warning`/`error` is 400) |
 | `GET /api/config` | Effective config with secrets redacted |
 | `GET /api/stats/history` | 24h ring (1440 samples): queue live/hot/proven, pool candidates, rates (requests, checks, dial failures, served_ok, reval dropped) |
 | `GET /ws` | WebSocket state/delta messages (`state` on connect, `delta` on changes), coalesced ≤1/s with 60 s heals |

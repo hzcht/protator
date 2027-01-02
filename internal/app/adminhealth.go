@@ -261,9 +261,52 @@ func (a *admin) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if limit > logTailLines {
 		limit = logTailLines
 	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if len(q) > 128 {
+		q = q[:128]
+	}
+	level := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("level")))
+	switch level {
+	case "", "warn", "warning", "error":
+	default:
+		writeError(w, http.StatusBadRequest, "level must be warn or error")
+		return
+	}
+	lines := a.sink.Tail(cat, logTailLines)
+	if q != "" || level != "" {
+		filtered := make([]string, 0, len(lines))
+		for _, line := range lines {
+			lower := strings.ToLower(line)
+			if q != "" && !strings.Contains(lower, q) {
+				continue
+			}
+			if level != "" && !logLineMatchesLevel(lower, level) {
+				continue
+			}
+			filtered = append(filtered, line)
+		}
+		lines = filtered
+	}
+	if len(lines) > limit {
+		lines = lines[len(lines)-limit:]
+	}
+	if lines == nil {
+		lines = []string{}
+	}
 	writeJSON(w, map[string]interface{}{
-		"category": cat, "lines": a.sink.Tail(cat, limit),
+		"category": cat, "lines": lines,
 	})
+}
+
+// logLineMatchesLevel applies a keyword severity filter to plain log lines
+// (the logger has no structured level): warn matches warning/warn, error
+// matches error/panic/fatal/fail.
+func logLineMatchesLevel(lower, level string) bool {
+	if level == "warn" || level == "warning" {
+		return strings.Contains(lower, "warn")
+	}
+	return strings.Contains(lower, "error") || strings.Contains(lower, "panic") ||
+		strings.Contains(lower, "fatal") || strings.Contains(lower, "fail")
 }
 
 // redactedConfig renders the effective config as JSON, hiding anything that
