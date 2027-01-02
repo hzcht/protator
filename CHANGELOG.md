@@ -7,8 +7,21 @@ Tagged releases get a heading with the tag's date; unreleased work lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Export caching and subscription UX.** The export list service now answers `HEAD`, compresses with gzip (`Accept-Encoding: gzip`, ETag over the compressed representation), supports conditional requests (`ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since` → `304`, `Cache-Control: no-cache`), and sends subscription headers (`profile-update-interval`, base64 `profile-title`, `Content-Disposition` with format and stable flag); `format=clash` doubles as a Clash/Mihomo proxy-provider payload.
+- **GeoIP refresh helper.** Added `scripts/update-geoip.sh` wrapping the official MaxMind `geoipupdate` (account/EULA required, no unofficial mirrors) with an optional `PROTATOR_RESTART=1` service restart; documented in the README.
+- **Public list metadata.** `proxies.json` rows now include `asn`, `reliability` (Beta-smoothed `(ok+1)/(ok+fail+2)`), `ok_total`, `fail_total`, `served`, `checked` alongside country/latency/proof age; still no sources or credentials.
+- **Admin log search.** `GET /api/logs?category=…&limit=…&q=…&level=warn|error` filters the bounded in-memory tail (case-insensitive substring text plus keyword severity: warn matches warning/warn, error matches error/panic/fatal/fail), and the Logs tab gained filter/level controls.
+- **Fast publication tier floor.** `publish_proxies.py` now defaults `PUBLISH_FAST_MIN_OK=1` and `PUBLISH_FAST_MAX_LATENCY_MS=3000` (both env-overridable) so `fast.txt` does not collapse to zero while free proxies churn between revalidation passes; the generated README text uses the configured values.
+- **PAC host trust on protected listeners.** When `export.token` is set and `server.listen` binds a wildcard address, `GET /proxy.pac` no longer embeds the client-supplied `Host` header; set `export.pac_proxy` explicitly for remote PAC consumers.
+- **Export CORS allowlist.** Opt-in `export.cors_origins` (explicit origins only; empty = no CORS headers, `*` never matches) adds `Access-Control-Allow-Origin`/`Vary: Origin`, preflight `OPTIONS` 204 for allowed origins, and keeps preflights out of the token gate.
+
 ### Fixed
 
+- **Private revalidation budget when check quota is exhausted.** `revalidationSnapshot` now drops private entries before slicing the pass budget when `private.monthly_check_quota` is used up, so no-op private revalidations cannot displace cold public work or skew the measured pass rate; covered by `TestRevalidationSnapshotDropsPrivateWhenCheckQuotaExhausted`.
+- **Picker public-proven count.** `freshPool` now caches the number of non-private proven entries during its rebuild and returns it with the snapshot, replacing the per-pick scan of the proven slice in fallback private mode.
+- **Quota API cleanup.** Removed the duplicate `PrivateQuota.Limit()` accessor (`LimitServe()` is the single reader), and documented that the dataset `source_hash` is a fixed-salt join key, not anonymization.
 - **Gate-sync VMess/transport acceptance.** `deploy/gate/protator-gate-sync.py` now accepts `vmess` outbounds (with TLS, UUID, security/alter_id checks) and WebSocket `transport` objects (`type=ws`, path, Host header) that the export stable slice can emit, and allows `utls` on VMess; previously any VMess entry failed validation with `unsupported type`/`unsupported field` and put the gate in hold.
 
 ## [0.5.0-rc.3] - 2027-01-02

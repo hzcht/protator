@@ -131,6 +131,13 @@ const revalidateIntervalShare = 0.8
 // and leave the serving tier stale.
 func revalidationSnapshot(cfg *Config, bucket *Bucket, budget int) []*Proxy {
 	all, hot := bucket.SnapshotWithHot()
+	// An exhausted monthly check quota makes every private revalidation a
+	// no-op: drop private entries before slicing the budget so they cannot
+	// displace cold public work or inflate the measured pass rate.
+	if q := bucket.PrivateQuota(); q != nil && q.ChecksExhausted() {
+		all = excludePrivate(all)
+		hot = excludePrivate(hot)
+	}
 	if budget > 0 && len(hot) > budget {
 		hot = hot[:budget]
 	}
@@ -167,6 +174,18 @@ func revalidationSnapshot(cfg *Config, bucket *Bucket, budget int) []*Proxy {
 	snap = append(snap, hot...)
 	snap = append(snap, cold...)
 	return snap
+}
+
+// excludePrivate compacts in place and returns the slice without private
+// entries; the input comes from SnapshotWithHot, a defensive copy.
+func excludePrivate(in []*Proxy) []*Proxy {
+	out := in[:0]
+	for _, p := range in {
+		if !p.IsPrivate() {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // RevalidateNow forces an immediate re-check of exactly these proxies, off the

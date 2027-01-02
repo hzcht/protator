@@ -85,9 +85,6 @@ func (q *PrivateQuota) refreshLocked() {
 	q.exhaustCheck.Store(q.limitCheck > 0 && q.checks >= q.limitCheck)
 }
 
-// Limit returns the configured monthly serving budget (0 = unlimited).
-func (q *PrivateQuota) Limit() int64 { return q.limitServe }
-
 // LimitServe returns the configured monthly serving budget (0 = unlimited).
 func (q *PrivateQuota) LimitServe() int64 { return q.limitServe }
 

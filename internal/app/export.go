@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +21,10 @@ import (
 
 	"github.com/hzcht/protator/proxy"
 )
+
+// exportProfileTitle is the subscription display name sent as the base64
+// profile-title header (Clash/mihomo and compatible clients).
+const exportProfileTitle = "Protator"
 
 // The list distribution service: one more channel for handing out proxies,
 // next to the serving fronts and the admin page. A plain HTTP listener that
@@ -53,10 +61,12 @@ type exportService struct {
 	stableSize int
 	// pacProxy is the advertised forward-proxy host:port for /proxy.pac;
 	// proxyListen (server.listen) is the fallback when it is empty.
-	pacProxy    string
-	proxyListen string
-	token       string
-	limiter     *ipRateLimiter
+	pacProxy       string
+	proxyListen    string
+	token          string
+	limiter        *ipRateLimiter
+	refreshMinutes int
+	corsOrigins    map[string]struct{}
 
 	snap atomic.Pointer[exportSnapshot]
 }
@@ -69,15 +79,24 @@ func startExportListServer(ctx context.Context, cfg *proxy.Config, bucket *proxy
 		return
 	}
 	svc := &exportService{
-		bucket:      bucket,
-		listSize:    cfg.Export.ListSize,
-		stableSize:  cfg.Export.StableSize,
-		pacProxy:    strings.TrimSpace(cfg.Export.PACProxy),
-		proxyListen: cfg.Server.Listen,
-		token:       cfg.Export.Token,
+		bucket:         bucket,
+		listSize:       cfg.Export.ListSize,
+		stableSize:     cfg.Export.StableSize,
+		pacProxy:       strings.TrimSpace(cfg.Export.PACProxy),
+		proxyListen:    cfg.Server.Listen,
+		token:          cfg.Export.Token,
+		refreshMinutes: cfg.Export.RefreshMinutes,
 	}
 	if cfg.Export.RateLimitPerMin > 0 {
 		svc.limiter = newIPRateLimiter(cfg.Export.RateLimitPerMin)
+	}
+	if len(cfg.Export.CORSOrigins) > 0 {
+		svc.corsOrigins = make(map[string]struct{}, len(cfg.Export.CORSOrigins))
+		for _, origin := range cfg.Export.CORSOrigins {
+			if origin = strings.TrimSpace(origin); origin != "" && origin != "*" {
+				svc.corsOrigins[origin] = struct{}{}
+			}
+		}
 	}
 	svc.rebuild()
 
@@ -200,14 +219,40 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many export requests from this address", http.StatusTooManyRequests)
 		return
 	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	corsAllowed := false
+	if origin != "" {
+		_, corsAllowed = s.corsOrigins[origin]
+	}
+	if corsAllowed {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Add("Vary", "Origin")
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Authorization")
+		h.Set("Access-Control-Expose-Headers", "ETag, Last-Modified, Profile-Title, Profile-Update-Interval, Content-Disposition")
+	}
+	if r.Method == http.MethodOptions {
+		if corsAllowed {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if origin != "" {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodHead)
+		http.Error(w, "list service answers GET and HEAD only", http.StatusMethodNotAllowed)
+		return
+	}
 	if s.token != "" && !tokenMatches(tokenFromRequest(r), s.token) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="protator-export"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "list service answers GET only", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodHead)
+		http.Error(w, "list service answers GET and HEAD only", http.StatusMethodNotAllowed)
 		return
 	}
 	if r.URL.Path == "/proxy.pac" {
@@ -303,6 +348,8 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	proxy.Stats.ExportRequests.Add(1)
 	proxy.Stats.ExportProxiesServed.Add(int64(len(rows)))
+	var body []byte
+	contentType := "text/plain; charset=utf-8"
 	switch format {
 	case "singbox":
 		out := make([]map[string]any, 0, len(rows))
@@ -313,56 +360,179 @@ func (s *exportService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, ob)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(out)
+		b, err := json.Marshal(out)
+		if err != nil {
+			http.Error(w, "render singbox: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		body = append(b, '\n')
+		contentType = "application/json"
 	case "clash":
-		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(renderClash(rows))
+		body = renderClash(rows)
+		contentType = "text/yaml; charset=utf-8"
 	case "xray":
 		out, err := renderXray(rows)
 		if err != nil {
 			http.Error(w, "render xray: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(append(out, '\n'))
+		body = append(out, '\n')
+		contentType = "application/json"
 	case "v2rayn":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(renderV2RayN(rows))
+		body = renderV2RayN(rows)
 	case "json":
 		out := make([]exportEntry, 0, len(rows)) // len 0, not nil: an empty list marshals [] not null
 		for _, p := range rows {
 			out = append(out, exportEntry{URL: p.URL(), Schema: p.Schema, Host: p.Host, Port: p.Port})
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(out)
+		b, err := json.Marshal(out)
+		if err != nil {
+			http.Error(w, "render json: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		body = append(b, '\n')
+		contentType = "application/json"
 	default:
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
 		buf := make([]byte, 0, 64*len(rows))
 		for _, p := range rows {
 			buf = append(buf, p.URL()...)
 			buf = append(buf, '\n')
 		}
-		_, _ = w.Write(buf)
+		body = buf
 	}
+	s.writeListResponse(w, r, contentType, format, stable, body, snap.built)
+}
+
+// writeListResponse adds cache validators (ETag/Last-Modified, 304), HEAD,
+// gzip and subscription headers on top of the rendered list. The ETag is the
+// hash of the exact representation (after gzip when used), so a client that
+// revalidates with If-None-Match always agrees with the body it would get.
+func (s *exportService) writeListResponse(w http.ResponseWriter, r *http.Request, contentType, format string, stable bool, body []byte, built time.Time) {
+	payload := body
+	compressed := false
+	if len(body) > 0 && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if gz, err := gzipBytes(body); err == nil {
+			payload = gz
+			compressed = true
+		}
+	}
+	sum := sha256.Sum256(payload)
+	etag := `"` + fmt.Sprintf("%x", sum[:12]) + `"`
+	built = built.UTC().Truncate(time.Second)
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", etag)
+	if vary := h.Get("Vary"); vary == "" {
+		h.Set("Vary", "Accept-Encoding")
+	} else if !strings.Contains(vary, "Accept-Encoding") {
+		h.Set("Vary", vary+", Accept-Encoding")
+	}
+	if !built.IsZero() {
+		h.Set("Last-Modified", built.Format(http.TimeFormat))
+	}
+	// Subscription metadata understood by Clash/mihomo-compatible clients.
+	hours := s.refreshMinutes / 60
+	if hours < 1 {
+		hours = 1
+	}
+	h.Set("Profile-Update-Interval", strconv.Itoa(hours))
+	h.Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(exportProfileTitle)))
+	name := "protator-" + format
+	if stable {
+		name += "-stable"
+	}
+	h.Set("Content-Disposition", `inline; filename="`+name+`.txt"`)
+	if compressed {
+		h.Set("Content-Encoding", "gzip")
+	}
+	if listNotModified(r, etag, built) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if r.Method == http.MethodHead {
+		if compressed || len(payload) == 0 {
+			h.Set("Content-Length", strconv.Itoa(len(payload)))
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = w.Write(payload)
+}
+
+func acceptsGzip(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		encoding, params, _ := strings.Cut(token, ";")
+		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
+			continue
+		}
+		for _, param := range strings.Split(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+				continue
+			}
+			if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func gzipBytes(body []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(body); err != nil {
+		_ = zw.Close()
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func listNotModified(r *http.Request, etag string, built time.Time) bool {
+	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" {
+		for _, candidate := range strings.Split(inm, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate == "*" || candidate == etag {
+				return true
+			}
+		}
+		return false
+	}
+	if built.IsZero() {
+		return false
+	}
+	if ims := strings.TrimSpace(r.Header.Get("If-Modified-Since")); ims != "" {
+		t, err := http.ParseTime(ims)
+		if err == nil && !built.After(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // servePAC answers GET /proxy.pac with a proxy auto-config script pointing
 // browsers at this instance's forward HTTP proxy.
 func (s *exportService) servePAC(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "PAC answers GET only", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", http.MethodGet+", "+http.MethodHead)
+		http.Error(w, "PAC answers GET and HEAD only", http.StatusMethodNotAllowed)
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	_, _ = fmt.Fprintf(w, "function FindProxyForURL(url, host) {\n  return \"PROXY %s; DIRECT\";\n}\n", s.pacProxyFor(r))
 }
 
@@ -379,14 +549,18 @@ func (s *exportService) pacProxyFor(r *http.Request) string {
 		host, port = "127.0.0.1", "8888"
 	}
 	if host == "" || host == "0.0.0.0" || host == "::" {
-		if rh := r.Host; rh != "" {
+		// A client-supplied Host is only trusted on an open listener. When a
+		// token protects the export, an unauthenticated request can claim any
+		// Host value and get it embedded in the PAC; require an explicit
+		// export.pac_proxy for that deployment instead.
+		if rh := r.Host; rh != "" && s.token == "" {
 			if h, _, err := net.SplitHostPort(rh); err == nil {
 				host = h
 			} else {
 				host = rh
 			}
 		}
-		if host == "" {
+		if host == "" || host == "0.0.0.0" || host == "::" {
 			host = "127.0.0.1"
 		}
 	}

@@ -232,6 +232,10 @@ type ExportConfig struct {
 	// window (0 disables it). Tokens protect content; the limiter protects
 	// the loopback/hosted listener from runaway consumers and scanners.
 	RateLimitPerMin int `toml:"rate_limit_per_min"`
+	// CORSOrigins is an explicit allowlist of origins (scheme://host[:port])
+	// for browser list/PAC consumers. Empty (default) sends no CORS headers;
+	// "*" is not a wildcard here and never matches.
+	CORSOrigins []string `toml:"cors_origins"`
 	// TLSCertFile/TLSKeyFile enable HTTPS on the export listener when both are
 	// set (for a remote gate-sync). Setting only one is a startup error.
 	TLSCertFile string `toml:"tls_cert_file"`

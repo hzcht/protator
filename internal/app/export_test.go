@@ -64,7 +64,7 @@ func TestExportHandler(t *testing.T) {
 		{"zero count is a 400", http.MethodGet, "/?count=0", 400, "text/plain; charset=utf-8", "count must be a positive integer\n", ""},
 		{"negative count is a 400", http.MethodGet, "/?count=-3", 400, "text/plain; charset=utf-8", "count must be a positive integer\n", ""},
 		{"other paths 404", http.MethodGet, "/list", 404, "text/plain; charset=utf-8", "404 page not found\n", ""},
-		{"POST is a 405 with Allow", http.MethodPost, "/", 405, "text/plain; charset=utf-8", "list service answers GET only\n", http.MethodGet},
+		{"POST is a 405 with Allow", http.MethodPost, "/", 405, "text/plain; charset=utf-8", "list service answers GET and HEAD only\n", http.MethodGet + ", " + http.MethodHead},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

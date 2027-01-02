@@ -114,6 +114,16 @@
         <option value="system" selected>system</option>
       </select>
     </label>
+    <label>Filter
+      <input id="logSearch" type="search" placeholder="text" maxlength="128">
+    </label>
+    <label>Level
+      <select id="logLevel">
+        <option value="">any</option>
+        <option value="warn">warn</option>
+        <option value="error">error</option>
+      </select>
+    </label>
     <span id="logCount" class="muted"></span>
   </div>
   <p class="hint">In-memory tail of the per-category file logs (what also lands

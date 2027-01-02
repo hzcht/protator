@@ -315,9 +315,15 @@ async function loadSites() {
 // that land in data/logs/*.log. Category files rotate; this tail does not.
 async function loadLogs() {
   const cat = $('#logCategory').value;
-  const d = await get('/api/logs?category=' + encodeURIComponent(cat) + '&limit=200');
+  const q = ($('#logSearch').value || '').trim();
+  const level = $('#logLevel').value;
+  let url = '/api/logs?category=' + encodeURIComponent(cat) + '&limit=200';
+  if (q) url += '&q=' + encodeURIComponent(q);
+  if (level) url += '&level=' + encodeURIComponent(level);
+  const d = await get(url);
   const lines = d.lines || [];
-  $('#logCount').textContent = num(lines.length) + ' recent lines — ' + cat;
+  const filter = (q ? ' matching "' + q + '"' : '') + (level ? ' (' + level + ')' : '');
+  $('#logCount').textContent = num(lines.length) + ' recent lines — ' + cat + filter;
   $('#logTail').textContent = lines.join('\n') || '(empty)';
 }
 
@@ -477,6 +483,12 @@ $('#scope').onchange = loadProxies;
 $('#country').onchange = loadProxies;
 $('#asn').onchange = loadProxies;
 $('#logCategory').onchange = loadLogs;
+$('#logLevel').onchange = loadLogs;
+let logSearchTimer;
+$('#logSearch').oninput = () => {
+  clearTimeout(logSearchTimer);
+  logSearchTimer = setTimeout(loadLogs, 200);
+};
 $('#refresh').onclick = () => refresh();
 // The add-sites form used to have no handler at all: the native GET submit
 // reloaded the page (landing back on the default tab) and the paste never

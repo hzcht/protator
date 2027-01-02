@@ -97,6 +97,28 @@ func TestAdminLogsTailByCategory(t *testing.T) {
 	if _, body := doJSON(t, a, http.MethodGet, "/api/logs", ""); len(body["categories"].([]interface{})) == 0 {
 		t.Error("category list is empty")
 	}
+	// Text and level filters are bounded to the in-memory tail.
+	log.Printf("collector: WARNING retry backoff")
+	log.Printf("collector: ERROR fetch failed")
+	status, body = doJSON(t, a, http.MethodGet, "/api/logs?category=collector&q=backoff", "")
+	if status != 200 {
+		t.Fatalf("/api/logs q status %d", status)
+	}
+	lines = body["lines"].([]interface{})
+	if len(lines) != 1 || !strings.Contains(lines[0].(string), "backoff") {
+		t.Fatalf("q filter = %v", lines)
+	}
+	status, body = doJSON(t, a, http.MethodGet, "/api/logs?category=collector&level=error", "")
+	if status != 200 {
+		t.Fatalf("/api/logs level status %d", status)
+	}
+	lines = body["lines"].([]interface{})
+	if len(lines) != 1 || !strings.Contains(lines[0].(string), "ERROR fetch failed") {
+		t.Fatalf("level filter = %v", lines)
+	}
+	if status, _ := doJSON(t, a, http.MethodGet, "/api/logs?category=collector&level=bogus", ""); status != http.StatusBadRequest {
+		t.Fatalf("bogus level status = %d", status)
+	}
 }
 
 // --- config + token ------------------------------------------------------

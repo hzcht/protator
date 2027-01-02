@@ -40,8 +40,8 @@ MAX_HOLD_SECONDS = 6 * 3600
 MAX_LATENCY_MS = int(os.environ.get("PUBLISH_MAX_LATENCY_MS", "10000"))
 MIN_OK_TOTAL = int(os.environ.get("PUBLISH_MIN_OK", "1"))
 MAX_PER_SCHEMA = int(os.environ.get("PUBLISH_MAX_PER_SCHEMA", "500"))
-FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "2"))
-FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "2000"))
+FAST_MIN_OK = int(os.environ.get("PUBLISH_FAST_MIN_OK", "1"))
+FAST_MAX_LATENCY_MS = int(os.environ.get("PUBLISH_FAST_MAX_LATENCY_MS", "3000"))
 LIST_REPO = os.environ.get("LIST_REPO_SLUG", "hzcht/protator")
 LIST_BRANCH = os.environ.get("LIST_BRANCH", "proxies")
 REPO_FOLDER = os.environ.get("LIST_FOLDER", "").strip("/")
@@ -292,7 +292,8 @@ def render_readme(
     ]
     lines.append(f"- [all.txt]({raw}all.txt)")
     lines.append(
-        f"- [fast.txt]({raw}fast.txt) — {fast_total} proxies (2+ successful checks, latency ≤ 2s)"
+        f"- [fast.txt]({raw}fast.txt) — {fast_total} proxies "
+        f"({FAST_MIN_OK}+ successful checks, latency ≤ {FAST_MAX_LATENCY_MS} ms)"
     )
     lines.append(
         f"- [proxies.json]({raw}proxies.json) — schema/host/port/country/latency metadata"
@@ -360,13 +361,22 @@ def render_proxies_json(selected: dict[str, list[dict]]) -> str:
             hp = row_host_port(row)
             if hp is None:
                 continue
+            ok_total = int(row.get("ok_total", 0) or 0)
+            fail_total = int(row.get("fail_total", 0) or 0)
+            reliability = round((ok_total + 1) / (ok_total + fail_total + 2), 3)
             entries.append(
                 {
                     "schema": schema,
                     "host": hp[0],
                     "port": hp[1],
                     "country": str(row.get("country", "") or ""),
+                    "asn": str(row.get("asn", "") or ""),
                     "latency_ms": int(row.get("latency_ms", 0) or 0),
+                    "reliability": reliability,
+                    "ok_total": ok_total,
+                    "fail_total": fail_total,
+                    "served": bool(row.get("served", False)),
+                    "checked": bool(row.get("checked", False)),
                     "proof_age_s": int(float(row.get("proof_age_s", 0) or 0)),
                 }
             )

@@ -226,7 +226,7 @@ flowchart TB
 | `POST /api/collector/wake` | Force a collector cycle |
 | `POST /api/shutdown` | Graceful stop (drain, save, flush) |
 | `GET /api/metrics` | Counters, rates, gauges; `?format=text` flat Prometheus lines; `?format=prometheus` labeled families (per-front requests, check failure stages, dial failure classes) + histograms (`serve_dial_seconds`, `serve_ttfb_seconds`) + `protator_*` gauges; scrape example in `deploy/prometheus.yml` |
-| `GET /api/logs?category=...` | In-memory log tail (`collector`/`checker`/`serve`/`system`) |
+| `GET /api/logs?category=...&limit=...&q=...&level=warn\|error` | In-memory log tail (`collector`/`checker`/`serve`/`system`) with case-insensitive text and keyword severity filters (bounded to the tail; `level` other than `warn`/`warning`/`error` is 400) |
 | `GET /api/config` | Effective config with secrets redacted |
 | `GET /api/stats/history` | 24h ring (1440 samples): queue live/hot/proven, pool candidates, rates (requests, checks, dial failures, served_ok, reval dropped) |
 | `GET /ws` | WebSocket state/delta messages (`state` on connect, `delta` on changes), coalesced ≤1/s with 60 s heals |
@@ -506,9 +506,10 @@ For containers, `internal/app/envconfig.go` layers a narrow env set over the loa
 | `refresh_minutes` | 5 | Snapshot rebuild interval |
 | `list_size` | 1000 | Sample size / max per request |
 | `stable_size` | 12 | Curated stable slice size (`?stable=1`) |
-| `pac_proxy` | `""` | Forward proxy `host:port` advertised by `GET /proxy.pac`; empty derives it from `server.listen`, replacing a wildcard host with the request `Host` name |
+| `pac_proxy` | `""` | Forward proxy `host:port` advertised by `GET /proxy.pac`; empty derives it from `server.listen`, replacing a wildcard host with the request `Host` name only when `export.token` is not set (a protected wildcard listener requires an explicit `pac_proxy`) |
 | `token` | `""` | Bearer/`?token=` token required on every export request (list and PAC); redacted from `/api/config`; empty keeps the endpoint open |
 | `rate_limit_per_min` | 0 | Per-IP fixed-minute request cap on the export listener (0 = unlimited; 429 + `Retry-After`, counter `export_rate_limited_total`) |
+| `cors_origins` | `[]` | Explicit origin allowlist for browser consumers; empty = no CORS headers, `*` is not a wildcard; matching origins get `Access-Control-Allow-Origin`/`Vary: Origin`, preflight `OPTIONS` answers 204 |
 
 `GET /?schema=http|https|socks4|socks5|vless|trojan|ss|hy2|hysteria2|tuic` (`hysteria2` is an alias for `hy2`) filters the snapshot before `count`; unknown values return 400. `country=<ISO>` and `asn=<substring>` apply the same GeoIP filters as the admin list. The snapshot is rebuilt every `refresh_minutes`.
 
@@ -516,7 +517,9 @@ For containers, `internal/app/envconfig.go` layers a narrow env set over the loa
 
 `GET /proxy.pac` is a small proxy auto-config script (`function FindProxyForURL(url, host)`) returning `PROXY <pac_proxy>; DIRECT`; an unsafe/invalid `pac_proxy` is ignored and falls back to `server.listen` or `127.0.0.1:8888`. When `export.token` is set, requests without a matching Bearer header or `token` query get 401 (constant-time compare).
 
-`format=txt|json|singbox|clash|xray|v2rayn` — `txt` (default) is one proxy URL per line, and `json` returns `{url,schema,host,port}` rows. `format=singbox` requires `stable=1` and returns sing-box outbound objects; `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment; `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped); `format=v2rayn` returns a base64 newline subscription of share links. All formats carry credentials; keep the listener loopback-only. An empty stable slice returns `[]`.
+`format=txt|json|singbox|clash|xray|v2rayn` — `txt` (default) is one proxy URL per line, and `json` returns `{url,schema,host,port}` rows. `format=singbox` requires `stable=1` and returns sing-box outbound objects; `format=clash` returns a Clash/Mihomo `proxies:` YAML fragment (usable directly as a proxy-provider payload); `format=xray` returns `{"outbounds":[...]}` Xray-core JSON (Hysteria2/TUIC skipped); `format=v2rayn` returns a base64 newline subscription of share links. All formats carry credentials; keep the listener loopback-only. An empty stable slice returns `[]`.
+
+List responses support `HEAD`, gzip (`Accept-Encoding: gzip`, ETag of the compressed representation), conditional requests (`ETag`/`If-None-Match` and `Last-Modified`/`If-Modified-Since` → `304`, `Cache-Control: no-cache`) and subscription metadata headers: `profile-update-interval` (refresh period in hours, minimum 1), base64 `profile-title` (`Protator`), and `Content-Disposition` with the format and stable flag in the filename. `Vary: Accept-Encoding` is always set.
 
 The `deploy/gate/` consumer runs from `protator-gate-sync.timer` (30 s after boot, then every 2 min). It fetches the stable sing-box export (optionally from a remote HTTPS export with `PROTATOR_EXPORT_URL`, `PROTATOR_EXPORT_TOKEN` and `PROTATOR_EXPORT_CA`; the export listener enables TLS when `export.tls_cert_file` and `export.tls_key_file` are both set), validates and renders `/etc/protator-gate/config.json` and `/var/www/sub/protator.json`, runs `sing-box check`, and replaces them atomically (with `config.json.bak`). It restarts `protator-gate.service` only when the rendered config changed, and rolls back on restart failure. A fetch/validation failure leaves the previous config in place. When the stable slice is empty and the previous gate config was active, the script holds it (`state=hold`) and, once the hold lasts past `PROTATOR_HOLD_ALERT_SECONDS` (default 600s), posts one `gate_hold` webhook alert per episode to `PROTATOR_ALERT_WEBHOOK` (a TLS verification failure uses the distinct `gate_tls` kind with CA/certificate guidance); the hold clock resets as soon as the state leaves hold. The app cert watchdog also monitors the export TLS pair and alerts under `export_cert_expiry`.
 
