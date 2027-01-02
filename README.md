@@ -223,7 +223,7 @@ quota_file = "data/private_quota.json"
 | `data/sites.idx` | Per-source validators, content fingerprints, extractor fingerprint, recent-quality window and next-due schedule (atomic save each cycle; a missing file starts cold). |
 | `data/debug_proxies.txt` | Last N freshly validated proxies. |
 | `data/logs/` | Rotating `collector`, `checker`, `serve` and `system` logs. |
-| `GeoIP2-City.mmdb` / `GeoLite2-ASN.mmdb` | Optional MaxMind databases (not bundled); point `checker.geoip_db_path` / `checker.geoip_asn_db_path` at them for country and ASN lookup. |
+| `GeoIP2-City.mmdb` / `GeoLite2-ASN.mmdb` | Optional MaxMind databases (not bundled); point `checker.geoip_db_path` / `checker.geoip_asn_db_path` at them for country and ASN lookup. Refresh with the official `geoipupdate` and `scripts/update-geoip.sh` (MaxMind account/EULA; set `PROTATOR_RESTART=1` to restart protator after the update). |
 
 ## Build and test
 
